@@ -56,6 +56,8 @@ def verify(target, path, asset, draft=None):
     again = expect(path)
     head = expect(path, head=True)
     amp = expect(path + "?amp=1")
+    amp_encoded = expect(path + "?amp=0&%61mp=%31")
+    regular_encoded = expect(path + "?amp=1&%61mp=0")
     robots = expect("/robots.txt")
     sellers = expect("/ads.txt")
     alias = expect("/ads")
@@ -118,6 +120,16 @@ def verify(target, path, asset, draft=None):
     def text(n):
         return responses[n]["text"]
 
+    for n in (home, article, again, head, regular_encoded, contact, missing, gone):
+        h = responses[n]["headers"]
+        policy = h["content-security-policy"]
+        assert "frame-ancestors 'self'" in policy and h["x-frame-options"] == "SAMEORIGIN"
+        assert "frame-src" not in policy and "object-src 'none'" in policy
+    for n in (amp, amp_encoded):
+        h = responses[n]["headers"]
+        assert "<html amp" in text(n)
+        assert "x-frame-options" not in h and "frame-ancestors" not in h["content-security-policy"]
+    assert "<html amp" not in text(regular_encoded)
     assert responses[article]["sha256"] == responses[again]["sha256"]
     assert not text(head) and responses[head]["size"] == 0
     assert "googletagmanager.com" in text(home) and "max-image-preview:large" in text(article)

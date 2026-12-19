@@ -15,6 +15,11 @@ try {
     const submissions={comments:[],contact:[]},errors=[];
     await context.route("**/*", async route=>{
       const req=route.request(),url=new URL(req.url());
+      if(req.method()==="GET"&&[origin,"https://outside.invalid"].includes(url.origin)&&url.pathname==="/embed"){
+        return route.fulfill({contentType:"text/html",body:'<iframe src="'+origin+'/contact/"></iframe>'});
+      }
+      if(req.method()==="GET"&&url.href==="https://slot.invalid/preview")
+        return route.fulfill({contentType:"text/html",body:'<p id="slot">offline example</p>'});
       if(url.origin===origin&&req.method()==="GET"&&Object.hasOwn(resources,url.pathname)){
         const row=resources[url.pathname];
         return route.fulfill({status:row.status,headers:row.headers,body:row.text});
@@ -35,7 +40,22 @@ try {
     const page=await context.newPage();
     page.setDefaultTimeout(5000);
     page.on("pageerror",()=>errors.push("script failure"));
+    await page.goto(origin+"/embed");
+    await page.frameLocator("iframe").locator("#contact-form").waitFor();
+    const blocked=page.waitForEvent("requestfailed",req=>req.url()===origin+"/contact/");
+    await page.goto("https://outside.invalid/embed");
+    assert.equal((await blocked).failure()?.errorText,"net::ERR_BLOCKED_BY_RESPONSE");
+    const child=page.frames().find(frame=>frame.parentFrame()===page.mainFrame());
+    assert.ok(child);
+    assert.equal(await child.locator("#contact-form").count(),0);
     await page.goto(origin+"/contact/");
+    await page.evaluate(()=>{
+      const ad=document.createElement("iframe");
+      ad.id="slot-preview";
+      ad.src="https://slot.invalid/preview";
+      document.body.append(ad);
+    });
+    await page.frameLocator("#slot-preview").locator("#slot").waitFor();
     const form=page.locator("#contact-form"),message=page.locator("#question");
     const note="기사 통계의 기간을 알려 주세요.";
     await page.fill("#writer","시험 독자");
@@ -82,5 +102,5 @@ try {
     assert.ok(submissions.comments[0].data.article>0);
     await context.close();
   }
-  console.log("Reader responses replayed in Chrome at two widths. Consent, redirect refusal, retry ID and rehearsal notices OK");
+  console.log("Reader responses replayed in Chrome at two widths. Framing policy, child slots, consent, redirect refusal, retry ID and rehearsal notices OK");
 } finally {await browser.close();}

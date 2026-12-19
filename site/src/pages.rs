@@ -145,6 +145,13 @@ async fn story(
     .into_response())
 }
 type Params = HashMap<String, String>;
+
+// Rendering and response policies must agree even for encoded or repeated keys.
+pub(crate) fn query_params(uri: &Uri) -> Params {
+    form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+        .into_owned()
+        .collect()
+}
 fn link(base: &str, page: i64, q: &str) -> String {
     let paging = if page == 1 {
         String::new()
@@ -409,9 +416,7 @@ pub(crate) async fn read(
 ) -> Result<Response> {
     let path = uri.path();
     let channels = s.channels.as_deref();
-    let params: Params = form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
-        .into_owned()
-        .collect();
+    let params = query_params(&uri);
     if path.contains("//") {
         return Ok(missing(false, channels));
     }

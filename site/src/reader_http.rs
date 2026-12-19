@@ -58,7 +58,8 @@ async fn guard(req: Request, next: Next) -> Response {
         .headers()
         .get(header::HOST)
         .and_then(|h| h.to_str().ok());
-    let path = req.uri().path();
+    let uri = req.uri().clone();
+    let path = uri.path();
     let submit = req.method() == Method::POST
         && matches!(path, "/api/reader/comments" | "/api/reader/contact");
     let api = path == "/api/reader/comments" || submit;
@@ -130,6 +131,26 @@ async fn guard(req: Request, next: Next) -> Response {
         .is_some_and(|v| v == "image/svg+xml")
     {
         h.insert(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("sandbox; default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"));
+    }
+    // Only the successful AMP document is meant to run in external viewers.
+    // A parent policy does not constrain child ad, map or video frames.
+    if h.get(header::CONTENT_TYPE)
+        .is_some_and(|v| v.as_bytes().starts_with(b"text/html"))
+        && !(status == StatusCode::OK
+            && pages::query_params(&uri)
+                .get("amp")
+                .is_some_and(|v| v == "1"))
+    {
+        h.insert(
+            header::X_FRAME_OPTIONS,
+            HeaderValue::from_static("SAMEORIGIN"),
+        );
+        h.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "base-uri 'self'; object-src 'none'; form-action 'self'; frame-ancestors 'self'",
+            ),
+        );
     }
     h.entry(header::CONTENT_SECURITY_POLICY)
         .or_insert(HeaderValue::from_static(

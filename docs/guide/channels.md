@@ -11,6 +11,7 @@
 - `python3 tests/archive/verify_origin.py`는 새 서버의 `--reader-proof` 프로세스 안에서 GET·HEAD 요청을 재생한다. 수신 포트를 열지 않고, 스크립트도 실행하지 않는다. 개발용 서버와 프로세스 캐시를 공유하지 않는다.
 - 일반·AMP·저자·분류·태그·날짜·안내의 검색 규칙, www·이전 번호의 301, 404·410, XML·피드·이미지 조건부 요청, 광고와 워커 응답을 확인한다. 사이트맵 인덱스에 있던 `noindex`가 기사나 이미지로 번지면 실패한다.
 - `python3 tests/archive/verify_origin_xml.py`로 저장된 인덱스의 모든 자식 문서, 스타일, 위치 파일과 피드를 두 환경에서 대조한다. 공개 HTTP에서 GET, HEAD, 304와 잘못된 분할 번호를 확인한다.
+- 일반 HTML은 [frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors)와 X-Frame-Options로 다른 출처의 화면 삽입을 막는다. 성공한 AMP 문서는 외부 뷰어를 위해 예외로 둔다. Chrome에서 같은 출처의 양식과 외부 모의 광고 영역을 별도로 확인한다.
 - 개발용 편집실·미리보기·비공개 사진·인증 API는 공개 경로에서 제공하지 않는다. 실제 DNS·TLS·캐시와 외부 수신 검증은 별도로 진행한다.
 - `ECON_TEST_BROWSER=1 tests/dev/check.sh`는 임시 DB로 익명 댓글과 문의를 시험한다. Rust 통합 시험에서 출처·형식·크기·중복·공개 전 보류를 검증하고, Chrome에서는 서버가 만든 화면과 자바스크립트를 재생해 동의·재시도·우회 전송 방지를 확인한다. 공개 후보의 명령행 검사에는 쓰기 기능이 없다.
 
