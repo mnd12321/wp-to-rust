@@ -17,7 +17,10 @@ const browser=await chromium.launch({headless:true,args:[
 async function inspect(name,order,mode){
   const context=await browser.newContext({serviceWorkers:"block",locale:"ko-KR"});
   try{
+    const interactions=["mobile","wide"].includes(mode);
+    const events=Array(7).fill(0);
     const page=await context.newPage();
+    if(interactions)await page.setViewportSize({width:mode==="mobile"?390:1440,height:860});
     const numbers=[0,0,0,0,0,0,0];
     page.on("pageerror",()=>numbers[6]++);
     const origin="https://econmingle.com"+(name==="home"?"/":"/economy/synthetic-feed-check/");
@@ -28,6 +31,11 @@ async function inspect(name,order,mode){
         .replace(/gtag\('config','[^']+'\);/g,"");
 
     }
+    // The article event runs at the end of the document, after the related links.
+    const point=tags.lastIndexOf("<script>window._taboola.push({flush:true})");
+    if(name==="article")assert(point>0);
+    const end=point>=0?tags.slice(point):"";
+    if(end)tags=tags.slice(0,point);
     let navigated=false;
     await context.route("**/*",async route=>{
       const req=route.request();
@@ -35,7 +43,14 @@ async function inspect(name,order,mode){
       if(req.isNavigationRequest()&&req.url()===origin&&!navigated){
         navigated=true;
         return route.fulfill({contentType:"text/html",body:
-          '<!doctype html><meta charset="utf-8"><title>가상 방문</title><script>window._taboola=[]</script>'+tags+"<main>시험 페이지</main>"});
+          '<!doctype html><meta charset="utf-8"><title>가상 방문</title><script>window._taboola=[]</script>'+tags+
+          (interactions? `<style>${input.interaction.css}</style><script defer src="/static/reader.js"></script>
+          <main style="padding-top:2400px"><section style="height:210px" id="comments"><button id="ssb-share-btn"><svg width="18" height="18"><rect width="18" height="18"/></svg>공유</button></section>
+          <aside data-related="true" class="bottom-rel-content-wrap" style="height:210px"><a class="card rail" href="/economy/next-fixture/"><span>추천 기사</span></a></aside></main>`:"<main>시험 페이지</main>")+end});
+      }
+      if(interactions && u.pathname==="/static/reader.js"){
+        if(order==="late-reader")await delay(800);
+        return route.fulfill({contentType:"application/javascript",body:input.interaction.js});
       }
       if(u.hostname==="www.googletagmanager.com" && req.resourceType()==="script"){
         if(u.pathname==="/gtm.js"&&u.searchParams.get("id")===input.gtm){
@@ -57,16 +72,30 @@ async function inspect(name,order,mode){
           const get=k=>p.get(k)||u.searchParams.get(k);
           if(get("tid")!==input.ga||!get("en"))continue;
           const event=get("en");
+          if(interactions){
+            const i=input.interaction.events.indexOf(event);
+            if(i>=0)events[i]++;
+          }
           numbers[event==="page_view"?3:event==="view_post"?4:5]++;
         }
       }
       return route.fulfill({status:204,headers:{"access-control-allow-origin":new URL(origin).origin}});
     });
     await page.goto(origin,{waitUntil:"load",timeout:8000});
+    if(interactions){
+      await page.locator("#comments").scrollIntoViewIfNeeded();
+      await delay(600);
+      await page.locator("#ssb-share-btn svg").click({timeout:3000});
+      await page.locator("aside a span").click({timeout:3000,noWaitAfter:true});
+    }
     // Allow GA's batching timer to flush, then simulate leaving the page.
     await delay(2600);
     await page.evaluate(()=>window.dispatchEvent(new Event("pagehide")));
     await delay(400);
+    if(interactions){
+      console.log(mode,order,...events,numbers[3],numbers[4],numbers[6]);
+      return events[0]>0&&events[1]===0&&events[2]===0&&events[3]===Number(mode==="mobile")&&events[4]===Number(mode==="mobile")&&events[5]===1&&events[6]===1&&numbers[3]===1&&numbers[4]===1&&numbers[6]===0;
+    }
     console.log(name,order,mode,...numbers);
     return numbers[1]===1&&numbers[2]===0&&numbers[3]===1&&numbers[4]===Number(name==="article")&&numbers[6]===0;
   }finally{await context.close()}
@@ -79,9 +108,14 @@ try{
       for(const order of ["normal","ga-first","manager-first"])tasks.push([name,order,mode]);
     }
   }
+  if(input.interaction){
+    for(const size of ["mobile","wide"]){
+      for(const order of ["normal","ga-first","manager-first","late-reader"]) tasks.push(["article",order,size]);
+    }
+  }
   for(let i=0;i<tasks.length;i+=2){
     const passing=await Promise.all(tasks.slice(i,i+2).map(t=>inspect(...t)));
-    if(passing.some((pass,j)=>!pass && tasks[i+j][2]==="candidate"))ok=false;
+    if(passing.some((pass,j)=>!pass && ["candidate","mobile","wide"].includes(tasks[i+j][2])))ok=false;
   }
 }finally{await browser.close()}
 if(!ok)process.exitCode=1;

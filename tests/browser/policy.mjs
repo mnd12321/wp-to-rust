@@ -11,7 +11,7 @@ export function policy(html,article) {
     ...(article?[
       /^\(window\.adsbygoogle=window\.adsbygoogle\|\|\[\]\)\.push\(\{\}\);$/,
       /^window\._taboola\.push\(\{mode:'alternating-thumbnails-a',container:'taboola-below-article-thumbnails',placement:'Below Article Thumbnails',target_type:'mix'\}\);$/,
-      /^window\._taboola\.push\(\{flush:true\}\);gtag\('event','view_post',\{'send_to':'G-[A-Z0-9]{8,16}','author_name':"(?:[^"\\<>&]|\\.)*"\}\);$/
+      /^window\._taboola\.push\(\{flush:true\}\);gtag\('event','view_post',\{'send_to':'G-[A-Z0-9]{8,16}','author_name':"(?:[^"\\<>&]|\\.)*"\}\);if\(window\.matchMedia\('\(max-width: 767px\)'\)\.matches\)document\.querySelector\('aside\[data-related\]'\)\?\.classList\.add\('rel-mobile'\);$/
     ]:[/^window\._taboola\.push\(\{flush:true\}\);$/]),
   ];
   assert.equal(snippets.length,patterns.length);

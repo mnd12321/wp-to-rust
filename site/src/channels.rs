@@ -155,6 +155,9 @@ impl Channels {
                 "gtag('event','view_post',{{'send_to':'{destination}','author_name':{name}}});"
             )
             .unwrap();
+            // The published GTM visibility trigger looks up its selector just once.
+            // Run after the list is parsed, before the deferred reader handles resizing.
+            output.push_str("if(window.matchMedia('(max-width: 767px)').matches)document.querySelector('aside[data-related]')?.classList.add('rel-mobile');");
         }
         output.push_str("</script>");
         output
@@ -199,6 +202,8 @@ mod tests {
         assert!(out.contains("\\u003c/script\\u003e") && out.contains("\\u0026"));
         assert_eq!(out.matches("view_post").count(), 1);
         assert!(out.contains("'send_to':'G-00000000'"));
+        assert!(out.contains("classList.add('rel-mobile')"));
+        assert!(!Channels::end_for(None, "G-00000000").contains("rel-mobile"));
         assert!(!Channels::end_for(None, "G-00000000").contains("view_post"));
     }
 }

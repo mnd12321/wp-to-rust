@@ -10,12 +10,15 @@
 
 - `python3 tests/archive/verify_origin.py`는 새 서버의 `--reader-proof` 프로세스 안에서 GET·HEAD 요청을 재생한다. 수신 포트를 열지 않고, 스크립트도 실행하지 않는다. 개발용 서버와 프로세스 캐시를 공유하지 않는다.
 - 일반·AMP·저자·분류·태그·날짜·안내의 검색 규칙, www·이전 번호의 301, 404·410, XML·피드·이미지 조건부 요청, 광고와 워커 응답을 확인한다. 사이트맵 인덱스에 있던 `noindex`가 기사나 이미지로 번지면 실패한다.
+- `python3 tests/archive/verify_origin_xml.py`로 저장된 인덱스의 모든 자식 문서, 스타일, 위치 파일과 피드를 두 환경에서 대조한다. 공개 HTTP에서 GET, HEAD, 304와 잘못된 분할 번호를 확인한다.
 - 개발용 편집실·미리보기·비공개 사진·인증 API는 공개 경로에서 제공하지 않는다. 문의·댓글 전송, 실제 DNS·TLS·캐시와 외부 수신 검증은 별도로 진행한다. 이 검사만으로 공개를 허용하지 않는다.
 
 ## 운영 태그와 워커의 읽기 전용 대조
 
 - `python3 tests/archive/verify_tag_sources.py`는 저장된 일반 기사만 조사한다. `--read-public-scripts vultr`를 명시하면 기존 공개 GTM 스크립트의 JSON과 두 서비스워커를 GET으로 읽고, 실행·저장 없이 집계한다. 관리 콘솔 내보내기와 실제 실행 측정은 별도다.
 - `python3 tests/archive/verify_analytics.py --read-public-tags --target vultr`로 공개 GA4·GTM 로더만 읽어 격리된 Chrome에서 세 가지 로딩 순서를 재현한다. `mcr.microsoft.com/playwright:v1.66.0-noble` 이미지와 로컬 Playwright가 필요하다. 기사 이벤트는 기존 GA4로 `send_to`를 명시한다. 네트워크를 끈 상태에서 조회와 기사 이벤트 요청 수만 확인한다. `--compare`로 기존 방식과 단일 로더도 비교할 수 있다.
+- `--interactions`를 붙이면 모바일·PC에서 태그 로딩 순서를 바꿔 스크롤·댓글 노출·공유·추천 노출·클릭 요청을 센다. 화면의 추천 목록이 만들어진 직후 모바일 표식을 붙이고 나중에 읽기 스크립트가 창 크기 변화를 반영한다. GTM에서 DOM 변화 감시를 사용하지 않아 표식을 늦게 붙이면 초기 노출이 누락될 수 있다.
+- 기존 [이벤트 이름 규칙](https://support.google.com/analytics/answer/13316687?hl=ko)에 어긋나는 항목은 실제 수신 보고서에서 확인한다. 임의로 새 이름의 이벤트를 한 번 더 보내지 않는다.
 - 공유 버튼 `#ssb-share-btn`과 댓글 `#comments`를 유지한다. 추천 목록은 한 벌로 만들고 767px 이하에서만 `.rel-mobile`로 표시한다. 원본에는 `.bottom-rel-content-wrap`이 있다. GTM에서 찾는 `.rel-content-wrap`과 일치하지 않아 임의로 데스크톱 집계를 늘리지 않는다.
 - `/sw.js`는 공개 후보 응답에만 담는다. 개발 HTTP는 두 워커 모두 404다. 과거 Firebase 워커는 클라이언트 상태·기존 공급자·종료 계획 확인 전까지 복제·교체·해제하지 않는다. 구독 토큰을 옮기지 않는다.
 - Chrome에서 최초 로더와 인라인 스크립트를 모의 응답과 보고 전용 CSP로 검사한다. 광고·푸시 로더가 추가 호출하는 주소와 동의 흐름은 이 시험으로 보장할 수 없다.

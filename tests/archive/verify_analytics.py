@@ -26,11 +26,55 @@ def tags(html, article):
             pieces.append(tag)
     rendered = "\n".join(pieces)
     require(
-        rendered.count("gtm.start") == 1
-        and rendered.count("gtag('event','view_post'") == int(article)
+        rendered.count("gtm.start") == 1 and rendered.count("gtag('event','view_post'") == int(article)
     )
     require(len(rendered) < 8192)
     return rendered
+
+
+def interactions(source, html):
+    """Classify the seven published event rules. Do not store identifiers or article text."""
+    match = re.search(r'"resource"\s*:\s*(?=\{)', source)
+    require(match)
+    cfg, _ = json.JSONDecoder().raw_decode(source[match.end() :])
+    names = [item["vtp_eventName"] for item in cfg["tags"] if item["function"] == "__gaawe"]
+    require(len(set(names)) == len(names) == 7)
+
+    def pick(*terms):
+        (found,) = (n for n in names if all(t in n.lower() for t in terms))
+        return found
+
+    ordered = [
+        pick("scroll"),
+        pick("rel", "view"),
+        pick("rel", "click"),
+        pick("mobile", "view"),
+        pick("mobile", "click"),
+        pick("share"),
+    ]
+    (comments,) = set(names) - set(ordered)
+    ordered.append(comments)
+    require(all(isinstance(n, str) and len(n) <= 40 for n in ordered))
+    require(
+        all(
+            id_ in html
+            for id_ in [
+                'id="comments"',
+                'id="ssb-share-btn"',
+                'data-related="true"',
+                'class="bottom-rel-content-wrap"',
+            ]
+        )
+    )
+    print(
+        "Event names outside GA naming recommendations",
+        sum(not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", n) for n in ordered),
+    )
+    return {
+        "events": ordered,
+        "js": (BASE / "site/src/reader.js").read_text(),
+        "css": (BASE / "site/src/news.css").read_text(),
+    }
 
 
 def main():
@@ -38,6 +82,7 @@ def main():
     p.add_argument("--read-public-tags", required=True, action="store_true")
     p.add_argument("--target", choices=["vultr", "disposable"], required=True)
     p.add_argument("--compare", action="store_true")
+    p.add_argument("--interactions", action="store_true")
     args = p.parse_args()
     config = extract()
     proof = render(Target(args.target))
@@ -58,6 +103,8 @@ def main():
     vendor = "www.googletagmanager.com"
     payload["bootstrap"] = script(vendor, "/gtm.js?id=" + gtm)
     payload["analytics"] = script(vendor, "/gtag/js?id=" + ga)
+    if args.interactions:
+        payload["interaction"] = interactions(payload["bootstrap"], proof["article"])
     core = (BASE / "tests/browser/node_modules/playwright-core").resolve(strict=True)
     check = (BASE / "tests/browser/analytics.mjs").resolve(strict=True)
     require(
@@ -106,11 +153,18 @@ def main():
         check=False,
     )
     for row in run.stdout.decode().splitlines():
+        if re.fullmatch(r"(mobile|wide) (normal|ga-first|manager-first|late-reader) [0-9 ]{11,72}", row):
+            print(row)
+            continue
         if re.fullmatch(
             r"(home|article) (normal|ga-first|manager-first) (candidate|legacy|single) [0-9 ]{11,72}",
             row,
         ):
             print(row)
+    if args.interactions:
+        print(
+            "Interaction columns: scroll, desktop impression and click, mobile impression and click, share, comments impression, page view, article event, script errors."
+        )
     require(run.returncode == 0)
     print(
         "Networkless replay OK. Columns: direct loaders, container loaders, other Google scripts, page views, article events, other events, script errors."
