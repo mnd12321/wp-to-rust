@@ -149,6 +149,10 @@ pub(crate) async fn identity(s: &Site, headers: &HeaderMap) -> Result<Actor> {
 // Login and registered public forms are the only exceptions under /api.
 // Never use a claimed identity from a browser or proxy header.
 pub(crate) async fn route(s: &Site, mut req: Request, next: Next) -> Result<Response> {
+    if req.uri().path().starts_with("/wp-json/wp/v2/") {
+        crate::automation::identify(s, &mut req).await?;
+        return Ok(next.run(req).await);
+    }
     let path = req.uri().path();
     if matches!(
         path,
@@ -195,8 +199,14 @@ pub(crate) async fn route(s: &Site, mut req: Request, next: Next) -> Result<Resp
     }
     let restricted = (matches!(
         path.trim_end_matches('/'),
-        "/api/comments" | "/desk/comments" | "/api/review" | "/desk/review"
+        "/api/comments"
+            | "/desk/comments"
+            | "/api/review"
+            | "/desk/review"
+            | "/api/automation"
+            | "/desk/automation"
     ) || path.starts_with("/api/comments/")
+        || path.starts_with("/api/automation/")
         || path.starts_with("/api/review/"))
         && !actor.moderation();
     let restricted = restricted

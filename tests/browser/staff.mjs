@@ -110,6 +110,9 @@ try{
   const editor=await user("desk","editor");
   const restricted=await user("limited","editor",true);
   for(const p of [writer,helper,restricted]){
+    await p.request("/api/automation",403);
+    await p.request("/api/automation/1",403);
+    await p.request("/api/automation/1",403,"POST",{action:"manual",serial:1,base:1});
     await p.request("/api/review",403);
     await p.request("/api/review/1",403,"POST",{action:"verify"});
     await p.request("/api/comments",403);
@@ -117,6 +120,28 @@ try{
     assert.equal((await p.request("/api/articles")).total,0);
   }
   await editor.request("/api/review");
+  await editor.request("/api/automation");
+  // Anonymous clients must not cache draft failures. After a staff publication
+  // the same file URL is public, and hiding the draft closes it again.
+  const auto=Number(sql("SELECT article_id FROM automation_jobs WHERE state='ready' AND expected=6 LIMIT 1"));
+  assert(auto>0);
+  const autoRow=await editor.request("/api/articles/"+auto);
+  assert(autoRow.autoDraft);
+  await helper.request("/api/articles/"+auto,404);
+  const imagePath=(await editor.request("/api/media/"+autoRow.doc.featured)).url;
+  const anon=await browser.newContext({baseURL:origin,serviceWorkers:"block"});
+  const mediaStatus=async code=>{
+    const r=await anon.request.get(imagePath,{maxRedirects:0});
+    assert.equal(r.status(),code);
+    assert.ok(r.headers()["cache-control"].includes("no-store"));
+  };
+  await mediaStatus(404);
+  const autoPub=await admin.save(admin.make("publish",{id:auto,base:autoRow.version,doc:{...autoRow.doc,slug:group+"-photo"}}));
+  await mediaStatus(200);
+  await admin.save(admin.make("unpublish",{id:auto,base:autoPub.version,doc:autoPub.doc}));
+  await mediaStatus(404);
+  await anon.close();
+  console.log("Draft asset 404, visible only while published, no-store and staff-only modifications OK");
   await editor.request("/api/comments");
   await admin.request("/api/inquiries");
   for (const p of [writer,helper,editor,restricted]){

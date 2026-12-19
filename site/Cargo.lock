@@ -784,6 +784,7 @@ dependencies = [
  "axum",
  "chrono",
  "deadpool-postgres",
+ "html5ever",
  "image",
  "percent-encoding",
  "serde",

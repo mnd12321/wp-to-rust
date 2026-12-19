@@ -29,6 +29,7 @@ pub fn pool() -> Pool {
         .unwrap()
 }
 const ONE: &str = r#"SELECT jsonb_build_object('id',id,'version',version,'liveVersion',live,'scheduledVersion',planned,
+ 'autoDraft',EXISTS(SELECT FROM automation_jobs WHERE article_id=editor_rows.id),
  'scheduledAt',due,'mediaHold',(SELECT retry_at IS NOT NULL AND NOT permission_hold FROM articles a WHERE a.id=editor_rows.id),'permissionHold',(SELECT permission_hold FROM articles a WHERE a.id=editor_rows.id),'livePath',CASE WHEN live IS NOT NULL THEN live_path END,
  'status',status,'modified',changed_at,'publishedAt',published_at,'doc',doc)
  FROM editor_rows WHERE id=$1 AND staff_article(id,$2,$3)"#;
@@ -77,7 +78,7 @@ pub(crate) async fn index(
                 (SELECT author FROM scoped WHERE author!='' GROUP BY author) names),
       'items',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'title',title,'status',status,
          'version',version,'liveVersion',live,'livePath',live_path,'modified',changed_at,
-         'category',category,'author',author,'scheduledAt',due,'thumbnail',thumb,'mediaHold',media_hold AND NOT permission_hold,'permissionHold',permission_hold)
+         'category',category,'author',author,'scheduledAt',due,'automation',(SELECT state FROM automation_jobs WHERE article_id=shown.id),'thumbnail',thumb,'mediaHold',media_hold AND NOT permission_hold,'permissionHold',permission_hold)
          ORDER BY changed_at DESC,id DESC) FROM shown),'[]'))"#,
     &[&filters.status,&crate::pages::contains_text(filters.q.trim()),&filters.category,&filters.month,
        &filters.author,&((filters.page.clamp(1,100000)-1)*24),&actor.scope(),&actor.publish()]).await?;
@@ -175,7 +176,7 @@ async fn apply_live(tx: &Transaction<'_>, id: i64, rev: i32, path: &str) -> Resu
     tx.execute("UPDATE articles SET live=$2,live_path=$3,planned=NULL,due=NULL,retry_at=NULL,permission_hold=false,published_at=coalesce(published_at,now()),changed_at=now() WHERE id=$1",&[&id,&rev,&path]).await?;
     event(tx, id, rev, "published").await
 }
-async fn check_refs(tx: &Transaction<'_>, id: i64, doc: &Document) -> Result<()> {
+pub(crate) async fn check_refs(tx: &Transaction<'_>, id: i64, doc: &Document) -> Result<()> {
     let media = doc.media_ids();
     if !media.is_empty() {
         let count: i64 = tx
@@ -320,6 +321,10 @@ pub(crate) async fn save(
     cmd.doc.prepare(release)?;
     check_refs(&tx, id, &cmd.doc).await?;
     if release {
+        // The article lock serializes this decision with completion and editorial review.
+        if tx.query_opt("SELECT 1 FROM automation_jobs WHERE article_id=$1 AND state IN ('waiting','proposal')",&[&id]).await?.is_some(){
+            return Err(Fault(StatusCode::CONFLICT,"자동 초안에서 사진 작업을 먼저 확인해 주세요."));
+        }
         store::ready(&tx, &cmd.doc).await?;
     }
     let rev = base + 1;

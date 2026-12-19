@@ -12,6 +12,7 @@
 | 패스키·역할·예약 권한 | [편집실 인증](docs/guide/staff.md) |
 | 댓글·답글·검토·스팸 | [댓글 이관과 관리](docs/guide/discussion.md) |
 | 사이트맵·피드·안내 | [검색과 구독](docs/guide/discovery.md) |
+| n8n·REST·자동 초안·늦은 사진 | [자동 초안](docs/guide/automation.md) |
 | 문의·스팸·모의 알림 | [문의함](docs/guide/inquiries.md) |
 | 공개 검색·분석·광고·푸시 | [매체 설정](docs/guide/channels.md) |
 | 플러그인 기능·검수·전환 | [계획](docs/guide/plan.md) |

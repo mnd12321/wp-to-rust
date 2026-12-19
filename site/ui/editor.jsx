@@ -155,6 +155,7 @@ function Editor({post}){
    <div className="workspace">
      <main className="canvas">
       <div className="paper">
+       {saved?.autoDraft&&member.canModerate&&<p className="job-block">자동 초안입니다. 발행 전에 사진 작업을 확인하세요.<a href={"/desk/automation?id="+saved.id} target="_blank" rel="noopener">처리 상태 보기 <ArrowUpRight/></a></p>}
        <textarea className="article-title" rows={1} ref={textarea} value={doc.title} placeholder="제목 추가" aria-label="글 제목"
          maxLength={300} onChange={e=>patch({title:e.target.value.replaceAll("\n"," ")})}
          onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();actions.current?.focus()}}}/>

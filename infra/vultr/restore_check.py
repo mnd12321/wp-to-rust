@@ -68,6 +68,12 @@ OPTIONAL = (
     "inquiries",
     "inquiry_events",
     "inquiry_mailbox",
+    "automation_terms",
+    "automation_sources",
+    "automation_jobs",
+    "automation_photos",
+    "automation_history",
+    "automation_results",
 )
 
 
@@ -305,6 +311,9 @@ def main():
             == "t",
             "ID sequence collision",
         )
+        if "automation_sources" in tables:
+            require(sql("SELECT count(*) FROM automation_keys") == "0", "Do not restore machine credentials")
+            require(sql("SELECT last_value+is_called::integer>coalesce((SELECT max(id) FROM automation_terms),0) FROM content_id") == "t","Term ID sequence collision")
         if "staff_control" in tables:
             require(
                 sql("SELECT count(*) FROM staff_invites") == "0",

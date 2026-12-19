@@ -15,7 +15,7 @@ set -euo pipefail
 cd /opt/econ-rust
 grep -qx econ-rust-private-v1 .dev-identity
 cd current
-exec site/ops/compose.sh exec -T --user postgres db pg_dump -Fc -U postgres -d econdev --exclude-table-data=public.staff_invites
+exec site/ops/compose.sh exec -T --user postgres db pg_dump -Fc -U postgres -d econdev --exclude-table-data=public.staff_invites --exclude-table-data=public.automation_keys
 BACKUP
 docker run --pull=never --network none --rm -i postgres:17-bookworm pg_restore --list < "$temp" |
   awk '/ TABLE DATA public /{names[$7]=1} END { if (!names["articles"]||!names["versions"]||!names["media"]||!names["media_objects"]) exit 1 }'

@@ -31,6 +31,8 @@ def run():
         "/api/inquiries",
         "/api/inquiries/1",
         "/api/review",
+        "/api/automation",
+        "/api/automation/1",
         "/api/articles",
         "/api/articles/21",
         "/api/articles/21/versions",
@@ -42,7 +44,7 @@ def run():
     ]:
         for headers in (LOCAL, dict(LOCAL, Cookie="__Host-econ4281=bad")):
             check("GET", route, status=401, headers=headers)
-    for path in ["/api/articles", "/api/review/1", "/api/inquiries/export", "/api/inquiries/1", "/api/comments/1", "/api/media", "/api/search-preview"]:
+    for path in ["/api/articles", "/api/review/1", "/api/automation/1", "/api/inquiries/export", "/api/inquiries/1", "/api/comments/1", "/api/media", "/api/search-preview"]:
         check("POST", path, {}, 401, headers=LOCAL)
     check("PUT", "/api/media/1", {}, 401, headers=LOCAL)
     check("GET", "/desk", status=303, headers=LOCAL)

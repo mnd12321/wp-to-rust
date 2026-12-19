@@ -1,4 +1,7 @@
+mod automation;
+mod automation_review;
 mod channels;
+mod draft_blocks;
 pub use channels::Channels;
 pub mod db;
 pub use pages::{archive_proof, release_proof};
@@ -124,6 +127,23 @@ fn local_request(req: &Request<Body>) -> bool {
         return false;
     }
     if matches!(read("sec-fetch-site"), "cross-site" | "same-site") {
+        return false;
+    }
+    if req.uri().path().starts_with("/wp-json/wp/v2/") {
+        return req.method() == Method::POST
+            && [
+                "origin",
+                "referer",
+                "cookie",
+                "sec-fetch-site",
+                "x-econ-editor",
+                "x-econ-reader",
+                "x-econ-actor",
+            ]
+            .iter()
+            .all(|name| !headers.contains_key(*name));
+    }
+    if headers.contains_key("authorization") {
         return false;
     }
     if matches!(*req.method(), Method::GET | Method::HEAD) {
@@ -257,6 +277,28 @@ pub fn app(pool: Pool) -> Router {
             "/api/inquiries/{id}",
             get(inquiries::detail)
                 .merge(post(inquiries::change).layer(DefaultBodyLimit::max(1024))),
+        )
+        .route(
+            "/wp-json/wp/v2/tags",
+            post(automation::tags).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/wp-json/wp/v2/posts",
+            post(automation::create).layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
+        )
+        .route(
+            "/wp-json/wp/v2/media",
+            post(automation::upload).layer(DefaultBodyLimit::max(media::MAX_FILE + 65536)),
+        )
+        .route(
+            "/wp-json/wp/v2/posts/{id}",
+            post(automation::complete).layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
+        )
+        .route("/api/automation", get(automation_review::list))
+        .route(
+            "/api/automation/{id}",
+            get(automation_review::detail)
+                .merge(post(automation_review::resolve).layer(DefaultBodyLimit::max(1024))),
         )
         .route("/api/review", get(review::queue))
         .route(

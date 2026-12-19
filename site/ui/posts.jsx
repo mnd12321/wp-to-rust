@@ -1,6 +1,6 @@
 import {member} from "./common.jsx";
 import React,{useState,useEffect} from "react";
-import {Plus,ExternalLink,ChevronRight,FileText,RefreshCw,Undo2,PenLine,Clock,Trash2,ArrowUpRight,ImageOff} from "lucide-react";
+import {Workflow,Plus,ExternalLink,ChevronRight,FileText,RefreshCw,Undo2,PenLine,Clock,Trash2,ArrowUpRight,ImageOff} from "lucide-react";
 import {api,Header,Status,Spinner,ErrorBox,SearchBox,Pagination,Categories,Empty,Icon} from "./common.jsx";
 import {statuses,sections,dateTime,requestFor} from "./model.mjs";
 import {useResource} from "./common.jsx";
@@ -29,7 +29,7 @@ export default function Posts(){
  };
  const filtered=filters.q||filters.author||filters.category||filters.month;
  return <><Header section="posts"/><main className="frame posts">
-  <div className="page-title"><h1>글 관리</h1><span className="stretch"/><a className="btn primary" href="/desk/new"><Plus/>새 글 쓰기</a></div>
+  <div className="page-title"><h1>글 관리</h1><span className="stretch"/>{member.canModerate&&<a className="btn light job-jump" href="/desk/automation"><Workflow/>자동 초안</a>}<a className="btn primary" href="/desk/new"><Plus/>새 글 쓰기</a></div>
   <div className="tabs">{Object.entries(statuses).map(([k,v])=><button key={k} aria-current={k===filters.status?"page":undefined} onClick={()=>change("status",k)}>{v}<b>{k==="all"?all:counts[k]||0}</b></button>)}</div>
   <div className="filters">
     <select aria-label="카테고리 필터" value={filters.category} onChange={e=>change("category",e.target.value)}><option value="">모든 카테고리</option><Categories/></select>
@@ -53,7 +53,7 @@ export default function Posts(){
       </div>
      </div>
      <span className="category">{sections[row.category]}</span><span className="author">{row.author||"—"}</span>
-     <div><Status status={row.status}/>{row.permissionHold&&<small className="bad">예약 권한 확인 필요</small>}{row.mediaHold?<small className="bad">사진 복구 대기</small>:null}{draft?<small className="revised">수정안 있음</small>:null}</div>
+     <div><Status status={row.status}/>{member.canModerate&&!trash&&["waiting","proposal"].includes(row.automation)&&<small><a className="link" href={"/desk/automation?id="+row.id}>{row.automation==="waiting"?"사진 대기":"사진 수정안"}</a></small>}{row.permissionHold&&<small className="bad">예약 권한 확인 필요</small>}{row.mediaHold?<small className="bad">사진 복구 대기</small>:null}{draft?<small className="revised">수정안 있음</small>:null}</div>
      <time>{dateTime(row.scheduledAt||row.modified)}</time>
      {trash?!member.canDelete?null:<Icon label="휴지통에서 복구" onClick={()=>action(row,"restore")}><Undo2/></Icon>:<a className="chevron" href={href} aria-label={(row.title||"제목 없음")+" 편집"}><ChevronRight/></a>}
     </div>

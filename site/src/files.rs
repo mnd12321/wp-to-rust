@@ -123,7 +123,7 @@ pub async fn edit(
     Ok(Json(row.get(0)))
 }
 
-fn valid_filename(name: &str, mime: &str) -> bool {
+pub(crate) fn valid_filename(name: &str, mime: &str) -> bool {
     if name
         .chars()
         .any(|c| c.is_control() || matches!(c, '/' | '\\'))
@@ -160,15 +160,7 @@ pub async fn upload(
     if input.next_field().await.map_err(|_| error)?.is_some() {
         return Err(error.into());
     }
-    let Upload {
-        hash,
-        full,
-        thumbnail,
-        mime,
-        extension,
-        width,
-        height,
-    } = tokio::task::spawn_blocking(move || {
+    let upload = tokio::task::spawn_blocking(move || {
         let _slot = permit;
         media::transcode(&bytes, &mime)
     })
@@ -177,6 +169,40 @@ pub async fn upload(
     let mut db = s.pool.get().await?;
     let tx = db.transaction().await?;
     actor.current(&tx).await?;
+    let id = store_upload(&tx, upload, &name, Owner::Editor(&actor)).await?;
+    let row = tx
+        .query_one("SELECT CASE WHEN $2::text IS NULL OR EXISTS(SELECT FROM media_owners WHERE media_id=media_rows.id AND account=$2::text::uuid) THEN item ELSE item || jsonb_build_object('readOnly',true) END FROM media_rows WHERE id=$1", &[&id,&actor.scope()])
+        .await?;
+    tx.commit().await?;
+    Ok(Json(row.get(0)))
+}
+
+pub(crate) enum Owner<'a> {
+    Editor(&'a Actor),
+    Automation {
+        source: &'a str,
+        alt: &'a str,
+        caption: &'a str,
+        description: &'a str,
+    },
+}
+
+// All uploads use the same decoder, metadata stripping, digest lock and atomic file installation.
+pub(crate) async fn store_upload(
+    tx: &deadpool_postgres::Transaction<'_>,
+    upload: Upload,
+    name: &str,
+    owner: Owner<'_>,
+) -> Result<i64> {
+    let Upload {
+        hash,
+        full,
+        thumbnail,
+        mime,
+        extension,
+        width,
+        height,
+    } = upload;
     tx.execute(
         "SELECT pg_advisory_xact_lock(hashtextextended($1,1))",
         &[&hash],
@@ -190,7 +216,16 @@ pub async fn upload(
         .await?
     {
         let existing: i64 = row.get(0);
-        actor.images(&tx, &[existing]).await?;
+        match owner{
+            Owner::Editor(actor)=>actor.images(tx, &[existing]).await?,
+            Owner::Automation{source,..}=>{
+                if tx.query_opt("SELECT 1 WHERE EXISTS(SELECT FROM live_assets WHERE media_id=$1)
+                  OR EXISTS (SELECT FROM automation_photos p JOIN automation_jobs j USING(article_id)
+                  WHERE p.media_id=$1 AND j.source_id=$2::text::uuid)",&[&existing,&source]).await?.is_none(){
+                    return Err(Fault::conflict());
+                }
+            }
+        }
         existing
     } else {
         let month = Utc::now()
@@ -200,23 +235,30 @@ pub async fn upload(
         let base = format!("/wp-content/uploads/{month}/{hash}");
         let url = format!("{base}.{extension}");
         let thumb = format!("{base}-480.webp");
-        store::install(&tx, &format!("{hash}-full"), &full).await?;
-        store::install(&tx, &format!("{hash}-thumb"), &thumbnail).await?;
-        let created=tx.query_one("INSERT INTO media(filename,digest,path,thumb,mime,width,height) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id",
-      &[&name,&hash,&url,&thumb,&mime,&(width as i32),&(height as i32)]).await?.get::<_,i64>(0);
-        if actor.account.is_some() {
-            tx.execute(
-                "INSERT INTO media_owners(media_id,account) VALUES($1,$2::text::uuid)",
-                &[&created, &actor.account],
-            )
-            .await?;
+        store::install(tx, &format!("{hash}-full"), &full).await?;
+        store::install(tx, &format!("{hash}-thumb"), &thumbnail).await?;
+        let (alt, caption, description) = match owner {
+            Owner::Editor(_) => ("", "", ""),
+            Owner::Automation {
+                alt,
+                caption,
+                description,
+                ..
+            } => (alt, caption, description),
+        };
+        let created=tx.query_one("INSERT INTO media(filename,digest,path,thumb,mime,width,height,alt,caption,description) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
+      &[&name,&hash,&url,&thumb,&mime,&(width as i32),&(height as i32),&alt,&caption,&description]).await?.get::<_,i64>(0);
+        if let Owner::Editor(actor) = owner {
+            if actor.account.is_some() {
+                tx.execute(
+                    "INSERT INTO media_owners(media_id,account) VALUES($1,$2::text::uuid)",
+                    &[&created, &actor.account],
+                )
+                .await?;
+            }
+            actor.log(tx, "photo_uploaded", created).await?;
         }
-        actor.log(&tx, "photo_uploaded", created).await?;
         created
     };
-    let row = tx
-        .query_one("SELECT CASE WHEN $2::text IS NULL OR EXISTS(SELECT FROM media_owners WHERE media_id=media_rows.id AND account=$2::text::uuid) THEN item ELSE item || jsonb_build_object('readOnly',true) END FROM media_rows WHERE id=$1", &[&id,&actor.scope()])
-        .await?;
-    tx.commit().await?;
-    Ok(Json(row.get(0)))
+    Ok(id)
 }
