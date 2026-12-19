@@ -1,13 +1,15 @@
 """Back up the pinned private destination, then restore in a new offline disposable project.
 
-Only editor media and registered video are mirrored. The imported WordPress image
-objects have a separate inventory and require an independent backup before cutover.
+Editor media and registered video are mirrored. --include-candidates adds a restore
+of the archive review subset. A full independent image backup is still required.
 """
 
+import argparse
 import hashlib
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -259,6 +261,9 @@ def restore_files(env, rows):
 
 
 def main():
+    cli = argparse.ArgumentParser()
+    cli.add_argument("--include-candidates", action="store_true")
+    args = cli.parse_args()
     os.umask(0o077)
     require(
         not os.environ.get("ECON_TEST_RUN") and DIR.resolve() == DIR and OBJECTS.resolve() == OBJECTS,
@@ -329,8 +334,16 @@ def main():
         if "ability_keys" in tables:
             require(sql("SELECT count(*) FROM ability_keys") == "0", "Do not restore tool credentials")
         if "automation_sources" in tables:
-            require(sql("SELECT count(*) FROM automation_keys") == "0", "Do not restore machine credentials")
-            require(sql("SELECT last_value+is_called::integer>coalesce((SELECT max(id) FROM automation_terms),0) FROM content_id") == "t","Term ID sequence collision")
+            require(
+                sql("SELECT count(*) FROM automation_keys") == "0", "Do not restore machine credentials"
+            )
+            require(
+                sql(
+                    "SELECT last_value+is_called::integer>coalesce((SELECT max(id) FROM automation_terms),0) FROM content_id"
+                )
+                == "t",
+                "Term ID sequence collision",
+            )
         if "staff_control" in tables:
             require(
                 sql("SELECT count(*) FROM staff_invites") == "0",
@@ -360,6 +373,21 @@ def main():
         )
         rows = list(read_rows(sql(inventory)))
         require(rows, "Expected editor assets")
+        if args.include_candidates:
+            from storage_audit import candidate_files
+
+            receipts = candidate_files(sql)
+            files = list(
+                read_rows("\n".join(f"{key}|{digest}|{n}" for key, (digest, n) in receipts.items()))
+            )
+            known = {row[0]: row for row in rows}
+            for row in files:
+                require(known.setdefault(row[0], row) == row, "Conflicting fingerprints in backup")
+            rows = list(known.values())
+            require(
+                shutil.disk_usage(DIR).free > 4 * sum(row[3] for row in rows),
+                "Insufficient private restore space",
+            )
         archive_files(remote, rows)
         restore_files(env, rows)
         print(
@@ -372,7 +400,7 @@ def main():
     print(
         "Restore drill OK",
         round(monotonic() - start),
-        "s. Imported WordPress image storage is separate.",
+        "s. A full independent WordPress image backup is still required.",
     )
 
 

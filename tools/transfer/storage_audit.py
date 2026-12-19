@@ -10,6 +10,7 @@ import json
 import sqlite3
 from collections import Counter
 from contextlib import closing
+from itertools import islice
 from time import monotonic
 
 from artifacts import inventory
@@ -19,15 +20,15 @@ from press import verify_objects
 from publication import ARCHIVE, require
 from target import Target, TransferError, checked_catalog
 
-SQL = """
+LOCAL_ROUTES = """
 SELECT r.path_hash,encode(sha256(convert_to(r.path,'UTF8')),'hex'),
        r.mime,r.action,o.object_key,o.sha256,o.byte_count,
        coalesce((SELECT string_agg(concat_ws(',',media_id,kind,width,height),';')
                   FROM wp_image_owners a WHERE a.path_hash=r.path_hash),'')
  FROM wp_image_routes r JOIN media_objects o USING(object_key)
  LEFT JOIN wp_offloaded f USING(object_key)
- WHERE f.object_key IS NULL AND r.path_hash BETWEEN '{lo}' AND '{hi}';
-"""
+ WHERE f.object_key IS NULL AND """
+SQL = LOCAL_ROUTES + "r.path_hash BETWEEN '{lo}' AND '{hi}';"
 
 SOURCE = """
 SELECT p.id,p.filename,p.wire,p.rank,f.bytes,f.ext,f.digest,f.owners,
@@ -79,6 +80,56 @@ def compare(index, parts, objects):
         objects.setdefault(obj, (sha, int(size))) == (sha, int(size)), "Conflicting object identifier"
     )
     return action, int(size)
+
+
+def backup_rows(rows, sql):
+    """Check individual candidate URLs against a restored DB, including shared local files."""
+    records = {}
+    for row in rows:
+        key, info = expected(row)
+        require(
+            len(key) == 64 and key not in records and info[2] != "hold", "Unexpected archive candidate"
+        )
+        records[key] = info
+    require(records, "Empty archive selection")
+    objects = {}
+    # Only path hashes from validated filename receipts go to the offline DB.
+    while records:
+        batch = {k: records[k] for k in islice(records, 800)}
+        for k in batch:
+            del records[k]
+        query = LOCAL_ROUTES + "r.path_hash IN (" + ",".join("'" + k + "'" for k in batch) + ");"
+        for line in sql(query).splitlines():
+            compare(batch, line.split("|"), objects)
+        require(not batch, "Restored catalog lacks original or review URL")
+    require(len(objects) == len(set(sha for sha, _ in objects.values())), "Duplicate media in archive")
+    return objects
+
+
+def candidate_files(sql):
+    """Never authorize an offload. A copy of this subset is not a full media backup."""
+    index = ARCHIVE / "image-plan.sqlite"
+    require(index.is_file() and index.resolve() == index, "Missing protected index")
+    with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True, timeout=45)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("ATTACH DATABASE ? AS src", (checked_catalog()[0].as_uri() + "?mode=ro&immutable=1",))
+        db.execute("PRAGMA query_only=ON")
+        include = "proposal IN ('original','review')"
+        n = db.execute("SELECT count(*) FROM src.files WHERE " + include).fetchone()[0]
+        rows = list(db.execute(SOURCE + " AND f." + include, (b"\x00" * 32, b"\xff" * 32)))
+        require(n > 0 and len(rows) == n, "Unaccounted archive candidate")
+        objects = backup_rows(rows, sql)
+        print(
+            "Recovery subset",
+            n,
+            "paths",
+            len(objects),
+            "files",
+            sum(size for _, size in objects.values()),
+            "bytes",
+            flush=True,
+        )
+        return objects
 
 
 def static(target):
@@ -158,7 +209,6 @@ def verify(target, db, physical, readback=None):
         checked = readback(target, objects) if readback else set()
         require(checked <= objects.keys(), "Unexpected comparison receipt")
         iterator = ((k, v) for k, v in objects.items() if k not in checked)
-        from itertools import islice
 
         offset = len(checked)
         while chunk := dict(islice(iterator, 20000)):

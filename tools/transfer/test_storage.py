@@ -88,6 +88,29 @@ class ImageAudit(unittest.TestCase):
         with self.assertRaises(TransferError):
             compare(index, measured(), {})
 
+    def test_backup_covers_shared_candidates_without_changing_policy(self):
+        from storage_audit import backup_rows
+
+        def fetch(query):
+            self.assertIn(measured()[0], query)
+            self.assertIn("f.object_key IS NULL", query)
+            self.assertNotIn("UPDATE", query.upper())
+            return "|".join(measured())
+
+        rows = [record(policy="keep")]
+        self.assertEqual(backup_rows(rows, fetch), {measured()[4]: (measured()[5], 5)})
+        for values in (
+            "",
+            "|".join(measured(policy="review")),
+            "|".join(measured(owners="")),
+            "|".join(measured(size="18")),
+        ):
+            with self.assertRaises(TransferError):
+                backup_rows(rows, lambda _: values)
+        for bad in [[], [record(), record()], [record(committed=0)], [record(policy="hold")]]:
+            with self.assertRaises(TransferError):
+                backup_rows(bad, fetch)
+
     @patch("storage_audit.inventory")
     def test_static(self, mock):
         key, _, route, *rest = record()
