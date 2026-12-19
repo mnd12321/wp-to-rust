@@ -82,6 +82,10 @@ def main():
     settings = extract()
     assert json.loads(target.sql("SELECT profile FROM channel_config WHERE singleton")) == settings
     truth = snapshot()
+    sys.path.insert(0, str(BASE / "tests/dev"))
+    from publisher import identity
+
+    truth["publisher"] = identity()[0]
     frozen = {}
     for p in posts():
         p["links"] = article_links(p)

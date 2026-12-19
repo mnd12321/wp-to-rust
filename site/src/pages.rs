@@ -99,11 +99,13 @@ async fn story(
     channels: Option<&Channels>,
 ) -> Result<Response> {
     let s = render::unpack(&row)?;
+    let (info, publisher) = crate::publisher::load(db).await?;
     let mut context = Context {
+        publisher,
         discussion: Some(crate::discussion::load(db, s.id, comment_page, None).await?),
         clips: crate::video::load(db, &s).await?,
         figures: crate::figures::load(db, std::slice::from_ref(&s)).await?,
-        info: crate::info::ready(db).await?,
+        info,
         profile: db
             .query_opt(
                 "SELECT * FROM reader_authors WHERE byline=$1",
@@ -348,11 +350,13 @@ async fn listing(
     } else {
         String::new()
     };
+    let (info, publisher) = crate::publisher::load(db).await?;
     Ok(Html(edition::listing(
         &stories,
         &pics,
         Collection {
-            info: crate::info::ready(db).await?,
+            publisher,
+            info,
             amp,
             here: &link(&base, page, q),
             title: &title,

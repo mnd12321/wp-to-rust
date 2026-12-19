@@ -358,6 +358,7 @@ pub(crate) fn connected(
         context.profile.as_ref(),
         amp,
         discussion.map(|d| d.total),
+        context.publisher.as_ref(),
     );
     meta.push_str(&crate::video::metadata(
         &context.clips,

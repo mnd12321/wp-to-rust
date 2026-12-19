@@ -110,6 +110,10 @@ def inspect(post, amp, body, expected, *, release=False):
         videos=int(ORIGIN + post["path"] in expected["video"]),
     )
     article = head.values[0]
+    if "publisher" in expected:
+        from publisher_check import verify_nodes
+
+        verify_nodes(head.values, expected["publisher"], "story")
     assert article["commentCount"] == expected["counts"][post["id"]]
     author = doc["author"].strip()
     address = expected["authors"][author]
@@ -161,6 +165,11 @@ def main():
     assert not args.without_video or args.port == 4281
     Target("disposable" if args.port == 4281 else "vultr")
     expected = snapshot(args.without_video)
+    if args.port == 4280:
+        sys.path.insert(0, str(BASE / "tests/dev"))
+        from publisher import identity
+
+        expected["publisher"] = identity()[0]
     sessions = local()
     clients = []
 

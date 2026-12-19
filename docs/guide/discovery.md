@@ -12,6 +12,7 @@
 
 ## 검증
 
+- `python3 tools/transfer/publisher.py`로 보관한 33개 페이지의 발행사·대표 연락처·소재지·공식 계정과 로고를 비교한다. 512×512 로고 이관 후 `--target vultr`로 적용한다. `python3 tests/archive/verify_publisher.py`로 실제 파일, 홈, 안내와 기자 연결을 검사한다. 기자 개인 연락처·로그인 정보는 포함하지 않는다.
 - 원본 증빙이 있는 환경에서 `python3 tools/transfer/info.py`로 공개된 안내 문서와 지도·이미지를 대조한다. 원본 HTML에서 허용한 요소와 메타데이터만 추출한다.
 - 해당 사진을 먼저 등록하고 `--target disposable`로 검증한다. 승인된 비공개 개발 대상은 `--target vultr`다. 재실행 시 기존 행과 충돌하면 전체 묶음을 중단한다.
 - `python3 tests/archive/verify_info.py disposable`로 본문·제목·메타·예전 주소·미디어·지도·AMP를 확인한다. `tests/dev/check.sh`는 합성 자료로 경계 조건과 충돌을 검사한다.

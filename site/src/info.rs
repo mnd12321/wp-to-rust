@@ -161,7 +161,7 @@ pub async fn page(
 ) -> Result<Response> {
     let row = db
         .query_opt(
-            "SELECT published,modified,contents FROM info_pages WHERE path=$1",
+            "SELECT published,modified,contents,(SELECT profile FROM publisher_identity WHERE singleton) FROM info_pages WHERE path=$1",
             &[&path],
         )
         .await?
@@ -169,6 +169,10 @@ pub async fn page(
     let published: DateTime<Utc> = row.get(0);
     let modified: DateTime<Utc> = row.get(1);
     let data: Document = serde_json::from_value(row.get(2))?;
+    let publisher = row
+        .get::<_, Option<serde_json::Value>>(3)
+        .map(crate::publisher::parse)
+        .transpose()?;
     let url = format!("{ORIGIN}{path}");
     let mut head = format!(r#"<link rel="canonical" href="{url}">"#);
     if !amp {
@@ -200,11 +204,13 @@ pub async fn page(
     if let Some(p) = &data.image {
         web["primaryImageOfPage"] = json!({"@type":"ImageObject","url":format!("{ORIGIN}{}",p.src),"width":p.width,"height":p.height});
     }
-    head.push_str(&edition::json_ld(&json!({"@context":"https://schema.org","@graph":[
-        {"@type":"WebSite","@id":format!("{ORIGIN}/#website"),"name":"이콘밍글","url":format!("{ORIGIN}/")},
+    head.push_str(&edition::json_ld(
+        &json!({"@context":"https://schema.org","@graph":[
+        crate::search::website(publisher.as_ref()),
         {"@type":"BreadcrumbList","@id":format!("{url}#breadcrumb"),"itemListElement":[
           {"@type":"ListItem","position":1,"name":"이콘밍글","item":format!("{ORIGIN}/")},
-          {"@type":"ListItem","position":2,"name":data.title,"item":url}]},web]})));
+          {"@type":"ListItem","position":2,"name":data.title,"item":url}]},web]}),
+    ));
     let title = e(&data.title);
     let body = format!(
         r#"<article class="info"><nav class="trail" aria-label="현재 위치"><a href="/">이콘밍글</a><span aria-hidden="true">›</span><span>{title}</span></nav><h1>{title}</h1><div class="policy">{}</div></article>"#,

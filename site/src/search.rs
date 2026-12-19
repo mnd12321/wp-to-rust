@@ -78,12 +78,17 @@ pub fn image_tags(image: &Value) -> String {
     }
     result
 }
-pub fn site() -> Value {
-    json!({"@type":"WebSite","@id":format!("{ORIGIN}/#website"),"url":format!("{ORIGIN}/"),"name":"이콘밍글","inLanguage":"ko-KR",
-       "publisher":{"@type":["NewsMediaOrganization","Organization"],"@id":format!("{ORIGIN}/#organization"),"name":"이콘밍글","url":format!("{ORIGIN}/")}})
+pub(crate) fn website(publisher: Option<&Value>) -> Value {
+    let mut site = json!({"@type":"WebSite","@id":format!("{ORIGIN}/#website"),"url":format!("{ORIGIN}/"),"name":"이콘밍글","inLanguage":"ko-KR",
+       "publisher":{"@type":["NewsMediaOrganization","Organization"],"@id":format!("{ORIGIN}/#organization"),"name":"이콘밍글","url":format!("{ORIGIN}/")}});
+    site["alternateName"] = site["name"].clone();
+    if let Some(org) = publisher {
+        site["publisher"] = org.clone()
+    }
+    site
 }
 pub fn article(s: &Story, photos: &Photos, profile: Option<&Profile>, amp: bool) -> String {
-    article_with_comments(s, photos, profile, amp, None)
+    article_with_comments(s, photos, profile, amp, None, None)
 }
 pub(crate) fn article_with_comments(
     s: &Story,
@@ -91,6 +96,7 @@ pub(crate) fn article_with_comments(
     profile: Option<&Profile>,
     amp: bool,
     comments: Option<i64>,
+    publisher: Option<&Value>,
 ) -> String {
     let d = &s.doc;
     let category = section(&d.category).unwrap_or("뉴스");
@@ -150,13 +156,20 @@ pub(crate) fn article_with_comments(
             author["description"] = json!(p.summary)
         }
     }
-    let homepage = site();
+    let mut homepage = website(publisher);
+    let org = homepage["publisher"].take();
+    let company = json!({"@id":org["@id"]});
+    homepage["publisher"] = company.clone();
+    if author["@type"] == "Person" {
+        author["worksFor"] = company.clone()
+    }
+    let year = posted[..4].parse::<i32>().unwrap_or_default();
     let page = json!({"@type":"WebPage","@id":format!("{url}#webpage"),"url":url,"name":d.title,"inLanguage":"ko-KR",
         "datePublished":posted,"dateModified":modified,"isPartOf":homepage,"primaryImageOfPage":{"@id":picture["@id"]},
         "breadcrumb":{"@id":format!("{url}#breadcrumb")}});
     let mut schema = json!({"@context":"https://schema.org","@type":"NewsArticle","@id":format!("{url}#richSnippet"),
         "url":url,"headline":d.title,"name":d.title,"inLanguage":"ko-KR","description":text,"image":picture,
-        "datePublished":posted,"dateModified":modified,"mainEntityOfPage":page,"publisher":homepage["publisher"],
+        "datePublished":posted,"dateModified":modified,"mainEntityOfPage":page,"publisher":org,"copyrightHolder":company,"copyrightYear":year,"isPartOf":{"@id":page["@id"]},
         "author":author,"articleSection":category,"keywords":d.tags});
     let crumbs = json!({"@context":"https://schema.org","@type":"BreadcrumbList","@id":format!("{url}#breadcrumb"),
     "itemListElement":[

@@ -74,6 +74,7 @@ OPTIONAL = (
     "automation_photos",
     "automation_history",
     "automation_results",
+    "publisher_identity",
 )
 
 

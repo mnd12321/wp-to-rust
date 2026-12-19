@@ -16,6 +16,7 @@ mod inquiries;
 pub use inquiries::capture_mail;
 pub mod media;
 mod pages;
+mod publisher;
 pub mod render;
 mod review;
 pub mod search;

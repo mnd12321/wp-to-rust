@@ -29,6 +29,7 @@ pub struct Profile {
 }
 #[derive(Default)]
 pub struct Context {
+    pub publisher: Option<Value>,
     pub discussion: Option<crate::discussion::Discussion>,
     pub clips: crate::video::Clips,
     pub figures: crate::figures::Figures,
@@ -194,6 +195,7 @@ fn card(story: &Story, photos: &Photos, kind: &str, amp: bool, priority: bool) -
 }
 
 pub struct Collection<'a> {
+    pub publisher: Option<Value>,
     pub info: bool,
     pub amp: bool,
     pub here: &'a str,
@@ -232,9 +234,12 @@ pub fn listing(
         title = "이콘밍글 - 다양한 경제 정보와 뉴스가 모여 있는 이콘밍글".into();
         let desc = "다양한 경제 정보와 뉴스가 모여 있는 이콘밍글";
         write!(head,r#"<link rel="canonical" href="{ORIGIN}/"><meta name="description" content="{desc}"><meta property="og:locale" content="ko_KR"><meta property="og:type" content="website"><meta property="og:title" content="{title}"><meta property="og:description" content="{desc}"><meta property="og:url" content="{ORIGIN}/"><meta property="og:site_name" content="이콘밍글">"#).unwrap();
-        let mut site = crate::search::site();
+        let mut site = crate::search::website(view.publisher.as_ref());
+        site["potentialAction"] = json!({"@type":"SearchAction","target":format!("{ORIGIN}/?s={{search_term_string}}"),"query-input":"required name=search_term_string"});
         site["@context"] = json!("https://schema.org");
         head.push_str(&json_ld(&site));
+        head.push_str(&json_ld(&json!({"@context":"https://schema.org","@type":"CollectionPage","@id":format!("{ORIGIN}/#webpage"),"url":format!("{ORIGIN}/"),
+         "name":title,"inLanguage":"ko-KR","isPartOf":{"@id":site["@id"]},"about":{"@id":site["publisher"]["@id"]}})));
         head.push_str(&crate::search::image_tags(&crate::search::brand_image()));
     } else {
         if view.page > 1 {
@@ -254,8 +259,15 @@ pub fn listing(
                 write!(head,r#"<meta name="description" content="{desc}"><meta property="og:description" content="{desc}">"#).unwrap();
             }
             head.push_str(&crate::search::image_tags(&crate::search::brand_image()));
-            head.push_str(&json_ld(&json!({"@context":"https://schema.org","@type":"ProfilePage","url":location,
-        "mainEntity":{"@type":"Person","name":p.byline,"url":format!("{ORIGIN}{}",p.path),"description":p.summary}})));
+            let website = crate::search::website(view.publisher.as_ref());
+            let identity = format!("{ORIGIN}{}", p.path);
+            head.push_str(&json_ld(&json!({"@context":"https://schema.org","@type":"ProfilePage","@id":format!("{location}#webpage"),"url":location,"name":title,"inLanguage":"ko-KR",
+              "isPartOf":website,"breadcrumb":{"@id":format!("{location}#breadcrumb")},
+              "mainEntity":{"@type":"Person","@id":identity,"name":p.byline,"url":identity,"description":p.summary,
+                "worksFor":{"@id":website["publisher"]["@id"]},"mainEntityOfPage":{"@id":format!("{location}#webpage")}}})));
+            head.push_str(&json_ld(&json!({"@context":"https://schema.org","@type":"BreadcrumbList","@id":format!("{location}#breadcrumb"),"itemListElement":[
+               {"@type":"ListItem","position":1,"name":"이콘밍글","item":format!("{ORIGIN}/")},
+               {"@type":"ListItem","position":2,"name":p.byline,"item":location}]})));
             write!(
                 html,
                 r#"<div class="profile"><span class="section">{}</span><h1>{}</h1><p>{}</p></div>"#,
