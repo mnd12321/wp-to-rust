@@ -1,5 +1,6 @@
 use crate::{
     Fault, Result, Site,
+    channels::Channels,
     domain::{article_path, section},
     edition::{self, Collection, Context, Profile},
     render, syndication,
@@ -49,7 +50,12 @@ fn profile(row: tokio_postgres::Row) -> Profile {
     }
 }
 
-async fn story(db: &Client, row: tokio_postgres::Row, amp: bool) -> Result<Response> {
+async fn story(
+    db: &Client,
+    row: tokio_postgres::Row,
+    amp: bool,
+    channels: Option<&Channels>,
+) -> Result<Response> {
     let s = render::unpack(&row)?;
     let mut context = Context {
         profile: db
@@ -89,7 +95,10 @@ async fn story(db: &Client, row: tokio_postgres::Row, amp: bool) -> Result<Respo
     let photos = render::photos(db, &items).await?;
     let s = items.remove(0);
     context.others = items;
-    Ok(Html(render::connected(&s, &photos, amp, false, &context)).into_response())
+    Ok(Html(render::connected(
+        &s, &photos, amp, false, &context, channels,
+    ))
+    .into_response())
 }
 type Params = HashMap<String, String>;
 fn link(base: &str, page: i64, q: &str) -> String {
@@ -151,7 +160,12 @@ fn tag_slug(s: &str) -> Option<String> {
     }
     Some(name.into_owned())
 }
-async fn listing(db: &Client, path: &str, params: &Params) -> Result<Response> {
+async fn listing(
+    db: &Client,
+    path: &str,
+    params: &Params,
+    channels: Option<&Channels>,
+) -> Result<Response> {
     let mut parts: Vec<_> = path.split('/').filter(|v| !v.is_empty()).collect();
     let mut page = 1_i64;
     if parts.len() >= 2 && parts[parts.len() - 2] == "page" {
@@ -270,6 +284,7 @@ async fn listing(db: &Client, path: &str, params: &Params) -> Result<Response> {
             next: &next,
             profile: writer.as_ref(),
         },
+        channels,
     ))
     .into_response())
 }
@@ -351,9 +366,60 @@ pub async fn view(State(s): State<Site>, uri: Uri) -> Result<Response> {
             if key != live || no_amp != plain || !path.ends_with('/') {
                 return moved(&format!("{live}{suffix}"));
             }
-            return story(&db, row, amp).await;
+            return story(&db, row, amp, None).await;
         }
         return Ok(missing(false));
     }
-    listing(&db, path, &params).await
+    listing(&db, path, &params, None).await
+}
+
+async fn as_html(page: Response) -> Result<String> {
+    if !page.status().is_success() {
+        return Err(Fault::not_found());
+    }
+    let content = axum::body::to_bytes(page.into_body(), 8 * 1024 * 1024)
+        .await
+        .map_err(|_| "문서가 너무 큽니다.")?;
+    String::from_utf8(content.to_vec()).map_err(|_| "UTF-8 문서가 아닙니다.".into())
+}
+
+// Intentionally separate from the HTTP router. Only the local process can request
+// a release projection, and the sample must have an evidenced author and tag.
+pub async fn release_proof(pool: &deadpool_postgres::Pool) -> Result<serde_json::Value> {
+    let db = pool.get().await?;
+    let config = Channels::load(&db).await?;
+    let row=db.query_opt(r#"SELECT p.*,a.path AS author_link,i.section,t.slug AS subject,
+      left(p.doc->>'title',8) AS term
+      FROM published p JOIN reader_index i ON (p.id,p.live)=(i.id,i.live)
+      JOIN reader_authors a ON a.byline=i.byline
+      CROSS JOIN LATERAL (SELECT slug FROM reader_tags WHERE lower(name)=ANY(i.tags) ORDER BY slug LIMIT 1) t
+      WHERE EXISTS(SELECT 1 FROM jsonb_array_elements(p.doc->'blocks') b
+        WHERE b->>'kind'='paragraph' AND length(trim(b->>'html'))>0)
+      ORDER BY p.published_at DESC,p.id DESC LIMIT 1"#,&[]).await?.ok_or_else(Fault::not_found)?;
+    let path: String = row.get("path");
+    let section: String = row.get("section");
+    let author: String = row.get("author_link");
+    let subject: String = row.get("subject");
+    let term: String = row.get("term");
+    let query = Params::from([("s".into(), term)]);
+    let empty = Params::new();
+    let mut result =
+        serde_json::json!({"path":path,"robots":crate::channels::robots(),"ads":config.ads});
+    for (name, route, params) in [
+        ("home", "/", &empty),
+        ("author", author.as_str(), &empty),
+        ("category", &format!("/category/{section}/"), &empty),
+        ("tag", &format!("/tag/{subject}/"), &empty),
+        ("search", "/", &query),
+    ] {
+        result[name] = as_html(listing(&db, route, params, Some(&config)).await?)
+            .await?
+            .into();
+    }
+    for (name, amp) in [("article", false), ("amp", true)] {
+        result[name] = as_html(story(&db, row.clone(), amp, Some(&config)).await?)
+            .await?
+            .into();
+    }
+    Ok(result)
 }

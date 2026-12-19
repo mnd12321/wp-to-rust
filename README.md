@@ -2,7 +2,7 @@
 
 한국어 뉴스 사이트와 편집실을 같은 Rust 서비스에서 운영하기 위한 **비공개 검증용 구현**이다. 기사와 이미지의 기존 주소를 보존하면서 편집·즉시 발행·예약 발행을 한 번에 이전한다.
 
-[개발 및 테스트](docs/guide/development.md) · [사진 이관](docs/guide/images.md) · [검색 및 편집](docs/guide/editorial.md) · [전환 계획](docs/guide/plan.md) · [작업 인덱스](AGENTS.md)
+[개발 및 테스트](docs/guide/development.md) · [사진 이관](docs/guide/images.md) · [검색 및 편집](docs/guide/editorial.md) · [검색 공개·광고](docs/guide/channels.md) · [전환 계획](docs/guide/plan.md) · [작업 인덱스](AGENTS.md)
 
 | 영역 | 코드 |
 |---|---|

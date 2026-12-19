@@ -7,6 +7,7 @@ DO $$BEGIN
  IF has_column_privilege('newsroom','media','wp_source','INSERT') OR has_table_privilege('newsroom','wp_image_routes','INSERT') OR has_table_privilege('newsroom','wp_offloaded','UPDATE') THEN RAISE EXCEPTION 'import authority granted to web worker'; END IF;
  IF has_table_privilege('newsroom','reader_index','UPDATE') OR has_table_privilege('newsroom','reader_authors','INSERT') THEN RAISE EXCEPTION 'web worker may not edit directory or discovery directly'; END IF;
  IF has_table_privilege('newsroom','desk_heads','INSERT') OR has_table_privilege('newsroom','desk_heads','UPDATE') THEN RAISE EXCEPTION 'worker may not change desk cache'; END IF;
+ IF has_table_privilege('newsroom','channel_config','INSERT') OR has_table_privilege('newsroom','channel_config','UPDATE') OR has_table_privilege('newsroom','channel_config','DELETE') THEN RAISE EXCEPTION 'web worker may not change publisher configuration'; END IF;
  IF has_table_privilege('newsroom','wp_sitemap_images','INSERT') THEN RAISE EXCEPTION 'image sitemap is immutable'; END IF;
  IF has_table_privilege('newsroom','wp_blocks','INSERT') THEN RAISE EXCEPTION 'source blocks must be read only';END IF;
 END$$;

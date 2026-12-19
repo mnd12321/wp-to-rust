@@ -1,4 +1,5 @@
 //! Server-rendered reader navigation. Every story is a real published URL.
+use crate::channels::Channels;
 use crate::domain::{escape as e, section, time_kst};
 use crate::render::{self, ORIGIN, Photos, Story};
 use chrono::{Datelike, Utc};
@@ -38,6 +39,9 @@ pub struct Layout<'a> {
     pub amp: bool,
     pub preview: bool,
     pub tools: bool,
+    pub channels: Option<&'a Channels>,
+    pub byline: Option<&'a str>,
+    pub indexable: bool,
 }
 pub fn json_ld(data: &Value) -> String {
     let payload = data
@@ -107,14 +111,39 @@ pub fn shell(title: &str, meta: &str, body: &str, mode: Layout<'_>) -> String {
         ""
     };
     let footer_logo = brand();
+    let release = mode.channels.filter(|_| !mode.preview);
+    let robots = match release {
+        None => "noindex,nofollow",
+        Some(_) if mode.home => "follow, index",
+        Some(_) if mode.indexable => {
+            "follow, index, max-snippet:-1, max-video-preview:-1, max-image-preview:large"
+        }
+        Some(_) => "follow, noindex",
+    };
+    let extra = release.map(|v| v.head(amp)).unwrap_or_default();
+    let fallback = release
+        .filter(|_| !amp)
+        .map(Channels::fallback)
+        .unwrap_or_default();
+    let after = release
+        .filter(|_| !amp)
+        .map(|_| Channels::end(mode.byline))
+        .unwrap_or_default();
+    let private = if release.is_some() {
+        String::new()
+    } else {
+        format!(
+            r#"<div class="private" role="region" aria-label="개발 환경"><div class="wrap"><span>{label}<span class="notice"> · 외부에 발행되지 않습니다</span></span><span class="day">{date} ({day})</span>{desk}</div></div>"#
+        )
+    };
     format!(
-        r##"<!doctype html><html{root} lang="ko"><head><meta charset="utf-8"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23165ccc'/%3E%3Cpath fill='white' d='M5 6h23l-4 5H5zm0 8h18l-4 5H5zm0 8h23l-4 5H5z'/%3E%3C/svg%3E"><meta name="viewport" content="width=device-width,minimum-scale=1,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>{}</title>{meta}<link rel="alternate" type="application/rss+xml" href="{ORIGIN}/feed/" title="이콘밍글 RSS">{boiler}<style{style}>{CSS}</style>{script}</head><body>
+        r##"<!doctype html><html{root} lang="ko"><head><meta charset="utf-8"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23165ccc'/%3E%3Cpath fill='white' d='M5 6h23l-4 5H5zm0 8h18l-4 5H5zm0 8h23l-4 5H5z'/%3E%3C/svg%3E"><meta name="viewport" content="width=device-width,minimum-scale=1,initial-scale=1"><meta name="robots" content="{robots}"><title>{}</title>{meta}<link rel="alternate" type="application/rss+xml" href="{ORIGIN}/feed/" title="이콘밍글 RSS">{boiler}<style{style}>{CSS}</style>{script}{extra}</head><body>{fallback}
  <a class="skip" href="#main">본문 바로가기</a>
- <div class="private" role="region" aria-label="개발 환경"><div class="wrap"><span>{label}<span class="notice"> · 외부에 발행되지 않습니다</span></span><span class="day">{date} ({day})</span>{desk}</div></div>
+ {private}
  <header id="top"><div class="wrap mast">{logo}<nav aria-label="주요 메뉴">{sections}</nav>{search}</div></header>
  <main class="wrap" id="main">{body}</main>
  <footer><div class="wrap">{footer_logo}<nav aria-label="하단 메뉴"><a href="/category/economy/">경제</a><a href="/category/car/">자동차</a><a href="/feed/">RSS</a><a href="#top">맨 위로 ↑</a></nav></div></footer>
- </body></html>"##,
+ {after}</body></html>"##,
         e(title)
     )
 }
@@ -166,7 +195,12 @@ pub struct Collection<'a> {
     pub next: &'a str,
     pub profile: Option<&'a Profile>,
 }
-pub fn listing(stories: &[Story], photos: &Photos, view: Collection<'_>) -> String {
+pub fn listing(
+    stories: &[Story],
+    photos: &Photos,
+    view: Collection<'_>,
+    channels: Option<&Channels>,
+) -> String {
     let home = view.page == 1 && view.base == "/" && view.query.is_empty();
     let mut html = String::new();
     let mut title = format!("{} - 이콘밍글", view.title);
@@ -204,7 +238,11 @@ pub fn listing(stories: &[Story], photos: &Photos, view: Collection<'_>) -> Stri
         }
     }
     if stories.is_empty() {
-        html.push_str(r#"<section class="empty"><h2>아직 발행한 기사가 없습니다.</h2><a href="/desk/new">첫 글 작성</a></section>"#)
+        html.push_str(r#"<section class="empty"><h2>아직 발행한 기사가 없습니다.</h2>"#);
+        if channels.is_none() {
+            html.push_str(r#"<a href="/desk/new">첫 글 작성</a>"#)
+        }
+        html.push_str("</section>")
     } else if home && stories.len() >= 4 {
         let split = stories.len().min(5);
         write!(html,r#"<div class="front">{}<section class="highlights"><h2 class="heading">주요 기사</h2>"#,card(&stories[0],photos,"lead",false,true)).unwrap();
@@ -265,6 +303,8 @@ pub fn listing(stories: &[Story], photos: &Photos, view: Collection<'_>) -> Stri
         Layout {
             home,
             active,
+            channels,
+            indexable: view.profile.is_some() && view.query.is_empty(),
             query: view.query,
             ..Layout::default()
         },

@@ -186,3 +186,7 @@ footer .brand svg{width:22px;height:22px}
  .private,.mast form,.mast nav,.edit-link,.controls,footer,aside,.skip{display:none}
  .columns{display:block}.copy,.copy.large{font-size:12pt}figure{break-inside:avoid}
 }
+.ad-slot,.amp-slot{margin:1.6rem auto;max-width:100%}
+.ad-slot{min-height:280px}
+.amp-slot{max-width:336px}
+#taboola-below-article-thumbnails{min-height:300px;margin-top:2rem}

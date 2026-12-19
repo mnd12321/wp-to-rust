@@ -70,6 +70,7 @@ echo 'Restart recovery, pinned scheduled version and single event OK'
 python3 tests/dev/legacy_check.py
 python3 tests/dev/vault_check.py
 python3 tests/dev/reader_check.py
+python3 tests/dev/channel_check.py
 python3 tests/dev/sitemap_check.py
 
 python3 tests/dev/news_check.py

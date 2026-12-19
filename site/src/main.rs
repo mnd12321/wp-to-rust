@@ -30,6 +30,16 @@ async fn main() {
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
+    if std::env::args().nth(1).as_deref() == Some("--release-proof") {
+        match econmingle::release_proof(&pool).await {
+            Ok(proof) => println!("{proof}"),
+            Err(_) => {
+                eprintln!("release proof unavailable");
+                std::process::exit(2)
+            }
+        }
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--enroll-media") {
         db::enroll_legacy(&pool)
             .await

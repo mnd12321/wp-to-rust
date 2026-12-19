@@ -2,6 +2,7 @@
 //! formats. Sizes come from the original catalog, not from invented images.
 use chrono::{DateTime, Utc};
 use econmingle::{
+    Channels,
     domain::{Document, escape, retired},
     render::{self, Photo, Photos, Story},
 };
@@ -25,7 +26,12 @@ struct Entry {
     modified: DateTime<Utc>,
     dimensions: HashMap<String, (i32, i32)>,
 }
-fn run(mut e: Entry, export: bool, heads: bool) -> Result<(usize, bool), String> {
+fn run(
+    mut e: Entry,
+    export: bool,
+    heads: bool,
+    channels: Option<&Channels>,
+) -> Result<(usize, bool), String> {
     if e.source.len() != e.doc.blocks.len() {
         return Err("block count".into());
     }
@@ -94,7 +100,42 @@ fn run(mut e: Entry, export: bool, heads: bool) -> Result<(usize, bool), String>
         story.path
     );
     for amp in [false, true] {
-        let html = render::article(&story, &map, amp, false);
+        let html = if let Some(c) = channels {
+            let text = render::proof_article(&story, &map, amp, c);
+            let has_ad = story.doc.blocks.iter().any(|b| {
+                b.kind == "paragraph"
+                    && !render::text_only(&econmingle::domain::clean_html(&b.html))
+                        .trim()
+                        .is_empty()
+            });
+            if text.contains("noindex")
+                || text.contains("href=\"/desk")
+                || text.contains("127.0.0.1")
+                || !text.contains("max-image-preview:large")
+                || text
+                    .matches(if amp {
+                        "<amp-ad "
+                    } else {
+                        "<ins class=\"adsbygoogle\""
+                    })
+                    .count()
+                    != usize::from(has_ad)
+                || text
+                    .matches(if amp {
+                        "<amp-embed "
+                    } else {
+                        "id=\"taboola-below-article-thumbnails\""
+                    })
+                    .count()
+                    != 1
+                || text.matches("gtag('event','view_post'").count() != usize::from(!amp)
+            {
+                return Err("release rendering".into());
+            }
+            text
+        } else {
+            render::article(&story, &map, amp, false)
+        };
         if !html.contains(&canonical)
             || html.contains("<html amp") != amp
             || retired(&html)
@@ -127,13 +168,25 @@ fn run(mut e: Entry, export: bool, heads: bool) -> Result<(usize, bool), String>
 fn main() {
     let mut failures = HashMap::<String, Vec<i64>>::new();
     let (mut posts, mut blocks, mut review) = (0, 0, 0);
-    let export = std::env::args().any(|s| s == "--amp");
+    let mut lines = io::stdin().lock().lines();
+    let release = std::env::args().any(|s| s == "--release-amp");
+    let channels = if release {
+        let envelope = lines
+            .next()
+            .expect("missing profile")
+            .expect("failed to read profile");
+        let input = serde_json::from_str(&envelope).expect("invalid profile envelope");
+        Some(Channels::parse(input).expect("invalid profile"))
+    } else {
+        None
+    };
+    let export = release || std::env::args().any(|s| s == "--amp");
     let heads = std::env::args().any(|s| s == "--heads");
     assert!(!(heads && export));
-    for line in io::stdin().lock().lines() {
+    for line in lines {
         let e: Entry = serde_json::from_str(&line.unwrap()).expect("invalid offline record");
         let id = e.id;
-        match run(e, export, heads) {
+        match run(e, export, heads, channels.as_ref()) {
             Ok((n, hold)) => {
                 posts += 1;
                 blocks += n;

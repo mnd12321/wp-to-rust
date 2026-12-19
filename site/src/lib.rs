@@ -1,4 +1,7 @@
+mod channels;
+pub use channels::Channels;
 pub mod db;
+pub use pages::release_proof;
 pub mod domain;
 mod download;
 mod edition;
@@ -158,6 +161,8 @@ async fn editor() -> Html<&'static str> {
 pub fn app(pool: Pool) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/ads.txt", get(channels::sellers))
+        .route("/ads", get(channels::sellers))
         .route(
             "/robots.txt",
             get(|| async { "User-agent: *\nDisallow: /\n" }),

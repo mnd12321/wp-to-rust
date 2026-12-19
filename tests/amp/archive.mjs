@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { writeFile } from "node:fs/promises";
 const path=(name)=>fileURLToPath(new URL("../../.local/dev/"+name,import.meta.url));
+const release=process.argv.includes("--release");
 const checker=await validator.getInstance(path("ampvalidator.js"));
 let passed=0,failed=0;
 const reasons=new Map(),unknown=new Set(),ids=new Set();
@@ -21,13 +22,13 @@ for await(const line of createInterface({input:process.stdin})){
       const group=reasons.get(code);
       if(group.ids.length<5&&!group.ids.includes(id))group.ids.push(id);
       group.count++;
-      if(!unknown.has(code)&&unknown.size<12)console.error(code,id,err.message.slice(0,148));
+      if(!unknown.has(code)&&unknown.size<12)console.error(code,id,release?"":err.message.slice(0,148));
       unknown.add(code);
     }
   }
   if(ids.size%2000===0)console.log("Validated",ids.size,"failed",failed);
 }
 const report={passed,failed,reasons:Object.fromEntries(reasons)};
-await writeFile(path("archive/amp.json"),JSON.stringify(report,null,2)+"\n",{mode:0o600});
+await writeFile(path(release?"archive/amp-release.json":"archive/amp.json"),JSON.stringify(report,null,2)+"\n",{mode:0o600});
 console.log("AMP results",JSON.stringify(report).slice(0,530));
 if(failed||passed!==10388)process.exitCode=1;

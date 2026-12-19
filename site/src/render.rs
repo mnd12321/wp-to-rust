@@ -1,5 +1,6 @@
 use crate::{
     Result,
+    channels::Channels,
     domain::{Document, clean_html, clean_preserved, escape as e, plain, time_kst},
     edition::{self, Context, Layout},
 };
@@ -198,6 +199,15 @@ pub(crate) fn card_image(f: &Photo, kind: &str, amp: bool, priority: bool) -> St
     )
 }
 pub fn body(d: &Document, photos: &Photos, amp: bool, absolute: bool) -> String {
+    story_body(d, photos, amp, absolute, None)
+}
+fn story_body(
+    d: &Document,
+    photos: &Photos,
+    amp: bool,
+    absolute: bool,
+    mut slot: Option<&Channels>,
+) -> String {
     let mut html = String::new();
     let mut first = true;
     for b in &d.blocks {
@@ -210,7 +220,15 @@ pub fn body(d: &Document, photos: &Photos, amp: bool, absolute: bool) -> String 
             inline = inline.replace("href=\"https://econmingle.com/", "href=\"/");
         }
         match b.kind.as_str() {
-            "paragraph" => write!(html, "<p>{inline}</p>").unwrap(),
+            "paragraph" => {
+                write!(html, "<p>{inline}</p>").unwrap();
+                if slot.is_some()
+                    && !text_only(&inline).trim().is_empty()
+                    && let Some(channel) = slot.take()
+                {
+                    html.push_str(&channel.ad(amp))
+                }
+            }
             "heading" => {
                 let lv = b.level.clamp(2, 6);
                 write!(html, "<h{lv}>{inline}</h{lv}>").unwrap()
@@ -249,7 +267,11 @@ pub fn body(d: &Document, photos: &Photos, amp: bool, absolute: bool) -> String 
 }
 
 pub fn article(s: &Story, photos: &Photos, amp: bool, preview: bool) -> String {
-    connected(s, photos, amp, preview, &Context::default())
+    connected(s, photos, amp, preview, &Context::default(), None)
+}
+/// Headless validation only. No HTTP request is allowed to select this profile.
+pub fn proof_article(s: &Story, photos: &Photos, amp: bool, channels: &Channels) -> String {
+    connected(s, photos, amp, false, &Context::default(), Some(channels))
 }
 pub(crate) fn connected(
     s: &Story,
@@ -257,7 +279,9 @@ pub(crate) fn connected(
     amp: bool,
     preview: bool,
     context: &Context,
+    channels: Option<&Channels>,
 ) -> String {
+    let channels = channels.filter(|_| !preview);
     let d = &s.doc;
     let title = crate::search::title(d);
     let meta = crate::search::article(s, photos, context.profile.as_ref(), amp);
@@ -274,7 +298,7 @@ pub(crate) fn connected(
         e(byline)
     };
     let tags = edition::tag_links(&d.tags, context);
-    let action = if preview || amp {
+    let action = if preview || amp || channels.is_some() {
         String::new()
     } else {
         format!(
@@ -296,7 +320,8 @@ pub(crate) fn connected(
         String::new()
     };
     let trail = edition::breadcrumb(s);
-    let article = body(d, photos, amp && !preview, false);
+    let article = story_body(d, photos, amp && !preview, false, channels);
+    let recommendations = channels.map(|c| c.below_article(amp)).unwrap_or_default();
     let related = edition::related(
         &context.others,
         photos,
@@ -311,7 +336,7 @@ pub(crate) fn connected(
     let content = format!(
         r#"<div class="reading {width}"><article><div class="eyebrow">{trail}{action}</div><h1>{}</h1>
      <div class="line"><div class="by"><b>{author}</b><div class="dates"><span>입력 <time datetime="{posted}">{}</time></span>{changed}</div></div>{controls}</div>
-     <div class="copy">{article}</div>{tags}</article>{related}</div>"#,
+     <div class="copy">{article}</div>{tags}{recommendations}</article>{related}</div>"#,
         e(&d.title),
         date(s.published)
     );
@@ -323,6 +348,9 @@ pub(crate) fn connected(
             amp,
             preview,
             tools: true,
+            channels,
+            byline: Some(byline),
+            indexable: true,
             active: &d.category,
             ..Layout::default()
         },

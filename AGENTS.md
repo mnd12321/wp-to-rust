@@ -7,6 +7,7 @@
 | 실행·테스트·배포 | [개발 환경](docs/guide/development.md) |
 | 주소·썸네일·중복·보관 | [이미지 이관](docs/guide/images.md) |
 | 원고·발행·편집·SEO | [기사 규칙](docs/guide/editorial.md) |
+| 공개 검색·분석·광고·푸시 | [매체 설정](docs/guide/channels.md) |
 | 플러그인 기능·검수·전환 | [계획](docs/guide/plan.md) |
 | 소유자 전용 실사·복구·결정 이력 | 로컬에 있을 때 `docs/local-index.md` |
 
