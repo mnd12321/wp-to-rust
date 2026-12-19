@@ -114,6 +114,8 @@ def alternatives(body, amp, publisher):
 
 def inspect(post, amp, body, expected, *, release=False):
     post = projected(post, expected.get("reference", {}))
+    if post["id"] in expected.get("bindings", {}):
+        post = dict(post, videoSchema=expected["bindings"][post["id"]])
     alternatives(body, amp, "publisher" in expected)
     assert ("<html amp" in body) == amp
     assert not RETIRED.search(body)
@@ -149,6 +151,12 @@ def inspect(post, amp, body, expected, *, release=False):
         videos=int(ORIGIN + post["path"] in expected["video"]),
     )
     article = head.values[0]
+    keywords = doc.get("focus", "").strip()
+    assert head.tags.get("keywords") == (keywords or None)
+    assert article.get("keywords") == (
+        (keywords or None) if post.get("videoSchema", {}).get("hasKeywords", True) else None
+    )
+    assert head.article_tags == doc["tags"]
     if "publisher" in expected:
         from publisher_check import verify_nodes
 
@@ -223,6 +231,11 @@ def snapshot(without_video=False):
     }
     assert len(expected["authors"]) == 11 and len(expected["counts"]) == 10389
     assert len(expected["video"]) == (0 if without_video else 3)
+    if not without_video and (ARCHIVE / "facts-details.jsonl").is_file():
+        from video_schema import records
+
+        expected["bindings"] = {r["id"]: r for r in records()}
+        assert {ORIGIN + r["path"] for r in expected["bindings"].values()} == expected["video"]
     return expected
 
 

@@ -13,9 +13,21 @@ use std::{collections::BTreeMap, fmt::Write};
 const PLAYER: &str = "https://www.youtube.com/embed/";
 pub type Clips = BTreeMap<String, Clip>;
 
+#[derive(Clone, Copy)]
+pub(crate) struct PublicationIds {
+    pub article: i32,
+    video: i32,
+    pub omit_keywords: bool,
+}
+pub(crate) fn publication_ids(clips: &Clips) -> Option<PublicationIds> {
+    clips.values().find_map(|clip| clip.ids)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Clip {
+    #[serde(skip)]
+    ids: Option<PublicationIds>,
     title: String,
     description: String,
     poster: String,
@@ -148,12 +160,18 @@ pub async fn load(db: &impl deadpool_postgres::GenericClient, s: &Story) -> Resu
     if !keys.is_empty() {
         for row in db
             .query(
-                "SELECT token,info FROM wp_videos WHERE article_id=$1 AND token=ANY($2)",
+                "SELECT token,info,article_ref,video_ref,
+                 (original_keywords IS FALSE AND EXISTS(SELECT FROM published WHERE id=$1 AND live=1))
+                 FROM wp_videos WHERE article_id=$1 AND token=ANY($2)",
                 &[&s.id, &keys],
             )
             .await?
         {
-            clips.insert(row.get(0), Clip::parse(row.get(1))?);
+            let mut clip = Clip::parse(row.get(1))?;
+            if let Some(article)=row.get::<_,Option<i32>>(2){
+                clip.ids=Some(PublicationIds{article,video:row.try_get(3)?,omit_keywords:row.get(4)});
+            }
+            clips.insert(row.get(0),clip);
         }
     }
     Ok(clips)
@@ -167,6 +185,10 @@ pub fn metadata(clips: &Clips, s: &Story, amp: bool, release: bool) -> String {
             "description":clip.description,"thumbnailUrl":format!("{ORIGIN}{}",clip.poster),
             "uploadDate":clip.date.clone().unwrap_or_else(||iso(s.published)),
             "duration":format!("PT{}S",clip.duration),"isPartOf":{"@id":format!("{ORIGIN}{}",s.path)}});
+        if let Some(ids) = clip.ids {
+            data["@id"] = json!(format!("{ORIGIN}{}#schema-{}", s.path, ids.video));
+            data["isPartOf"]["@id"] = json!(format!("{ORIGIN}{}#schema-{}", s.path, ids.article));
+        }
         if clip.youtube().is_some() {
             data["embedUrl"] = json!(clip.link);
             yt = true;

@@ -46,6 +46,21 @@ class ParityTests(unittest.TestCase):
         changed.values[0]["headline"] = "다름"
         self.assertNotEqual(core(changed), core(private))
 
+    def test_structured_evidence_is_mandatory_and_opaque(self):
+        record = core(document())
+        self.assertEqual(record["story.headline"], digest("기사"))
+        with tempfile.TemporaryDirectory() as root:
+            target = Evidence("http", Path(root))
+            for value in ("raw", None):
+                altered = dict(record)
+                if value:
+                    altered["story.headline"] = value
+                else:
+                    del altered["story.headline"]
+                with self.assertRaises(AssertionError):
+                    target.add(1, altered)
+            target.add(1, record)
+
     def test_reject_hidden_duplicate(self):
         for extra in [
             '<link rel="canonical" href="/another/">',

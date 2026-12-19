@@ -490,6 +490,7 @@ pub(crate) fn connected(
         discussion.map(|d| d.total),
         context.publisher.as_ref(),
         context.sharing_card.as_ref(),
+        crate::video::publication_ids(&context.clips),
     );
     meta.push_str(&crate::video::metadata(
         &context.clips,

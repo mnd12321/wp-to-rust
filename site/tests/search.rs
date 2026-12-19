@@ -88,6 +88,38 @@ fn focus_snippet_uses_visible_text_and_preserves_explicit_metadata() {
 }
 
 #[test]
+fn structured_headlines_and_all_sections_preserve_legacy_semantics() {
+    let mut s = example();
+    s.doc.title = "기획\u{0008}보도\u{001d} 오늘\u{001f}도".into();
+    s.doc.categories = vec!["car".into(), "economy".into()];
+    for brand in [false, true] {
+        s.doc.seo_title = if brand {
+            format!("{} - 이콘밍글", s.doc.title)
+        } else {
+            "별도 검색 제목".into()
+        };
+        for amp in [false, true] {
+            let page = article(&s, &Photos::new(), amp, false);
+            let raw = page
+                .split(r#"<script type="application/ld+json">"#)
+                .nth(1)
+                .unwrap();
+            let story: Value =
+                serde_json::from_str(raw.split("</script>").next().unwrap()).unwrap();
+            let expected = if brand {
+                "기획보도 오늘도 - 이콘밍글"
+            } else {
+                "기획보도 오늘도"
+            };
+            assert_eq!(story["headline"], expected);
+            assert_eq!(story["name"], expected);
+            assert_eq!(story["articleSection"], "경제, 자동차");
+            assert!(page.contains(r#"property="article:section" content="자동차""#));
+        }
+    }
+}
+
+#[test]
 fn preserve_editor_keywords_and_independent_article_tags() {
     let mut story = example();
     for amp in [false, true] {

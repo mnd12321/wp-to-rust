@@ -163,7 +163,7 @@ pub(crate) fn website(publisher: Option<&Value>) -> Value {
     site
 }
 pub fn article(s: &Story, photos: &Photos, profile: Option<&Profile>, amp: bool) -> String {
-    article_with_comments(s, photos, profile, amp, None, None, None)
+    article_with_comments(s, photos, profile, amp, None, None, None, None)
 }
 pub(crate) fn article_with_comments(
     s: &Story,
@@ -173,6 +173,7 @@ pub(crate) fn article_with_comments(
     comments: Option<i64>,
     publisher: Option<&Value>,
     sharing_card: Option<&Value>,
+    video_ids: Option<crate::video::PublicationIds>,
 ) -> String {
     let d = &s.doc;
     let category = section(&d.category).unwrap_or("뉴스");
@@ -254,11 +255,35 @@ pub(crate) fn article_with_comments(
     let page = json!({"@type":"WebPage","@id":format!("{url}#webpage"),"url":url,"name":d.title,"inLanguage":"ko-KR",
         "datePublished":posted,"dateModified":modified,"isPartOf":homepage,"primaryImageOfPage":{"@id":picture["@id"]},
         "breadcrumb":{"@id":format!("{url}#breadcrumb")}});
-    let mut schema = json!({"@context":"https://schema.org","@type":"NewsArticle","@id":format!("{url}#richSnippet"),
-        "url":url,"headline":d.title,"name":d.title,"inLanguage":"ko-KR","description":text,"image":picture,
+    // The original graph used every assigned section, while the URL and
+    // Open Graph card have a single primary section.
+    let mut sections: Vec<_> = d
+        .categories
+        .iter()
+        .filter_map(|slug| section(slug))
+        .collect();
+    sections.push(category);
+    sections.sort_unstable();
+    sections.dedup();
+    // Keep literal headline text, including a publisher suffix when that is
+    // the only editorial override. Drop legacy C0 controls from JSON-LD.
+    let headline: String = if d.seo_title.strip_suffix(" - 이콘밍글") == Some(&d.title) {
+        &d.seo_title
+    } else {
+        &d.title
+    }
+    .chars()
+    .filter(|c| !c.is_ascii_control() || c.is_ascii_whitespace())
+    .collect();
+    let article_id = match video_ids {
+        Some(ids) => format!("{url}#schema-{}", ids.article),
+        None => format!("{url}#richSnippet"),
+    };
+    let mut schema = json!({"@context":"https://schema.org","@type":"NewsArticle","@id":article_id,
+        "url":url,"headline":headline,"name":headline,"inLanguage":"ko-KR","description":text,"image":picture,
         "datePublished":posted,"dateModified":modified,"mainEntityOfPage":page,"publisher":org,"copyrightHolder":company,"copyrightYear":year,"isPartOf":{"@id":page["@id"]},
-        "author":author,"articleSection":category});
-    if !keywords.is_empty() {
+        "author":author,"articleSection":sections.join(", ")});
+    if !keywords.is_empty() && !video_ids.is_some_and(|ids| ids.omit_keywords) {
         schema["keywords"] = json!(keywords);
     }
     let crumbs = json!({"@context":"https://schema.org","@type":"BreadcrumbList","@id":format!("{url}#breadcrumb"),

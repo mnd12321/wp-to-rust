@@ -8,6 +8,12 @@
 4. `--target disposable` 또는 비공개 개발 대상 `--target vultr`에 한 번에 적용하고 다시 실행해 추가 0건을 확인한다. [초기판](../../site/migrations/036_search_reference.sql)의 표시값만 보완한다. 수정판·기사 이력·발행일·송출은 바꾸지 않는다.
 5. [검수함](review.md)에서 보류 문구를 검토한다. `verify_public.py`, `verify_release.py`, `verify_review.py`로 원래 페이지와 발행 후보·개발판·검수 목록을 대조한다. 자료가 바뀌면 이전 증빙과 차이를 먼저 검토한다.
 
+## 구조화 데이터 대조
+
+- 같은 시점의 공개본에서 [24개 항목](../../tests/archive/story_facts.py)을 추출한다. `facts-old.jsonl`은 기사 번호·출처·대조용 해시(주소, 제목, 항목별 해시)만 가진다. 상대 참조를 푼 뒤 일시는 UTC, 글자는 유니코드와 공백, 키워드는 집합으로 맞춘다. 탐색 순번은 세 주소가 순서대로 일치할 때만 문자와 수를 같게 본다.
+- 기존 영상 자료를 등록한 뒤 `facts-details.jsonl`에서 공개 주소·제목 해시와 영상의 두 식별자, 키워드 사용 여부를 확인한다. `python3 tools/transfer/video_schema.py`로 확인하고 위의 대상 옵션을 이용해 이관한다. [식별자](../../site/migrations/037_video_schema.sql)는 기사와 영상의 연결에 쓴다. 빈 키워드 예외는 최초 이관판에만 적용한다.
+- 과거 공개본과 새 사이트의 차이는 검수 대상 검색 설명만 허용한다. 네 화면 사이에서는 JSON-LD 원문을 파싱한 전체 객체와 메타 값도 별도로 비교한다. 성공해도 색인 결과는 공개 뒤 확인한다.
+
 ## 네 가지 출력의 일치
 
 전체 대조가 끝나면 아래 순서로 비공개 일반·AMP, 공개 후보 일반·AMP를 확인한다. 한 단계라도 실패하면 이전 결과를 쓰지 않는다. AMP는 로컬 검증기에만 전달한다.
@@ -16,9 +22,11 @@
 set -euo pipefail
 umask 077
 python3 tests/archive/test_parity.py
+python3 tests/archive/test_story_facts.py
 python3 tests/archive/verify_public.py 4280 --evidence | node tests/amp/archive.mjs --combined --private-http
 python3 tests/archive/verify_release.py --evidence | node tests/amp/archive.mjs --combined --release --server
 python3 tests/archive/parity.py
+python3 tests/archive/compare_stories.py
 ```
 
 중복된 제목·canonical·설명·공유 태그는 실패다. 검색 정보와 구조화 데이터, 구독 경로의 해시를 비교한다. 환경별로 달라야 하는 robots, 광고·검증 태그와 일반판에만 있는 AMP 연결은 각 검사에서 따로 확인한다. 대조 파일은 비공개 폴더에 번호와 해시만 보관한다.

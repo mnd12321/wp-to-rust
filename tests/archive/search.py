@@ -150,8 +150,18 @@ def verify(post, row, amp, old, prior, *, parsed=None, videos=0, release=False):
         assert (description != prior[str(post["id"])]["description"]) is post["searchReview"]
     article, crumbs, *extras = head.values
     assert len(extras) == videos and all(v["@type"] == "VideoObject" for v in extras)
-    assert article["@type"] == "NewsArticle" and article["@id"] == url + "#richSnippet"
-    assert article["headline"] == doc["title"].strip()
+    binding = post.get("videoSchema")
+    suffix = ("#schema-" + str(binding["article"])) if binding else "#richSnippet"
+    assert article["@type"] == "NewsArticle" and article["@id"] == url + suffix
+    if binding:
+        assert len(extras) == 1 and extras[0]["@id"] == url + "#schema-" + str(binding["clip"])
+        assert extras[0]["isPartOf"]["@id"] == article["@id"]
+    headline = doc["title"].strip()
+    if doc.get("seoTitle") == headline + " - 이콘밍글":
+        headline = doc["seoTitle"]
+    assert (
+        article["name"] == article["headline"] == re.sub(r"[\x00-\x08\x0b\x0e-\x1f\x7f]", "", headline)
+    )
     assert article["description"] == description
     surface = ORIGIN + post["social"]["path"] if post.get("social") else article["image"]["url"]
     assert surface == tags["og:image"] == tags["twitter:image"]

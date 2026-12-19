@@ -10,18 +10,16 @@ import os
 import re
 import sys
 import tempfile
-from hashlib import sha256
 from pathlib import Path
+
+from story_facts import fingerprint, stamp
+
+digest = stamp
+FACT_KEYS = frozenset("story." + k for k in fingerprint([{"@type": "NewsArticle"}]))
 
 ROOT = Path(__file__).resolve().parents[2] / ".local/dev/archive"
 KEYS = {"title", "description", "keywords", "canonical", "shortlink"}
 PREFIXES = ("og:", "twitter:", "article:")
-
-
-def digest(value):
-    return sha256(
-        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
 
 
 def semantic(key):
@@ -37,6 +35,7 @@ def core(head):
     return {
         "metadata": digest(fields),
         "schema": digest(head.values),
+        **{"story." + k: v for k, v in fingerprint(head.values).items()},
         "description": digest(fields["description"]),
         "feeds": digest(sorted(head.subscriptions)),
     }
@@ -45,7 +44,7 @@ def core(head):
 def valid(record):
     return (
         type(record) is dict
-        and set(record) == {"metadata", "schema", "description", "feeds"}
+        and set(record) == ({"metadata", "schema", "description", "feeds"} | FACT_KEYS)
         and all(isinstance(v, str) and re.fullmatch(r"[a-f0-9]{64}", v) for v in record.values())
     )
 
