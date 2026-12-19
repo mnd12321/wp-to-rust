@@ -50,6 +50,7 @@ pub struct Layout<'a> {
     pub channels: Option<&'a Channels>,
     pub byline: Option<&'a str>,
     pub indexable: bool,
+    pub public_error: bool,
 }
 pub fn json_ld(data: &Value) -> String {
     let payload = data
@@ -138,7 +139,7 @@ pub fn shell(title: &str, meta: &str, body: &str, mode: Layout<'_>) -> String {
         .filter(|_| !amp)
         .map(|c| c.end(mode.byline))
         .unwrap_or_default();
-    let private = if release.is_some() {
+    let private = if release.is_some() || mode.public_error {
         String::new()
     } else {
         format!(
@@ -419,7 +420,7 @@ pub const CONTROLS: &str = r#"<div class="controls" role="group" aria-label="기
 <button type="button" id="copy-link" aria-label="링크 복사" title="링크 복사"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" fill="none" aria-hidden="true"><path d="M10 13a4.7 4.7 0 0 0 7 0l3-3a4.9 4.9 0 0 0-7-7l-1.5 1.5M14 11a4.7 4.7 0 0 0-7 0l-3 3a4.9 4.9 0 0 0 7 7l1.5-1.5M9 15l6-6"/></svg></button>
 <button type="button" id="print-story" aria-label="기사 인쇄" title="기사 인쇄"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" aria-hidden="true"><path d="M6 8V3h12v5M6 17H3V8h18v9h-3"/><path d="M6 14h12v7H6zM17 11h2"/></svg></button>
 <span id="feedback" role="status"></span></div>"#;
-pub fn missing(gone: bool, query: &str) -> String {
+pub fn missing(gone: bool, query: &str, public_error: bool) -> String {
     let what = if gone {
         "삭제된 기사입니다."
     } else if !query.is_empty() {
@@ -440,6 +441,7 @@ pub fn missing(gone: bool, query: &str) -> String {
         ),
         Layout {
             query,
+            public_error,
             ..Layout::default()
         },
     )

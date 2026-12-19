@@ -13,7 +13,8 @@
     status.textContent = "";
     pending = null;
   });
-  sample.addEventListener("click", () => {
+  const reader = form.getAttribute("action") === "/api/reader/contact";
+  sample?.addEventListener("click", () => {
     const fields = form.elements;
     if ((fields.name.value || fields.email.value || fields.message.value) &&
         !confirm("입력한 내용을 지우고 예시를 채울까요?")) return;
@@ -29,7 +30,7 @@
     event.preventDefault();
     if (busy || !form.reportValidity()) return;
     const fields = new FormData(form);
-    const store = event.submitter === send;
+    const store = reader || event.submitter === send;
     const body = {name:fields.get("name"), email:fields.get("email"),
       message:fields.get("message"), consent:fields.has("consent")};
     if(store){
@@ -38,7 +39,7 @@
       Object.assign(body,{form:3, policy:form.dataset.policy, request:pending.request, website:fields.get("website")});
     }
     lock(true);
-    status.textContent = store ? "예시를 접수하고 있습니다." : "입력 내용을 확인하고 있습니다.";
+    status.textContent = reader ? "문의를 접수하고 있습니다." : store ? "예시를 접수하고 있습니다." : "입력 내용을 확인하고 있습니다.";
     try {
       const response = await fetch(store ? "/api/reader/contact" : "/api/contact-test", {
         method:"POST", redirect:"error", mode:"same-origin",
@@ -48,7 +49,11 @@
       const result = await response.json();
       if (!response.ok) {
         status.textContent = result.error || "이름, 이메일, 문의 내용과 동의 항목을 확인해 주세요.";
-      } else if (store && result.accepted && result.rehearsal && !result.sent) {
+      } else if (reader && result.accepted && result.rehearsal === false) {
+        pending = null;
+        form.reset();
+        status.textContent = "문의를 접수했습니다.";
+      } else if (!reader && store && result.accepted && result.rehearsal && !result.sent) {
         pending = null;
         form.reset();
         status.textContent = "개발 문의함에 예시를 접수했습니다. 외부로 메일을 보내지 않았습니다.";

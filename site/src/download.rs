@@ -154,6 +154,9 @@ pub async fn get(
         }
     };
     if let Some(id) = row.get::<_, Option<i64>>(5) {
+        if s.channels.is_some() {
+            return Err(Fault::not_found());
+        }
         let actor = crate::staff::identity(&s, &headers)
             .await
             .map_err(|_| Fault::not_found())?;

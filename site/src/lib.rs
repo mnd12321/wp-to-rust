@@ -8,6 +8,8 @@ pub use channels::Channels;
 pub mod db;
 mod operations;
 mod reader_cache;
+mod reader_http;
+pub use reader_http::check as reader_http_check;
 mod redirects;
 pub use pages::{archive_proof, release_proof};
 mod delivery;
@@ -52,6 +54,7 @@ use tower_http::services::ServeDir;
 #[derive(Clone)]
 pub struct Site {
     pub pool: Pool,
+    channels: Option<Arc<Channels>>,
     cache: Arc<reader_cache::Cache>,
     monitor: Arc<operations::Monitor>,
     redirects: Arc<redirects::Tracker>,
@@ -236,15 +239,43 @@ async fn health(State(s): State<Site>) -> Result<&'static str> {
 async fn editor() -> Html<&'static str> {
     Html(include_str!("editor.html"))
 }
-pub fn app(pool: Pool) -> Router {
-    let site = Site {
+async fn comments_feed() -> impl IntoResponse {
+    (
+        StatusCode::MOVED_PERMANENTLY,
+        [("location", "/comments/feed/")],
+    )
+}
+async fn contact_script() -> impl IntoResponse {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/javascript; charset=utf-8",
+        )],
+        include_str!("contact.js"),
+    )
+}
+async fn reader_script() -> impl IntoResponse {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/javascript; charset=utf-8",
+        )],
+        concat!(include_str!("reader.js"), "\n", include_str!("replies.js")),
+    )
+}
+fn new_site(pool: Pool, channels: Option<Arc<Channels>>) -> Site {
+    Site {
         pool,
+        channels,
         cache: Arc::default(),
         monitor: Arc::default(),
         redirects: Arc::default(),
         images: Arc::new(tokio::sync::Semaphore::new(1)),
         sessions: Arc::default(),
-    };
+    }
+}
+pub fn app(pool: Pool) -> Router {
+    let site = new_site(pool, None);
     Router::new()
         .route(
             "/api/session",
@@ -271,32 +302,13 @@ pub fn app(pool: Pool) -> Router {
             "/api/contact-test",
             post(info::check_contact).layer(DefaultBodyLimit::max(32 * 1024)),
         )
-        .route(
-            "/static/contact.js",
-            get(|| async {
-                (
-                    [(
-                        axum::http::header::CONTENT_TYPE,
-                        "text/javascript; charset=utf-8",
-                    )],
-                    include_str!("contact.js"),
-                )
-            }),
-        )
+        .route("/static/contact.js", get(contact_script))
         .route(
             "/api/reader/comments",
             get(discussion::window)
                 .merge(post(discussion::submit).layer(DefaultBodyLimit::max(4096))),
         )
-        .route(
-            "/comments/feed",
-            get(|| async {
-                (
-                    StatusCode::MOVED_PERMANENTLY,
-                    [("location", "/comments/feed/")],
-                )
-            }),
-        )
+        .route("/comments/feed", get(comments_feed))
         .route("/comments/{id}", get(discussion::jump))
         .route(
             "/api/reader/contact",
@@ -378,18 +390,7 @@ pub fn app(pool: Pool) -> Router {
         )
         .route("/api/media/{id}", put(files::edit).get(files::one))
         .route("/wp-content/uploads/{*key}", get(download::get))
-        .route(
-            "/static/reader.js",
-            get(|| async {
-                (
-                    [(
-                        axum::http::header::CONTENT_TYPE,
-                        "text/javascript; charset=utf-8",
-                    )],
-                    concat!(include_str!("reader.js"), "\n", include_str!("replies.js")),
-                )
-            }),
-        )
+        .route("/static/reader.js", get(reader_script))
         .nest_service("/static", ServeDir::new("/app/assets"))
         .fallback_service(get(pages::view).with_state(site.clone()))
         .with_state(site.clone())

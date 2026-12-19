@@ -50,20 +50,33 @@ struct Document {
     consent: String,
 }
 
-fn form(consent: &str) -> String {
+fn form(consent: &str, public: bool) -> String {
     let policy = crate::store::digest(consent.as_bytes());
+    let (action, note, buttons) = if public {
+        (
+            "/api/reader/contact",
+            "",
+            r#"<button type="submit" id="contact-save" disabled>문의 접수</button>"#,
+        )
+    } else {
+        (
+            "/api/contact-test",
+            r#"<p class="trial" id="trial">개발용입니다. 실제 개인정보를 입력하지 마세요. 입력 확인은 저장되지 않습니다. 예시 접수는 example.test 주소만 사용하며 개발 문의함에 저장됩니다. 메일은 발송되지 않습니다.</p>"#,
+            r#"<button type="submit" aria-describedby="trial" disabled>입력 확인</button>
+        <button type="button" id="contact-example" disabled>예시 채우기</button>
+        <button type="submit" id="contact-save" aria-describedby="trial" disabled>예시 접수</button>"#,
+        )
+    };
     format!(
-        r#"<form data-policy="{policy}" id="contact-form" action="/api/contact-test" method="post" autocomplete="off">
-    <p class="trial" id="trial">개발용입니다. 실제 개인정보를 입력하지 마세요. 입력 확인은 저장되지 않습니다. 예시 접수는 example.test 주소만 사용하며 개발 문의함에 저장됩니다. 메일은 발송되지 않습니다.</p>
+        r#"<form data-policy="{policy}" id="contact-form" action="{action}" method="post" autocomplete="off">
+    {note}
     <label for="writer">이름</label><input id="writer" type="text" name="name" maxlength="100" required>
     <label for="reply">이메일</label><input id="reply" type="email" name="email" maxlength="254" required>
     <label for="question">문의 내용</label><textarea id="question" name="message" rows="6" maxlength="5000" required></textarea>
     <div class="terms" id="consent-text">{}</div>
     <label class="check"><input type="checkbox" name="consent" required aria-describedby="consent-text">개인정보 수집과 이용에 동의합니다.</label>
     <input type="text" name="website" autocomplete="off" tabindex="-1" hidden aria-label="빈칸">
-    <button type="submit" aria-describedby="trial" disabled>입력 확인</button>
-    <button type="button" id="contact-example" disabled>예시 채우기</button>
-    <button type="submit" id="contact-save" aria-describedby="trial" disabled>예시 접수</button>
+    {buttons}
     <noscript>확인 기능을 사용하려면 자바스크립트를 켜 주세요.</noscript>
     <p role="status" aria-live="polite"></p></form><script defer src="/static/contact.js"></script>"#,
         e(consent)
@@ -71,7 +84,7 @@ fn form(consent: &str) -> String {
 }
 
 impl Document {
-    fn content(&self, path: &str, amp: bool) -> Result<String> {
+    fn content(&self, path: &str, amp: bool, public: bool) -> Result<String> {
         let mut out = String::new();
         let mut stack = Vec::new();
         let mut form_seen = false;
@@ -137,7 +150,7 @@ impl Document {
                     if amp {
                         out.push_str(r#"<p><a href="/contact/">문의 양식 열기</a></p>"#);
                     } else {
-                        out.push_str(&form(&self.consent));
+                        out.push_str(&form(&self.consent, public));
                     }
                 }
                 _ => return Err(Fault::not_found()),
@@ -214,7 +227,7 @@ pub async fn page(
     let title = e(&data.title);
     let body = format!(
         r#"<article class="info"><nav class="trail" aria-label="현재 위치"><a href="/">이콘밍글</a><span aria-hidden="true">›</span><span>{title}</span></nav><h1>{title}</h1><div class="policy">{}</div></article>"#,
-        data.content(path, amp)?
+        data.content(path, amp, channels.is_some())?
     );
     Ok(Html(edition::shell(
         &data.title,

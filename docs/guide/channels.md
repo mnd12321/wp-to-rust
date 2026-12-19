@@ -3,8 +3,14 @@
 ## 세 가지 검사
 
 1. `python3 tools/transfer/channels.py`로 저장해 둔 일반 기사·AMP·홈·목록·안내의 공개 식별자와 판매자 파일 두 사본을 대조한다. 원본 스크립트는 실행하거나 저장하지 않는다. 검증 뒤 `--target disposable` 또는 `--target vultr`로 등록한다. 같은 값은 재실행 가능하고 다른 값은 중단한다.
-2. 개발 HTTP는 항상 `noindex`와 크롤링 차단을 유지한다. `/ads.txt`와 `/ads`는 동일한 판매자 파일을 제공한다. 분석·광고·푸시 스크립트는 실행하지 않는다. 공개 후보는 `--release-proof`, `--figure-proof` 또는 `--release-archive` 검사 프로세스 안에서만 생성한다. 출력에는 실제 매체 설정이 들어 있으므로 터미널·로그·Git에 남기지 않는다.
+2. 개발 HTTP는 항상 `noindex`와 크롤링 차단을 유지한다. `/ads.txt`와 `/ads`는 동일한 판매자 파일을 제공한다. 분석·광고·푸시 스크립트는 실행하지 않는다. 공개 후보는 `--reader-proof`, `--release-proof`, `--figure-proof`, `--release-archive` 검사 프로세스 안에서만 생성한다. 출력에는 실제 매체 설정이 들어 있으므로 터미널·로그·Git에 남기지 않는다.
 3. `python3 tests/archive/verify_channels.py vultr`로 비공개 터널과 프로세스 출력을 검사한다. Chrome은 모든 외부 요청에 모의 응답을 반환한다. `tests/archive/check.sh --release-amp | node tests/amp/archive.mjs --release`로 전체 기사 일반·AMP 출력과 AMP 규칙을 확인한다. 저장된 기준 자료가 필요하다.
+
+## 공개 HTTP 예행연습
+
+- `python3 tests/archive/verify_origin.py`는 새 서버의 `--reader-proof` 프로세스 안에서 GET·HEAD 요청을 재생한다. 수신 포트를 열지 않고, 스크립트도 실행하지 않는다. 개발용 서버와 프로세스 캐시를 공유하지 않는다.
+- 일반·AMP·저자·분류·태그·날짜·안내의 검색 규칙, www·이전 번호의 301, 404·410, XML·피드·이미지 조건부 요청, 광고와 워커 응답을 확인한다. 사이트맵 인덱스에 있던 `noindex`가 기사나 이미지로 번지면 실패한다.
+- 개발용 편집실·미리보기·비공개 사진·인증 API는 공개 경로에서 제공하지 않는다. 문의·댓글 전송, 실제 DNS·TLS·캐시와 외부 수신 검증은 별도로 진행한다. 이 검사만으로 공개를 허용하지 않는다.
 
 ## 운영 태그와 워커의 읽기 전용 대조
 

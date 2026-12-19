@@ -30,6 +30,13 @@ async fn main() {
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
+    if std::env::args().nth(1).as_deref() == Some("--reader-proof") {
+        if econmingle::reader_http_check(pool).await.is_err() {
+            eprintln!("offline request proof unavailable");
+            std::process::exit(2)
+        }
+        return;
+    }
     if let Some(mode @ ("--figure-proof" | "--release-archive")) =
         std::env::args().nth(1).as_deref()
     {
@@ -57,6 +64,10 @@ async fn main() {
             .await
             .expect("media integrity enrollment failed");
         return;
+    }
+    if std::env::args_os().len() != 1 {
+        eprintln!("unrecognized server mode");
+        std::process::exit(2);
     }
     let worker = pool.clone();
     tokio::spawn(async move {

@@ -1,0 +1,217 @@
+//! Read-only public HTTP rehearsal. This router has no listener. A request to
+//! the development server cannot select it. Do not attach staff middleware here.
+use crate::{Channels, Fault, Result, channels, discussion, download, pages};
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    extract::Request,
+    http::{HeaderValue, Method, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use deadpool_postgres::Pool;
+use serde::Deserialize;
+use serde_json::json;
+use std::{
+    collections::BTreeMap,
+    io::{BufRead, Read},
+    sync::Arc,
+};
+use tower::ServiceExt;
+
+async fn worker() -> Response {
+    let w = channels::worker_proof();
+    let mut response = w["body"]
+        .as_str()
+        .expect("fixed worker")
+        .to_owned()
+        .into_response();
+    for (k, v) in w["headers"].as_object().expect("fixed headers") {
+        response.headers_mut().insert(
+            header::HeaderName::from_bytes(k.as_bytes()).expect("fixed name"),
+            HeaderValue::from_str(v.as_str().expect("fixed text")).expect("fixed value"),
+        );
+    }
+    response
+}
+
+async fn guard(req: Request, next: Next) -> Response {
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok());
+    let path = req.uri().path();
+    let api = path == "/api/reader/comments";
+    let index = path == "/sitemap_index.xml";
+    let www = matches!(host, Some("www.econmingle.com" | "www.econmingle.com:443"));
+    let script = matches!(path, "/static/reader.js" | "/static/contact.js");
+    let protected = matches!(
+        path.split('/').nth(1).unwrap_or_default(),
+        "api" | "desk" | "preview" | "health" | "wp-json" | "wp-admin" | "wp-login.php" | "static"
+    ) && !api
+        && !script;
+    let mut response = if !(www || matches!(host, Some("econmingle.com" | "econmingle.com:443")))
+        || req.headers().get_all(header::HOST).iter().count() != 1
+        || req.uri().authority().is_some()
+        || req.uri().scheme().is_some()
+    {
+        StatusCode::MISDIRECTED_REQUEST.into_response()
+    } else if protected || req.headers().contains_key(header::AUTHORIZATION) {
+        StatusCode::NOT_FOUND.into_response()
+    } else if !matches!(*req.method(), Method::GET | Method::HEAD) {
+        StatusCode::METHOD_NOT_ALLOWED.into_response()
+    } else if www {
+        // Never derive the redirect authority from forwarded headers.
+        let tail = req.uri().path_and_query().map_or("/", |p| p.as_str());
+        (
+            StatusCode::MOVED_PERMANENTLY,
+            [(header::LOCATION, format!("{}{tail}", crate::render::ORIGIN))],
+        )
+            .into_response()
+    } else {
+        next.run(req).await
+    };
+    let status = response.status();
+    let h = response.headers_mut();
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
+    if api || status.is_client_error() || status.is_server_error() {
+        h.insert(
+            "x-robots-tag",
+            HeaderValue::from_static("noindex, nofollow"),
+        );
+        h.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+    } else {
+        h.entry(header::CACHE_CONTROL)
+            .or_insert(HeaderValue::from_static(
+                "public, max-age=0, must-revalidate",
+            ));
+    }
+    // The existing XML index itself is not a search result. The listed
+    // HTML documents and image responses must not inherit this header.
+    if index && status.is_success() {
+        h.insert("x-robots-tag", HeaderValue::from_static("noindex"));
+    }
+    if status == StatusCode::SERVICE_UNAVAILABLE {
+        h.insert(header::RETRY_AFTER, HeaderValue::from_static("30"));
+    }
+    if h.get(header::CONTENT_TYPE)
+        .is_some_and(|v| v == "image/svg+xml")
+    {
+        h.insert(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("sandbox; default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"));
+    }
+    h.entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(
+            "base-uri 'self'; object-src 'none'; form-action 'self'",
+        ));
+    response
+}
+
+async fn router(pool: Pool) -> Result<Router> {
+    let config = {
+        let db = pool.get().await?;
+        Channels::load(&db).await?
+    };
+    // Distinct process state, including the cache. No desk routes, dev assets,
+    // scheduled worker, reader writes, machine keys or authenticated views.
+    let site = crate::new_site(pool, Some(Arc::new(config)));
+    Ok(Router::new()
+        .route("/robots.txt", get(|| async { channels::robots() }))
+        .route("/ads.txt", get(channels::sellers))
+        .route("/ads", get(channels::sellers))
+        .route("/sw.js", get(worker))
+        .route("/wp-content/uploads/{*key}", get(download::get))
+        .route("/static/reader.js", get(crate::reader_script))
+        .route("/static/contact.js", get(crate::contact_script))
+        .route("/api/reader/comments", get(discussion::window))
+        .route("/comments/feed", get(crate::comments_feed))
+        .route("/comments/{id}", get(discussion::jump))
+        .fallback_service(get(pages::view).with_state(site.clone()))
+        .with_state(site)
+        .layer(middleware::from_fn(guard)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    path: String,
+    host: Option<String>,
+    validator: Option<String>,
+    #[serde(default)]
+    head: bool,
+}
+const BAD: Fault = Fault(
+    StatusCode::BAD_REQUEST,
+    "공개 응답 검증 입력을 확인해 주세요.",
+);
+pub async fn check(pool: Pool) -> Result<()> {
+    let service = router(pool).await?;
+    let mut input = std::io::BufReader::new(std::io::stdin());
+    loop {
+        let mut line = String::new();
+        if input
+            .by_ref()
+            .take(8192)
+            .read_line(&mut line)
+            .map_err(|_| BAD)?
+            == 0
+        {
+            break;
+        }
+        if !line.ends_with('\n') {
+            return Err(BAD);
+        }
+        let data: Input = serde_json::from_str(&line)?;
+        if !data.path.starts_with('/')
+            || data.path.starts_with("//")
+            || data.path.contains(['#', '\\'])
+            || !data.path.bytes().all(|b| b.is_ascii_graphic())
+        {
+            return Err(BAD);
+        }
+        let mut request = axum::http::Request::builder()
+            .method(if data.head { Method::HEAD } else { Method::GET })
+            .header(
+                header::HOST,
+                data.host.as_deref().unwrap_or("econmingle.com"),
+            )
+            .uri(&data.path);
+        if let Some(tag) = data.validator {
+            request = request.header(header::IF_NONE_MATCH, tag);
+        }
+        let response = service
+            .clone()
+            .oneshot(request.body(Body::empty()).map_err(|_| BAD)?)
+            .await
+            .expect("infallible service");
+        let (parts, body) = response.into_parts();
+        let headers = parts
+            .headers
+            .iter()
+            .map(|(n, v)| Ok((n.as_str(), v.to_str().map_err(|_| BAD)?)))
+            .collect::<Result<BTreeMap<_, _>>>()?;
+        let body = to_bytes(body, 64 * 1024 * 1024).await.map_err(|_| BAD)?;
+        let text = if headers
+            .get("content-type")
+            .is_some_and(|m| m.starts_with("image/") || m.starts_with("video/"))
+        {
+            ""
+        } else {
+            std::str::from_utf8(&body).map_err(|_| BAD)?
+        };
+        let out = json!({"status":parts.status.as_u16(),"headers":headers,"text":text,
+            "size":body.len(),"sha256":crate::store::digest(&body)});
+        println!("{out}");
+    }
+    Ok(())
+}

@@ -18,14 +18,14 @@ use deadpool_postgres::Client;
 use percent_encoding::percent_decode_str;
 use std::collections::HashMap;
 use url::form_urlencoded;
-fn missing(gone: bool) -> Response {
+fn missing(gone: bool, channels: Option<&Channels>) -> Response {
     (
         if gone {
             StatusCode::GONE
         } else {
             StatusCode::NOT_FOUND
         },
-        Html(edition::missing(gone, "")),
+        Html(edition::missing(gone, "", channels.is_some())),
     )
         .into_response()
 }
@@ -219,7 +219,7 @@ async fn listing(
     };
     if feed.is_some() {
         if amp || params.contains_key("s") || params.contains_key("paged") {
-            return Ok(missing(false));
+            return Ok(missing(false, channels));
         }
         parts.truncate(2);
     }
@@ -231,14 +231,14 @@ async fn listing(
         page = p.parse().unwrap_or(0)
     }
     if !(1..=100000).contains(&page) {
-        return Ok(missing(false));
+        return Ok(missing(false, channels));
     }
     let q = params.get("s").map_or("", String::as_str).trim();
     if (params.contains_key("s") && q.is_empty())
         || q.chars().count() > 100
         || q.chars().any(char::is_control)
     {
-        return Ok(missing(false));
+        return Ok(missing(false, channels));
     }
     let mut cat = "";
     let mut tag = String::new();
@@ -252,7 +252,7 @@ async fn listing(
         }
         ["tag", slug] => {
             let Some(fallback) = tag_slug(slug) else {
-                return Ok(missing(false));
+                return Ok(missing(false, channels));
             };
             let label = db
                 .query_opt(
@@ -274,7 +274,7 @@ async fn listing(
                 .await?
                 .map(profile)
             else {
-                return Ok(missing(false));
+                return Ok(missing(false, channels));
             };
             let name = format!("{}의 기사", p.byline);
             writer = Some(p);
@@ -284,7 +284,7 @@ async fn listing(
             period = parts.join("-");
             format!("{} 기사", parts.join("."))
         }
-        _ => return Ok(missing(false)),
+        _ => return Ok(missing(false, channels)),
     };
     if !q.is_empty() {
         title = format!("‘{q}’ 검색 결과")
@@ -319,7 +319,7 @@ async fn listing(
    &[&cat,&tag,&contains_text(q),&period,&byline,&((page-1)*10),&limit,&feed.is_some()]).await?;
     if rows.is_empty() && !(page == 1 && parts.is_empty() && q.is_empty()) &&
         (feed.is_none() || !db.query_one("SELECT EXISTS(SELECT 1 FROM public_index i JOIN feed_rules r ON i.id=r.article_id WHERE r.mode='remove' AND ($1::text='' OR i.categories @> ARRAY[$1]) AND ($2::text='' OR i.tags @> ARRAY[lower($2)]) AND ($3::text='' OR i.byline=$3))",&[&cat,&tag,&byline]).await?.get::<_,bool>(0)) {
-        return Ok((StatusCode::NOT_FOUND, Html(edition::missing(false, q))).into_response());
+        return Ok((StatusCode::NOT_FOUND, Html(edition::missing(false, q,channels.is_some()))).into_response());
     }
     if let Some(mode) = feed {
         let topic = if !tag.is_empty() {
@@ -403,11 +403,12 @@ pub(crate) async fn read(
     actor: Option<crate::staff::Actor>,
 ) -> Result<Response> {
     let path = uri.path();
+    let channels = s.channels.as_deref();
     let params: Params = form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
         .into_owned()
         .collect();
     if path.contains("//") {
-        return Ok(missing(false));
+        return Ok(missing(false, channels));
     }
     let plain = path.trim_end_matches('/');
     let no_amp = plain.strip_suffix("/amp").unwrap_or(plain);
@@ -423,14 +424,14 @@ pub(crate) async fn read(
             .strip_prefix("/entertainment/")
             .is_some_and(|v| REMOVED.contains(&v))
     {
-        return Ok(missing(true));
+        return Ok(missing(true, channels));
     }
     let db = s.pool.get().await?;
     if let Some(&(_, original)) = LEGACY.iter().find(|(prefix, _)| path.starts_with(prefix)) {
         // Preserve the historic prefix rules. Follow their registered owner
         // through subsequent slug changes and stop if publication is withdrawn.
         let Some(target) = redirects::fixed_target(&db, original).await? else {
-            return Ok(missing(false));
+            return Ok(missing(false, channels));
         };
         return moved(&format!("{target}{suffix}"), &params);
     }
@@ -468,7 +469,7 @@ pub(crate) async fn read(
             .await?
         {
             Some(r) => moved(&format!("{}{suffix}", r.get::<_, &str>(0)), &params),
-            None => Ok(missing(false)),
+            None => Ok(missing(false, channels)),
         };
     }
     if by_id {
@@ -477,7 +478,7 @@ pub(crate) async fn read(
             .await?
         {
             Some(r) => moved(&format!("{}{suffix}", r.get::<_, &str>(0)), &params),
-            None => Ok(missing(false)),
+            None => Ok(missing(false, channels)),
         };
     }
     if let Some(k) = plain
@@ -487,7 +488,7 @@ pub(crate) async fn read(
         let actor = actor.ok_or_else(crate::staff::login_required)?;
         let row=db.query_opt("SELECT id,doc,coalesce(published_at,changed_at) published_at,changed_at updated,''::text AS path FROM editor_rows WHERE id=$1 AND status<>'trash' AND staff_article(id,$2,$3)",&[&k,&actor.scope(),&actor.publish()]).await?;
         let Some(r) = row else {
-            return Ok(missing(false));
+            return Ok(missing(false, channels));
         };
         let mut item = render::unpack(&r)?;
         item.path = item.doc.path();
@@ -517,7 +518,7 @@ pub(crate) async fn read(
         if path != base {
             return moved(&format!("{base}{suffix}"), &params);
         }
-        return crate::info::page(&db, base, amp, None).await;
+        return crate::info::page(&db, base, amp, channels).await;
     }
     if matches!(
         path,
@@ -538,7 +539,7 @@ pub(crate) async fn read(
     let (stem, comment_page) = match no_amp.rsplit_once("/comment-page-") {
         Some((raw, n)) if raw.matches('/').count() == 2 => match n.parse::<i64>() {
             Ok(i) if (1..=1_000_000).contains(&i) && i.to_string() == n => (raw, Some(i)),
-            _ => return Ok(missing(false)),
+            _ => return Ok(missing(false, channels)),
         },
         _ => (no_amp, None),
     };
@@ -546,7 +547,7 @@ pub(crate) async fn read(
         && section(cat).is_some()
     {
         let Ok(key) = article_path(cat, slug) else {
-            return Ok(missing(false));
+            return Ok(missing(false, channels));
         };
         let row=db.query_opt("SELECT p.* FROM paths a JOIN published p ON p.id=a.article_id WHERE a.path=$1 AND a.active",&[&key]).await?;
         if let Some(row) = row {
@@ -557,14 +558,14 @@ pub(crate) async fn read(
                     .unwrap_or_default();
                 return moved(&format!("{live}{trail}{suffix}"), &params);
             }
-            return story(&db, row, comment_page, amp, None).await;
+            return story(&db, row, comment_page, amp, channels).await;
         }
         if comment_page.is_none()
             && let Some(live) = redirects::resolve(&db, &key).await?
         {
             return moved(&format!("{live}{suffix}"), &params);
         }
-        return Ok(missing(false));
+        return Ok(missing(false, channels));
     }
     if no_amp != plain {
         let base = format!("{no_amp}/");
@@ -572,7 +573,7 @@ pub(crate) async fn read(
         let sep = if original.contains('?') { "&" } else { "?" };
         return moved(&format!("{original}{sep}amp=1"), &params);
     }
-    listing(&db, path, &params, amp, None).await
+    listing(&db, path, &params, amp, channels).await
 }
 
 async fn as_html(page: Response) -> Result<String> {
