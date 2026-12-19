@@ -6,6 +6,13 @@
 2. 개발 HTTP는 항상 `noindex`와 크롤링 차단을 유지한다. `/ads.txt`와 `/ads`는 동일한 판매자 파일을 제공한다. 분석·광고·푸시 스크립트는 실행하지 않는다. 공개 후보는 `--release-proof`, `--figure-proof` 또는 `--release-archive` 검사 프로세스 안에서만 생성한다. 출력에는 실제 매체 설정이 들어 있으므로 터미널·로그·Git에 남기지 않는다.
 3. `python3 tests/archive/verify_channels.py vultr`로 비공개 터널과 프로세스 출력을 검사한다. Chrome은 모든 외부 요청에 모의 응답을 반환한다. `tests/archive/check.sh --release-amp | node tests/amp/archive.mjs --release`로 전체 기사 일반·AMP 출력과 AMP 규칙을 확인한다. 저장된 기준 자료가 필요하다.
 
+## 운영 태그와 워커의 읽기 전용 대조
+
+- `python3 tests/archive/verify_tag_sources.py`는 저장된 일반 기사만 조사한다. `--read-public-scripts vultr`를 명시하면 기존 공개 GTM 스크립트의 JSON과 두 서비스워커를 GET으로 읽고, 실행·저장 없이 집계한다. 관리 콘솔 내보내기와 실제 실행 측정은 별도다.
+- 공유 버튼 `#ssb-share-btn`과 댓글 `#comments`를 유지한다. 추천 목록은 한 벌로 만들고 767px 이하에서만 `.rel-mobile`로 표시한다. 원본에는 `.bottom-rel-content-wrap`이 있다. GTM에서 찾는 `.rel-content-wrap`과 일치하지 않아 임의로 데스크톱 집계를 늘리지 않는다.
+- `/sw.js`는 공개 후보 응답에만 담는다. 개발 HTTP는 두 워커 모두 404다. 과거 Firebase 워커는 클라이언트 상태·기존 공급자·종료 계획 확인 전까지 복제·교체·해제하지 않는다. 구독 토큰을 옮기지 않는다.
+- Chrome에서 최초 로더와 인라인 스크립트를 모의 응답과 보고 전용 CSP로 검사한다. 광고·푸시 로더가 추가 호출하는 주소와 동의 흐름은 이 시험으로 보장할 수 없다.
+
 ## 공개 시 확인할 항목
 
 - 홈·기사·기자와 분류·태그·검색의 색인 규칙을 구분한다. 개발 안내, 편집 링크, 개발용 차단 헤더가 공개 화면에 남지 않아야 한다. 편집·미리보기·API는 별도 인증으로 차단한다.

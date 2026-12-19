@@ -1,6 +1,7 @@
 """Check rendering through the private process only. Never execute hosted tags."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -53,6 +54,22 @@ def verify(target, settings, port=4281):
     for path in ("/desk", "/api/", "/preview/", "/wp-admin/"):
         assert "Disallow: " + path in bundle["robots"]
     assert bundle["ads"] == settings["ads"]
+    worker = bundle.get("pushWorker")
+    assert worker == {
+        "path": "/sw.js",
+        "body": 'importScripts("https://cdn.taboola.com/webpush/tsw.js");',
+        "headers": {
+            "Content-Type": "application/javascript; charset=utf-8",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-cache",
+            "Service-Worker-Allowed": "/",
+            "Content-Security-Policy": "script-src 'self' https://cdn.taboola.com",
+        },
+    }
+    for script in ("/sw.js", "/firebase-messaging-sw.js"):
+        denied, _ = get(script, 404, port=port)
+        assert b"importScripts" not in denied and b"firebase" not in denied
+    assert "firebase-messaging-sw" not in str(bundle)
     for path in ("/ads.txt", "/ads"):
         body, h = get(path, port=port)
         assert body == settings["ads"].encode() and h["content-type"].startswith("text/plain")
@@ -79,6 +96,11 @@ def verify(target, settings, port=4281):
             assert embed["data-publisher"] == settings["publisher"]
             assert not page.all("amp-analytics") and settings["container"] not in html
         else:
+            if name == "article":
+                page.one("button", id="ssb-share-btn")
+                page.one("section", id="comments")
+                if page.stories():
+                    page.one("aside", **{"data-related": "true"})
             assert html.count(settings["container"]) == 2
             assert html.count(settings["analytics"]) == 2
             assert html.count("gtag('config'") == 1 and "page_view" not in html
@@ -140,7 +162,15 @@ def synthetic():
         pass
     else:
         raise AssertionError("Conflicting profile accepted")
-    verify(target, config)
+    bundle = verify(target, config)
+    if os.getenv("ECON_TEST_BROWSER") == "1":
+        subprocess.run(
+            ["node", "tests/browser/channels.mjs"],
+            cwd=BASE,
+            input=json.dumps(bundle, ensure_ascii=False).encode(),
+            timeout=90,
+            check=True,
+        )
 
 
 if __name__ == "__main__":

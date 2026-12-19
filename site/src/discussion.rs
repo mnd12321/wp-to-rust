@@ -329,7 +329,7 @@ impl Discussion {
             s.id, self.total
         );
         if !amp {
-            html.push_str(r#"<button type="button" id="share-story"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 13V2m-4 4 4-4 4 4M5 9H3v9h14V9h-2"/></svg>공유</button>"#);
+            html.push_str(r#"<button type="button" id="ssb-share-btn"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 13V2m-4 4 4-4 4 4M5 9H3v9h14V9h-2"/></svg>공유</button>"#);
         }
         html.push_str("</div>");
         if self.accepting {

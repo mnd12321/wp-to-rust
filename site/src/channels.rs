@@ -158,6 +158,22 @@ impl Channels {
     }
 }
 
+// The root worker can persist after a deployment. Never register or serve it
+// on the private origin. Only include its response in the offline projection.
+pub fn worker_proof() -> serde_json::Value {
+    serde_json::json!({
+        "path": "/sw.js",
+        "body": r#"importScripts("https://cdn.taboola.com/webpush/tsw.js");"#,
+        "headers": {
+            "Content-Type": "application/javascript; charset=utf-8",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-cache",
+            "Service-Worker-Allowed": "/",
+            "Content-Security-Policy": "script-src 'self' https://cdn.taboola.com"
+        }
+    })
+}
+
 pub fn robots() -> String {
     format!(
         "Sitemap: {ORIGIN}/sitemap_index.xml\nSitemap: {ORIGIN}/news-sitemap.xml\n\nUser-agent: *\nAllow: /\nDisallow: /wp-admin/\nDisallow: /desk\nDisallow: /api/\nDisallow: /preview/\n\nUser-agent: OctenSearchBot\nDisallow: /\n"

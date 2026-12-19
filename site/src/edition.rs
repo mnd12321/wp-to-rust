@@ -347,7 +347,9 @@ pub fn related(stories: &[Story], photos: &Photos, amp: bool, first: bool) -> St
     if stories.is_empty() {
         return String::new();
     }
-    let mut result = String::from(r#"<aside><h2 class="heading">함께 읽을 기사</h2>"#);
+    let mut result = String::from(
+        r#"<aside data-related="true" class="bottom-rel-content-wrap"><h2 class="heading">함께 읽을 기사</h2>"#,
+    );
     for (i, s) in stories.iter().enumerate() {
         result.push_str(&card(s, photos, "rail", amp, first && i == 0))
     }

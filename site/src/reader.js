@@ -1,5 +1,14 @@
 // Enhancements only. Editorial content and navigation come from the server.
 (() => {
+  // Use one SSR list and keep WordPress's mobile-only GTM target.
+  // A link on a desktop screen must never count as a mobile recommendation.
+  const related = document.querySelector('aside[data-related]');
+  if (related) {
+    const mobile = window.matchMedia('(max-width: 767px)');
+    const sync = () => related.classList.toggle('rel-mobile', mobile.matches);
+    sync();
+    mobile.addEventListener('change', sync);
+  }
   const size = document.getElementById('font-size');
   const copy = document.getElementById('copy-link');
   const status = document.getElementById('feedback');

@@ -10,7 +10,7 @@
   const more = document.getElementById("thread-more");
   const pages = area.querySelector(".thread-pages");
   const address = new URL(location.pathname.replace(/comment-page-\d+\/$/, ""), location.origin).href;
-  document.getElementById("share-story").addEventListener("click", async () => {
+  document.getElementById("ssb-share-btn").addEventListener("click", async () => {
     try {
       if (navigator.share) await navigator.share({title:document.querySelector("h1").textContent, url:address});
       else {

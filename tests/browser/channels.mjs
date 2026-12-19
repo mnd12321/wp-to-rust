@@ -1,6 +1,7 @@
 // The test receives HTML through a pipe. There are no real requests to the publisher,
 // measurement endpoints, ad networks, push service, AMP CDN or search engines.
 import { chromium } from "playwright-core";
+import { policy, observe, interactions } from "./policy.mjs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
@@ -8,7 +9,7 @@ import assert from "node:assert/strict";
 const require = createRequire(new URL("../amp/package.json", import.meta.url));
 const validator = require("amphtml-validator");
 const amp = await validator.getInstance(fileURLToPath(new URL("../../.local/dev/ampvalidator.js", import.meta.url)));
-const reader = await readFile(new URL("../../site/src/reader.js",import.meta.url),"utf8");
+const reader=(await Promise.all(["reader","replies"].map(i=>readFile(new URL("../../site/src/"+i+".js",import.meta.url),"utf8")))).join("\n");
 const chunks=[];
 for await (const block of process.stdin) chunks.push(block);
 const proof=JSON.parse(Buffer.concat(chunks).toString());
@@ -30,12 +31,18 @@ try {
       const article=name==="article";
       const site="https://proof.invalid";
       const context=await browser.newContext({viewport:{width,height:910},serviceWorkers:"block",locale:"ko-KR"});
-      const calls=[],errors=[];
+      const calls=[],errors=[],reports=[];
+      const headers={"Content-Security-Policy-Report-Only":policy(proof[name],article)};
+      await context.addInitScript(observe);
       await context.route("**/*",async route=>{
         const request=route.request();
         const url=new URL(request.url());
+        if(url.origin===site&&url.pathname==="/__local-csp-reports"){
+          reports.push("policy violation");
+          return route.fulfill({status:204,body:""});
+        }
         if (url.origin===site&&request.isNavigationRequest()&&url.pathname==="/") {
-          return route.fulfill({status:200,contentType:"text/html; charset=utf-8",body:proof[name]});
+          return route.fulfill({status:200,contentType:"text/html; charset=utf-8",headers,body:proof[name]});
         }
         if (url.origin===site&&url.pathname==="/static/reader.js")
           return route.fulfill({status:200,contentType:"application/javascript",body:reader});
@@ -84,11 +91,21 @@ try {
         config:1,page:0,gtm:1,author:article,views:Number(article),ads:Number(article),
         placement:article,tab:Number(article),linked:article,flush:1,last:true,fits:true,privateNav:0,
       },name+" "+width);
+      await interactions(page,article,width);
+      assert.deepEqual(reports,[]);
+      assert.deepEqual(errors,[]);
+      assert.deepEqual(await page.evaluate(()=>window.localAudit.warnings),[]);
+      if(width===320&&name==="home") {
+        // Positive control. An unlisted harmless assignment runs in report-only mode
+        // and must produce a local violation.
+        await page.addScriptTag({content:"window.localReportProbe = true"});
+        await page.waitForFunction(()=>window.localReportProbe&&window.localAudit.warnings.includes("script-src-elem"),null,{timeout:4000});
+      }
       checks++;
       await context.close();
     }
   }
-  console.log(checks,"Chrome page and width cases OK. All external scripts stubbed. No outbound activity.");
+  console.log(checks,"Chrome page and width cases, mobile events, sharing and CSP reports OK. All external scripts stubbed. No outbound activity.");
 } finally {
   await browser.close();
 }

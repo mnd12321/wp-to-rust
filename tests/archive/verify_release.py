@@ -32,6 +32,9 @@ def verify_tags(html, amp, byline, c):
         )
     ad = f'data-ad-client="{c["client"]}" data-ad-slot="{c["slot"]}"'
     assert html.count(ad) == html.count("data-ad-client=") == html.count("data-ad-slot=") == 1
+    assert html.count('id="comments"') == 1
+    assert html.count('id="ssb-share-btn"') == int(not amp)
+    assert html.count('<aside data-related="true" class="bottom-rel-content-wrap">') == 1
     if amp:
         assert html.count("<amp-ad ") == 1 and html.count("<amp-embed ") == 1
         assert html.count('type="adsense" ' + ad) == 1

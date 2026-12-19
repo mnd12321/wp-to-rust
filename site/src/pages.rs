@@ -596,8 +596,8 @@ pub async fn release_proof(pool: &deadpool_postgres::Pool) -> Result<serde_json:
     let term: String = row.get("term");
     let query = Params::from([("s".into(), term)]);
     let empty = Params::new();
-    let mut result =
-        serde_json::json!({"path":path,"robots":crate::channels::robots(),"ads":config.ads});
+    let mut result = serde_json::json!({"path":path,"robots":crate::channels::robots(),"ads":config.ads,
+        "pushWorker": crate::channels::worker_proof()});
     for (name, route, params) in [
         ("home", "/", &empty),
         ("author", author.as_str(), &empty),
