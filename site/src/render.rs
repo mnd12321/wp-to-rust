@@ -198,6 +198,51 @@ pub(crate) fn card_image(f: &Photo, kind: &str, amp: bool, priority: bool) -> St
         r#"<img src="{src}" width="{width}" height="{height}" alt=""{sources} {extra} decoding="async">"#
     )
 }
+// Generate anchors only for articles that opt into a table of contents.
+// Reordering an unrelated paragraph or heading should not break a shared link.
+fn outline(d: &Document, absolute: bool) -> (String, HashMap<usize, String>) {
+    let mut links = String::new();
+    let mut anchors = HashMap::new();
+    if !d.blocks.iter().any(|b| b.kind == "toc") {
+        return (links, anchors);
+    }
+    let prefix = if absolute {
+        format!("{ORIGIN}{}", d.path())
+    } else {
+        String::new()
+    };
+    let mut counts = HashMap::<String, usize>::new();
+    for (index, block) in d.blocks.iter().enumerate() {
+        if block.kind != "heading" {
+            continue;
+        }
+        let title = text_only(&clean_html(&block.html));
+        let title = title.trim();
+        if title.is_empty() {
+            continue;
+        }
+        let key = crate::store::digest(title.as_bytes())[..16].to_string();
+        let count = counts.entry(key.clone()).or_default();
+        *count += 1;
+        let anchor = format!("section-{key}-{count}");
+        write!(
+            links,
+            r##"<li class="level-{}"><a href="{}#{anchor}">{}</a></li>"##,
+            block.level.clamp(2, 6),
+            e(&prefix),
+            e(title)
+        )
+        .unwrap();
+        anchors.insert(index, anchor);
+    }
+    if !links.is_empty() {
+        links = format!(
+            r#"<nav class="article-toc" aria-label="이 기사 목차"><b>목차</b><ol>{links}</ol></nav>"#
+        );
+    }
+    (links, anchors)
+}
+
 pub fn body(d: &Document, photos: &Photos, amp: bool, absolute: bool) -> String {
     story_body(d, photos, amp, absolute, None, None, None)
 }
@@ -213,7 +258,8 @@ pub(crate) fn story_body(
     let release = slot.is_some();
     let mut html = String::new();
     let mut first = true;
-    for b in &d.blocks {
+    let (toc, anchors) = outline(d, absolute);
+    for (position, b) in d.blocks.iter().enumerate() {
         if b.kind == "legacy"
             && let Some(clip) = b.source_key.as_ref().and_then(|k| clips?.get(k))
         {
@@ -246,7 +292,11 @@ pub(crate) fn story_body(
             }
             "heading" => {
                 let lv = b.level.clamp(2, 6);
-                write!(html, "<h{lv}>{inline}</h{lv}>").unwrap()
+                if let Some(id) = anchors.get(&position) {
+                    write!(html, r#"<h{lv} id="{id}">{inline}</h{lv}>"#).unwrap()
+                } else {
+                    write!(html, "<h{lv}>{inline}</h{lv}>").unwrap()
+                }
             }
             "quote" => write!(html, "<blockquote>{inline}</blockquote>").unwrap(),
             "list" => {
@@ -256,6 +306,7 @@ pub(crate) fn story_body(
                 }
                 html.push_str("</ul>");
             }
+            "toc" => html.push_str(&toc),
             "divider" => html.push_str("<hr>"),
             "legacy" if inline.trim().is_empty() => {}
             "legacy" => write!(html, "<div class=\"legacy\">{inline}</div>").unwrap(),

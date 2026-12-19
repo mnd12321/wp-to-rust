@@ -75,3 +75,48 @@ fn never_cut_an_ordinary_korean_word_in_half() {
     d.blocks[0].html = "가".repeat(200);
     assert_eq!(description(&d).chars().count(), 160);
 }
+
+#[test]
+fn article_outline_follows_headings_without_modifying_other_stories() {
+    use econmingle::render::body;
+    let mut doc: Document = serde_json::from_value(
+        json!({"title":"목차 예시","category":"car","slug":"fixture",
+       "blocks":[{"kind":"toc"},{"kind":"paragraph","html":"입력"},
+        {"kind":"heading","level":2,"html":"<strong>가격</strong> &amp; 제원"},
+        {"kind":"heading","level":3,"html":"<a href=\"https://example.org\">추가 사항</a>"},
+        {"kind":"heading","level":2,"html":"가격 &amp; 제원"},
+        {"kind":"heading","level":3,"html":"<br>"}]}),
+    )
+    .unwrap();
+    doc.prepare(true).unwrap();
+    let photos = Photos::new();
+    let ordinary = body(&doc, &photos, false, false);
+    let amp = body(&doc, &photos, true, false);
+    assert_eq!(ordinary, amp);
+    let nav = ordinary.split("</nav>").next().unwrap();
+    assert!(nav.starts_with(r#"<nav class="article-toc" aria-label="이 기사 목차">"#));
+    assert_eq!(nav.matches("<a ").count(), 3);
+    assert_eq!(nav.matches("가격 &amp; 제원").count(), 2);
+    assert!(nav.contains("추가 사항") && !nav.contains("https://") && !nav.contains("<strong>"));
+    let mut targets = std::collections::HashSet::new();
+    for link in nav.split("href=\"#").skip(1) {
+        let anchor = link.split('"').next().unwrap();
+        assert!(anchor.starts_with("section-") && targets.insert(anchor.to_string()));
+        assert_eq!(ordinary.matches(&format!("id=\"{anchor}\"")).count(), 1);
+    }
+    assert_eq!(targets.len(), 3);
+    let feed = body(&doc, &photos, false, true);
+    assert_eq!(
+        feed.matches("href=\"https://econmingle.com/car/fixture/#section-")
+            .count(),
+        3
+    );
+    let toc = doc.blocks.remove(0);
+    assert!(!body(&doc, &photos, false, false).contains("section-"));
+    doc.blocks = vec![toc.clone()];
+    assert!(doc.prepare(true).is_err());
+    assert!(doc.prepare(false).is_ok());
+    assert!(body(&doc, &photos, false, false).is_empty());
+    doc.blocks.push(toc);
+    assert!(doc.prepare(false).is_err());
+}

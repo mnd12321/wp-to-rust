@@ -12,3 +12,4 @@ cleanup(){
 trap cleanup EXIT
 site/ops/restart.sh
 node tests/browser/editor.mjs
+node tests/browser/outline.mjs

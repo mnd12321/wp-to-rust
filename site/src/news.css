@@ -255,3 +255,11 @@ footer .legal{width:min(1160px,92%);margin:auto;border-top:1px solid var(--rule)
 #thread-more{width:100%;padding:14px 0;background:var(--paper);font-size:15px;font-weight:650;margin-top:16px}
 @media(max-width:520px){#response-form{padding:12px}.response-action{gap:8px;font-size:12px}.response-action small{max-width:44%}#response-form button[type=submit]{padding:11px 15px}.discussion ol ol{margin-left:6px;padding-left:12px}.discussion{margin-top:24px}}
 @media print{.discussion{display:none}}
+
+.copy .article-toc{color:#15283f;background:#f6f9fd;border:1px solid #dce6f2;border-radius:5px;margin:1.8em 0;padding:1em 1.3em;font-size:.91em;line-height:1.65}
+.copy .article-toc ol{margin:.4em 0 0;padding-left:1.45em}
+.copy .article-toc li{margin:0}
+.copy .article-toc a{display:block;padding:.22em 0;overflow-wrap:anywhere}
+.copy .article-toc .level-3{margin-left:1em}
+.copy .article-toc :is(.level-4,.level-5,.level-6){margin-left:2em}
+.copy h2[id],.copy h3[id],.copy h4[id],.copy h5[id],.copy h6[id],.copy[id]{scroll-margin-top:2em}

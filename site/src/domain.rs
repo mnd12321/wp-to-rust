@@ -281,6 +281,7 @@ impl Document {
             return Err("대표 이미지를 확인해 주세요.");
         }
         let mut content = false;
+        let mut toc = false;
         for b in &mut self.blocks {
             validate_text(&b.caption, MAX_CAPTION)?;
             for field in [&b.alt, &b.credit] {
@@ -323,6 +324,20 @@ impl Document {
                     }
                     b.html.clear();
                     content = true;
+                }
+                "toc" => {
+                    if toc
+                        || !b.html.is_empty()
+                        || b.asset.is_some()
+                        || b.source_key.is_some()
+                        || b.level != 0
+                        || !b.caption.is_empty()
+                        || !b.alt.is_empty()
+                        || !b.credit.is_empty()
+                    {
+                        return Err("본문에는 목차 블록을 한 번만 추가할 수 있습니다.");
+                    }
+                    toc = true;
                 }
                 "divider" => {
                     b.html.clear();

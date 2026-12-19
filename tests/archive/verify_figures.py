@@ -10,9 +10,9 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(BASE / "tools/transfer"), str(BASE / "tests/dev")]
-from figures import ARCHIVE, ORIGIN, prepare
+from figures import prepare
 from media_http import get, media_response
-from publication import posts
+from publication import ARCHIVE, ORIGIN, posts
 from target import Target
 
 

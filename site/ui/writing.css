@@ -32,10 +32,10 @@
 #editor .writing-sheet .rich-text [data-rich-text-placeholder]::after{content:attr(data-rich-text-placeholder);color:#64748a;font-weight:400;pointer-events:none}
 #editor .writing-sheet .rich-text a{color:#155eb8;text-decoration:underline}
 #editor .writing-sheet .kind-heading{margin-top:26px}
-#editor .writing-sheet :is(h2,h3,h4).rich-text{font-weight:770;font-size:26px;letter-spacing:-.044em;line-height:1.5}
-#editor .writing-sheet h3.rich-text{font-size:23px}
-#editor .writing-sheet h4.rich-text{font-size:21px}
-#editor .writing-sheet blockquote{margin:0;padding:8px 18px;border-left:3px solid #506882;color:#425870}
+#editor .writing-sheet .kind-heading .rich-text{font-weight:770;font-size:26px;letter-spacing:-.044em;line-height:1.5}
+#editor .writing-sheet .kind-heading[data-level='3'] .rich-text{font-size:23px}
+#editor .writing-sheet .kind-heading:is([data-level='4'],[data-level='5'],[data-level='6']) .rich-text{font-size:21px}
+#editor .writing-sheet .kind-quote .rich-text{margin:0;padding:8px 18px;border-left:3px solid #506882;color:#425870}
 #editor .kind-list .rich-text{padding-left:26px;background:radial-gradient(circle,#506680 2px,transparent 2.5px) 1px 0/18px 1.85em repeat-y}
 #editor .writing-sheet .picture{margin:22px auto;cursor:pointer}
 #editor .picture img{width:100%;display:block;height:auto;max-width:100%;max-height:85dvh;object-fit:contain}
@@ -164,7 +164,7 @@
  #editor .format-bar>.stretch{display:none}
  #editor .writing-sheet{font-size:17px}
  #editor .writing-sheet .writing.is-selected::before,#editor .writing-sheet .writing:hover::before{left:-11px}
- #editor .writing-sheet :is(h2,h3,h4).rich-text{font-size:22px}
+ #editor .writing-sheet .kind-heading .rich-text{font-size:22px}
  #editor .photo-options>div{flex-wrap:wrap}
  .modal-head,.modal-foot{padding:12px 14px;gap:7px;flex-wrap:wrap}
  .modal-head h2{font-size:17px}
@@ -197,3 +197,12 @@
 .review-notice:not(:empty){color:var(--blue-dark);margin-bottom:16px;font-weight:600}
 @media(max-width:880px){#editor .review-row{display:block}.review-actions{margin-top:15px}#editor .review-row p{margin:8px 0}}
 @media(max-width:550px){#editor .nav .site-link{display:none}.nav .frame{gap:8px}.nav nav{margin-left:auto;gap:4px}.nav .frame>.stretch{display:none}}
+
+#editor .writing-sheet .writing-toc{padding:17px 22px;border:1px solid #d7e2f0;background:#f8fafd;border-radius:5px;line-height:1.6;font-size:16px}
+#editor .writing-toc :is(ol,p){margin:7px 0 0}
+#editor .writing-toc ol{padding-left:24px;font-variant-numeric:tabular-nums}
+#editor .writing-toc li,#editor .writing-toc p{color:#586c84}
+#editor .writing-toc button{padding:4px 0;border:0;background:transparent;color:var(--blue);font:inherit;text-align:left;overflow-wrap:anywhere}
+#editor .writing-toc button:hover{text-decoration:underline}
+#editor .writing-toc .level-3{margin-left:1em}
+#editor .writing-toc :is(.level-4,.level-5,.level-6){margin-left:2em}

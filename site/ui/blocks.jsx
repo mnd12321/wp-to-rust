@@ -4,11 +4,11 @@ import {SlotFillProvider,Popover} from "@wordpress/components";
 import {registerBlockType,createBlock,setDefaultBlockName} from "@wordpress/blocks";
 import {useRegistry,useSelect} from "@wordpress/data";
 import {registerFormatType,create,slice,applyFormat,removeFormat,toggleFormat,toHTMLString} from "@wordpress/rich-text";
-import {Bold,Italic,Link as LinkIcon,ImagePlus,Heading2,TextQuote,List,Minus,Type,ChevronUp,ChevronDown,Trash2,Plus,Images,Undo2,Redo2,Replace,Image as Pic,LockKeyhole,Check} from "lucide-react";
+import {Bold,Italic,Link as LinkIcon,ImagePlus,Heading2,TextQuote,List,ListOrdered,Minus,Type,ChevronUp,ChevronDown,Trash2,Plus,Images,Undo2,Redo2,Replace,Image as Pic,LockKeyhole,Check} from "lucide-react";
 import {apiBlock,types,blockTitles,blockNames,imageBlock,shortcut,maxCaption} from "./model.mjs";
 import {Field,Icon,Modal} from "./common.jsx";
 const Context=createContext(null);
-const symbols={paragraph:Type,heading:Heading2,quote:TextQuote,list:List,divider:Minus,image:Pic};
+const symbols={paragraph:Type,heading:Heading2,quote:TextQuote,list:List,divider:Minus,toc:ListOrdered,image:Pic};
 const textual=["paragraph","heading","quote","list"];
 const wpBlock=({kind,...attrs})=>createBlock(blockNames[kind],attrs);
 const formats=["core/bold","core/italic","core/link","core/strikethrough"];
@@ -48,6 +48,9 @@ function TextEditor({name,attributes,setAttributes,clientId,isSelected}){
  const choices=Object.keys(symbols).filter(key=>blockTitles[key].includes(attributes.html?.slice(1)||"")||key.startsWith(attributes.html?.slice(1)||""));
  const [cursor,setCursor]=useState(0);
  const choose=key=>{
+   if(key==="toc" && focusOutline(selector,actions,ctx)){
+    setAttributes({html:""});return;
+   }
    if(key==="image"){
     setAttributes({html:""});
     ctx.choose("insert",items=>actions.replaceBlocks([clientId],items.map(p=>wpBlock(imageBlock(p)))));
@@ -84,8 +87,8 @@ function TextEditor({name,attributes,setAttributes,clientId,isSelected}){
     if(prev)moveCaret(prev,-1);
   }
  }
- const props=useBlockProps({className:"writing text-block kind-"+kind,onKeyDownCapture:keyDown});
- const tagName=kind==="heading"?"h"+(attributes.level||2):kind==="quote"?"blockquote":"p";
+ const props=useBlockProps({className:"writing text-block kind-"+kind,"data-level":kind==="heading"?attributes.level||2:undefined,onKeyDownCapture:keyDown});
+ const tagName=kind==="heading"||kind==="quote"?"div":"p";
  return <div {...props}>
   <RichText tagName={tagName} identifier="html" value={attributes.html||""}
    aria-label={blockTitles[kind]} allowedFormats={formats}
@@ -112,6 +115,31 @@ function Picture({attributes:a,setAttributes,isSelected}){
    </div>:<figcaption>{[a.caption,a.credit].filter(Boolean).join(" / ")||"캡션 입력"}</figcaption>}
  </figure>
 }
+function focusOutline(select,dispatch,ctx){
+ const existing=select.getBlocks().find(b=>b.name===blockNames.toc);
+ if(!existing)return false;
+ dispatch.selectBlock(existing.clientId);
+ document.getElementById("block-"+existing.clientId)?.scrollIntoView({block:"nearest"});
+ ctx.info("이미 추가한 목차로 이동했습니다.");
+ return true;
+}
+function Contents(){
+ const blocks=useSelect(s=>s(editor).getBlocks(),[]);
+ const registry=useRegistry();
+ const headings=blocks.filter(b=>b.name===blockNames.heading)
+   .map(b=>({id:b.clientId,level:b.attributes.level||2,text:create({html:b.attributes.html||""}).text.trim()}))
+   .filter(b=>b.text);
+ function focus(id){
+   registry.dispatch(editor).selectBlock(id);
+   moveCaret(id,-1);
+ }
+ return <div {...useBlockProps({className:"writing writing-toc"})} contentEditable={false}>
+   <strong>목차</strong>
+   {headings.length?<ol>{headings.map(b=><li key={b.id} className={"level-"+b.level}>
+      <button type="button" onClick={()=>focus(b.id)}>{b.text}</button>
+   </li>)}</ol>:<p>소제목을 추가하면 자동으로 표시됩니다.</p>}
+ </div>
+}
 function Divider(){return <div {...useBlockProps({className:"writing divider"})}><hr/></div>}
 function Legacy({attributes}){return <div {...useBlockProps({className:"writing legacy"})}><b><LockKeyhole/>{attributes.html?"원문 보존":"기존 광고 위치 · 표시 안 함"}</b><p>{(attributes.html||"").replace(/<[^>]*>/g," ")}</p></div>}
 for(const [kind,name] of Object.entries(blockNames)){
@@ -119,7 +147,7 @@ for(const [kind,name] of Object.entries(blockNames)){
   apiVersion:3,title:blockTitles[kind],category:kind==="image"?"media":"text",
   attributes:{html:{type:"string",default:""},sourceKey:{type:"string"},level:{type:"number"},asset:{type:"number"},variant:{type:"string"},alt:{type:"string"},caption:{type:"string"},credit:{type:"string"}},
   supports:{html:false,reusable:false,customClassName:false,inserter:kind!=="legacy"&&kind!=="image",className:false},
-  edit:kind==="image"?Picture:kind==="legacy"?Legacy:kind==="divider"?Divider:TextEditor,
+  edit:kind==="image"?Picture:kind==="legacy"?Legacy:kind==="divider"?Divider:kind==="toc"?Contents:TextEditor,
   save:({attributes:a})=>textual.includes(kind)?<RichText.Content tagName="p" value={a.html||""}/>:null
  })
 }
@@ -137,6 +165,7 @@ function Inner({undo,redo,canUndo,canRedo,refActions}){
  const current=()=>select.getBlock(select.getSelectedBlockClientId()||last.current);
  const insert=(items,block=current(),cursor=null)=>{
     if(!items.length)return;
+    if(items[0].kind==="toc"&&focusOutline(select,dispatch,ctx))return;
     const next=items.map(wpBlock),at=block?select.getBlockIndex(block.clientId):-1;
     const isText=block&&textual.includes(types[block.name]);
     // Media goes after a selection. Gutenberg's slice defaults to the selection end.

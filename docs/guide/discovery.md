@@ -18,4 +18,5 @@
 - `python3 tools/transfer/videos.py`로 원본 블록·포스터·재생 주소와 MP4 해시를 검사한다. `ffprobe`가 필요하다. 해당 기사와 사진을 등록한 뒤에만 대상에 반영한다. `python3 tests/archive/verify_videos.py disposable`로 XML, 구조화 데이터, AMP와 실제 재생 구간을 검증한다.
 - 전체 자료를 넣고 `python3 tests/archive/verify_index.py 4280`으로 저장된 두 인덱스와 57개 하위 주소, XML 형식과 이름공간, UTC, 응답 헤더와 범위 밖 주소를 대조한다. 홈은 첫 글 목록과 페이지 목록에서 각각 한 번 포함한다.
 - `python3 tests/archive/verify_landings.py 4280`으로 보관한 Search Console 검색·디스커버 유입 행과 반대쪽 일반·AMP 문서를 신규 터널에서 재생한다. 홈과 기자·안내 경로도 포함한다. 주소, 기사 제목, canonical과 AMP 연결을 대조한다. 실제 노출이나 Google 재수집을 뜻하지 않는다.
+- `python3 tests/archive/verify_links.py 4280`으로 본문의 내부 목적지·분류 변경·댓글 및 본문 앵커를 확인한다. 원문에 섞인 관리 동작은 재생하지 않는다. 편집 API의 현재·최초 버전에서도 해당 링크의 실행 정보를 숨긴다.
 - 문의 양식은 필수 입력과 동의만 검사한다. 개발 사이트에는 실제 개인정보를 입력하지 않는다. 접수 저장, 스팸 처리, 발송, 제휴 수신과 공개 색인 결과는 별도 검수 대상이다.

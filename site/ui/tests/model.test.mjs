@@ -55,3 +55,8 @@ test("retain the URL of a legacy photo variant",()=>{
  const block=apiBlock({name:"econ/image",attributes:{asset:4,variant}});
  assert.equal(block.variant,variant);
 });
+test("a heading outline is its own Gutenberg block",()=>{
+ assert.equal(shortcut("/목차"),"toc");
+ assert.equal(shortcut("/toc"),"toc");
+ assert.deepEqual(apiBlock({name:"econ/toc",attributes:{html:""}}),{kind:"toc"});
+});
