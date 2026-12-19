@@ -50,7 +50,7 @@ DO $$BEGIN
   RAISE EXCEPTION 'archive did not reconcile'; END IF;
 END$$;
 COMMIT;
-ANALYZE articles, versions(article_id,rev,saved_at), paths, reader_index(id,live,published_at,section,categories,byline,tags);
+ANALYZE articles, desk_heads(id,version,category,author), versions(article_id,rev,saved_at), paths, reader_index(id,live,published_at,section,categories,byline,tags);
 """
 
 

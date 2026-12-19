@@ -14,3 +14,5 @@ trap cleanup EXIT
 site/ops/restart.sh
 python3 tests/archive/replay.py
 python3 tests/archive/verify_sitemaps.py archive 4281
+python3 tests/archive/verify_desk.py
+python3 tests/archive/verify_routes.py

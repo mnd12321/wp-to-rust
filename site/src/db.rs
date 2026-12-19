@@ -46,24 +46,38 @@ pub async fn index(
     Query(filters): Query<Filters>,
 ) -> Result<Json<Value>> {
     let db = site.pool.get().await?;
+    if filters.q.chars().count() > 300
+        || filters.author.chars().count() > 80
+        || filters.month.len() > 7
+        || filters.status.len() > 16
+        || filters.category.len() > 32
+    {
+        return Err("검색 조건을 확인해 주세요.".into());
+    }
     let result=db.query_one(r#"
-  WITH chosen AS (SELECT * FROM editor_rows
-  WHERE (CASE WHEN $1::text IN ('','all') THEN status!='trash' ELSE status=$1 END)
-   AND ($2::text='' OR strpos(lower(coalesce(doc->>'title','')||' '||coalesce(doc->>'author','')||' '||coalesce(doc->>'tags','')||' '||id::text),lower($2))>0)
-   AND ($3::text='' OR doc->>'category'=$3)
-   AND ($4::text='' OR to_char(changed_at AT TIME ZONE 'Asia/Seoul','YYYY-MM')=$4)
-   AND ($5::text='' OR doc->>'author'=$5)),
-  shown AS (SELECT c.id,c.version,c.status,c.live,c.due,c.changed_at,c.live_path,
-  c.doc->>'title' title,c.doc->>'category' category,c.doc->>'author' author,m.thumb
-  FROM chosen c LEFT JOIN media m ON m.id=(c.doc->>'featured')::bigint
-  ORDER BY c.changed_at DESC,c.id DESC LIMIT 24 OFFSET $6)
-  SELECT jsonb_build_object('total',(SELECT count(*) FROM chosen),
-    'counts',(SELECT coalesce(jsonb_object_agg(status,n),'{}') FROM (SELECT status,count(*) n FROM editor_rows GROUP BY status) z),
-    'authors',(SELECT coalesce(jsonb_agg(DISTINCT doc->>'author'),'[]') FROM editor_rows WHERE doc->>'author'!=''),
-    'items',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'title',title,'status',status,'version',version,
-    'liveVersion',live,'livePath',live_path,'modified',changed_at,'category',category,'author',author,'scheduledAt',due,
-    'thumbnail',thumb,'mediaHold',(SELECT retry_at IS NOT NULL FROM articles a WHERE a.id=shown.id)) ORDER BY changed_at DESC,id DESC) FROM shown),'[]'))"#,
-  &[&filters.status,&filters.q.trim(),&filters.category,&filters.month,&filters.author,&((filters.page.clamp(1,100000)-1)*24)]).await?;
+    WITH chosen AS (
+        SELECT id,version,status,live,due,changed_at,live_path,title,category,author,featured,media_hold
+          FROM desk_items
+          WHERE (CASE WHEN $1::text IN ('','all') THEN status!='trash' ELSE status=$1 END)
+            AND ($2::text='' OR searchable LIKE lower($2))
+            AND ($3::text='' OR category=$3)
+            AND ($4::text='' OR to_char(changed_at AT TIME ZONE 'Asia/Seoul','YYYY-MM')=$4)
+            AND ($5::text='' OR author=$5)
+    ), shown AS (
+        SELECT chosen.*,m.thumb
+          FROM (SELECT * FROM chosen ORDER BY changed_at DESC,id DESC LIMIT 24 OFFSET $6) chosen
+          LEFT JOIN media m ON m.id=chosen.featured
+    ) SELECT jsonb_build_object('total',(SELECT count(*) FROM chosen),
+      'counts',(SELECT coalesce(jsonb_object_agg(status,n),'{}') FROM
+                  (SELECT status,count(*) n FROM desk_items GROUP BY status) z),
+      'authors',(SELECT coalesce(jsonb_agg(author ORDER BY author),'[]') FROM
+                (SELECT author FROM desk_heads WHERE author!='' GROUP BY author) names),
+      'items',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'title',title,'status',status,
+         'version',version,'liveVersion',live,'livePath',live_path,'modified',changed_at,
+         'category',category,'author',author,'scheduledAt',due,'thumbnail',thumb,'mediaHold',media_hold)
+         ORDER BY changed_at DESC,id DESC) FROM shown),'[]'))"#,
+    &[&filters.status,&crate::pages::contains_text(filters.q.trim()),&filters.category,&filters.month,
+       &filters.author,&((filters.page.clamp(1,100000)-1)*24)]).await?;
     Ok(Json(result.get(0)))
 }
 pub async fn one(State(s): State<Site>, Path(id): Path<i64>) -> Result<Json<Value>> {

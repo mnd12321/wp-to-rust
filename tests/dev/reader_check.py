@@ -2,6 +2,7 @@
 
 from html.parser import HTMLParser
 import argparse
+import unicodedata
 import json
 from pathlib import Path
 import re
@@ -73,8 +74,8 @@ def pair(path, port):
         assert item.one("meta", property="og:url")["content"] == canonical
         assert item.structured[0]["@type"] == "NewsArticle"
         assert item.structured[0]["mainEntityOfPage"]["url"] == canonical
-        assert item.structured[0]["mainEntityOfPage"]["@id"] == canonical+"#webpage"
-        assert item.structured[0]["@id"]==canonical+"#richSnippet"
+        assert item.structured[0]["mainEntityOfPage"]["@id"] == canonical + "#webpage"
+        assert item.structured[0]["@id"] == canonical + "#richSnippet"
         assert item.structured[0]["datePublished"].endswith("+09:00")
         assert item.structured[0]["dateModified"].endswith("+09:00")
         assert any(s["@type"] == "BreadcrumbList" for s in item.structured)
@@ -140,6 +141,14 @@ def synthetic():
     private = dict(doc, title="미공개 단독 제목", slug="hidden-piece")
     check("POST", "/api/articles", req(private))
     check("POST", "/api/articles", req(dict(doc, title="발행 후 편집중"), "save", published[-1]))
+    for field in ["미공개 단독 제목", "발행 후 편집중"]:
+        drafts = check("GET", "/api/articles?q=" + quote(field))
+        assert drafts["total"] == 1 and drafts["items"][0]["title"] == field
+    for value in ["%", "_", "\\", "sourceKey", "고용시장"]:
+        assert check("GET", "/api/articles?q=" + quote(value))["total"] == 0
+    for tag in ["심층 분석", unicodedata.normalize("NFD", "심층 분석")]:
+        found = check("GET", "/api/articles?q=" + quote(tag) + "&status=published")
+        assert found["total"] == 12 and found["items"][0]["title"] == "발행 후 편집중"
     start = home(4281)
     assert start.stories() == [p["livePath"] for p in published[::-1][:10]]
     for href in [

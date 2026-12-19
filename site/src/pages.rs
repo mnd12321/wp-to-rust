@@ -110,7 +110,7 @@ fn link(base: &str, page: i64, q: &str) -> String {
     };
     format!("{base}{paging}{search}")
 }
-fn contains_text(q: &str) -> String {
+pub(crate) fn contains_text(q: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     if q.is_empty() {
         return String::new();

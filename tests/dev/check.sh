@@ -63,7 +63,7 @@ for n in {1..40}; do
 done
 [[ $(psql_check -c "SELECT count(*) FROM published") == 1 ]]
 [[ $(psql_check -c "SELECT count(*) FROM events WHERE action='published' AND rev=(SELECT live FROM published)") == 1 ]]
-curl -fsS --noproxy '*' http://127.0.0.1:4281/economy/updated/ | grep -q '바뀐 원고'
+curl -fsS --noproxy '*' http://127.0.0.1:4281/economy/updated/ | grep '바뀐 원고' >/dev/null
 [[ $(psql_check -c "SELECT count(*) FROM articles WHERE head=12 AND live=11 AND planned IS NULL AND retry_at IS NULL") == 1 ]]
 [[ $(psql_check -c "SELECT count(*) FROM events WHERE action='published' AND rev=2") == 1 ]]
 echo 'Restart recovery, pinned scheduled version and single event OK'
