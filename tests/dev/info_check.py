@@ -27,7 +27,7 @@ def fixture(t):
         "modified": stamp,
     }
     pages = []
-    for n, slug in enumerate(PAGES, 1):
+    for n, slug in enumerate(PAGES, 9_500_001):
         path = f"/{slug}/"
         media = slug == "about"
         contact = slug == "contact"
@@ -82,16 +82,19 @@ def main():
     else:
         raise AssertionError("conflicting page allowed")
     assert b"/privacy/" in check("GET", "/")
-    for n, slug in enumerate(PAGES, 1):
+    for n, slug in enumerate(PAGES, 9_500_001):
         url = f"/{slug}/"
         assert check("GET", url[:-1], status=301) == url
         assert check("GET", url + "amp/", status=301) == url + "?amp=1"
         assert check("GET", f"/?page_id={n}", status=301) == url
+        assert check("GET", f"/?p={n}", status=301) == url
+        assert check("GET", f"/index.php?p={n}&amp=1", status=301) == url + "?amp=1"
         assert check("GET", f"/index.php?page_id={n}&amp=1", status=301) == url + "?amp=1"
         for amp in (True, False):
             body = check("GET", url + ("?amp=1" if amp else "")).decode()
             assert "<script>unsafe()" not in body and "&lt;script&gt;unsafe()" in body
             assert f'<link rel="canonical" href="{ORIGIN}{url}">' in body
+            assert f'<link rel="shortlink" href="{ORIGIN}/?p={n}">' in body
             assert ('rel="amphtml"' in body) != amp
             assert ("<amp-img " in body) == (slug == "about" and amp)
             assert ('id="contact-form"' in body) == (slug == "contact" and not amp)

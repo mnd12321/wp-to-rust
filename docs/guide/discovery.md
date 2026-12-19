@@ -20,6 +20,12 @@
 - 일반·AMP에서 대표 사진의 JSON-LD URL·식별자·규격과 Open Graph·Twitter 메타를 대조한다. 대표 사진이 없는 과거 글은 저장한 공유 카드를 기준으로 검사한다. 새로운 사진을 임의 배정하지 않는다.
 - 큰 미리보기 허용과 사진 규격은 [Discover](https://developers.google.com/search/docs/appearance/google-discover) 노출을 보장하지 않는다. 공개 전에는 [사진 구도](editorial.md), 본문 연관성, 너무 많은 글자·로고와 외부 접근을 확인한다.
 
+## 기사·목록 공유
+
+- 기사와 안내는 원래 WordPress 번호의 `/?p=번호`를 짧은 주소로 쓴다. 기존 `/?page_id=번호`와 AMP도 최종 경로로 연결한다. 임시글·내려간 글은 노출하지 않는다.
+- 일반·AMP의 공유 작성자는 서명과 일치시킨다. 읽을 시간은 공개 본문·사진 설명·출처에서 연속된 문자를 세고 200개당 1분으로 다시 계산한다. 옛 추정치와 차이가 날 수 있다.
+- `tests/archive/verify_public.py`로 기사별 공유 태그·구독 경로를, `tests/archive/verify_lists.py`로 분류·태그·기자별 공개 건수·페이지 연결을 확인한다.
+
 ## 검증
 
 - `python3 tools/transfer/publisher.py`로 보관한 33개 페이지의 발행사·대표 연락처·소재지·공식 계정과 로고를 비교한다. 512×512 로고 이관 후 `--target vultr`로 적용한다. `python3 tests/archive/verify_publisher.py`로 실제 파일, 홈, 안내와 기자 연결을 검사한다. 기자 개인 연락처·로그인 정보는 포함하지 않는다.

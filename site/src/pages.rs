@@ -219,9 +219,9 @@ async fn listing(
 ) -> Result<Response> {
     let mut parts: Vec<_> = path.split('/').filter(|v| !v.is_empty()).collect();
     let feed = match parts.as_slice() {
-        ["category" | "tag" | "author", _, "feed"] => Some("feed"),
-        ["category" | "tag" | "author", _, "feed", "rss2"] => Some("rss2"),
-        ["category" | "tag" | "author", _, "feed", "atom"] => Some("atom"),
+        ["category" | "tag" | "author" | "search", _, "feed"] => Some("feed"),
+        ["category" | "tag" | "author" | "search", _, "feed", "rss2"] => Some("rss2"),
+        ["category" | "tag" | "author" | "search", _, "feed", "atom"] => Some("atom"),
         _ => None,
     };
     if feed.is_some() {
@@ -230,6 +230,23 @@ async fn listing(
         }
         parts.truncate(2);
     }
+    let feed_query = if let ["search", term] = parts.as_slice() {
+        if feed.is_none() {
+            return Ok(missing(false, channels));
+        }
+        let raw = term.replace('+', " ");
+        let Ok(text) = percent_decode_str(&raw).decode_utf8() else {
+            return Ok(missing(false, channels));
+        };
+        if !edition::search_segment(&text) || text.trim() != text {
+            return Ok(missing(false, channels));
+        }
+        let owned = text.into_owned();
+        parts.clear();
+        Some(owned)
+    } else {
+        None
+    };
     let mut page = 1_i64;
     if parts.len() >= 2 && parts[parts.len() - 2] == "page" {
         page = parts.pop().unwrap().parse().unwrap_or(0);
@@ -240,7 +257,9 @@ async fn listing(
     if !(1..=100000).contains(&page) {
         return Ok(missing(false, channels));
     }
-    let q = params.get("s").map_or("", String::as_str).trim();
+    let q = feed_query
+        .as_deref()
+        .unwrap_or_else(|| params.get("s").map_or("", String::as_str).trim());
     if (params.contains_key("s") && q.is_empty())
         || q.chars().count() > 100
         || q.chars().any(char::is_control)
@@ -359,11 +378,24 @@ async fn listing(
     } else {
         String::new()
     };
+    // Only count scoped public lists with a further page. In particular the
+    // many one-page tag archives require no extra query.
+    let total = if !q.is_empty() || (cat.is_empty() && tag.is_empty() && byline.is_empty()) {
+        None
+    } else if next.is_empty() {
+        Some((page - 1) * 10 + rows.len() as i64)
+    } else {
+        let count= db.query_one("SELECT count(*) FROM public_index
+            WHERE ($1::text='' OR categories @> ARRAY[$1]) AND ($2::text='' OR tags @> ARRAY[lower($2)])
+              AND ($3::text='' OR byline=$3)",&[&cat,&tag,&byline]).await?;
+        Some(count.get(0))
+    };
     let (info, publisher) = crate::publisher::load(db).await?;
     Ok(Html(edition::listing(
         &stories,
         &pics,
         Collection {
+            total,
             publisher,
             info,
             amp,
@@ -484,7 +516,11 @@ pub(crate) async fn read(
     }
     if by_id {
         return match db
-            .query_opt("SELECT path FROM published WHERE id=$1", &[&id])
+            .query_opt(
+                "SELECT path FROM published WHERE id=$1 UNION ALL SELECT path FROM info_pages
+             WHERE id=$1 AND NOT EXISTS (SELECT FROM articles WHERE id=$1) LIMIT 1",
+                &[&id],
+            )
             .await?
         {
             Some(r) => moved(&format!("{}{suffix}", r.get::<_, &str>(0)), &params),

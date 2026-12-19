@@ -18,6 +18,7 @@ from pathlib import Path
 BASE = "https://econmingle.com"
 OWNER = threading.local()
 CARDS = re.compile(rb'<a class="card \w+" href="([^"]+)" data-story="([0-9]+)">')
+FEED = re.compile(rb'<link rel="alternate" type="application/rss\+xml" href="([^"]+)"')
 HEAD = re.compile(rb'<link rel="(canonical|amphtml|next|prev)" href="([^"]+)">')
 ANCHOR = re.compile(rb'<a href="([^"]+)" rel="(next|prev)">')
 SQL = """
@@ -99,11 +100,11 @@ def cases(lists, sample):
                 if n < end:
                     links[b"next"] = page_url(base, n + 1)
                 for amp in [False, True]:
-                    yield (mode, path, items[(n - 1) * 10 : n * 10], links, amp)
+                    yield (mode, path, items[(n - 1) * 10 : n * 10], links, amp, base, len(items))
 
 
 def visit(case):
-    mode, path, expected, links, amp = case
+    mode, path, expected, links, amp, base, total = case
     if not hasattr(OWNER, "client"):
         OWNER.client = HTTPConnection("127.0.0.1", 4280, timeout=12)
     client = OWNER.client
@@ -120,6 +121,20 @@ def visit(case):
         )
         require(CARDS.findall(html) == expected, "article-order")
         require(html.count(b"<title>") == 1 and html.count(b"</title>") == 1, "title")
+        head = html.partition(b"</head>")[0]
+        require(head.count(b'<meta name="theme-color" content="#0b2536">') == 1, "theme-color")
+        require(head.count(b'<meta name="twitter:site" content="@econmingle">') == 1, "twitter-site")
+        for attr in [b'name="twitter:title"', b'property="og:title"', b'property="og:url"']:
+            require(head.count(attr) == 1, "sharing-title-url")
+        feeds = [BASE + "/feed/", BASE + "/comments/feed/"]
+        if mode != "home":
+            feeds.append(BASE + base + "feed/")
+            field = 2 if mode == "author" else 1
+            require(
+                head.count(f'<meta name="twitter:data{field}" content="{total}">'.encode()) == 1,
+                "sharing-count",
+            )
+        require(sorted(FEED.findall(head)) == sorted(x.encode() for x in feeds), "rss")
         expect = {k: (BASE + value).encode() for k, value in links.items()}
         if not amp:
             expect[b"amphtml"] = (BASE + dest + "?amp=1").encode()
@@ -201,7 +216,7 @@ def inside(sample, rate):
         "seconds",
         round(time.monotonic() - start),
     )
-    print("Private listing membership, canonical, AMP and page links OK")
+    print("Private listing membership, sharing totals, RSS links, canonical, AMP and page links OK")
 
 
 def main():

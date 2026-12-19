@@ -1,14 +1,15 @@
 """Reader-facing SSR contracts. --sample is GET-only against the private tunnel."""
 
-from html.parser import HTMLParser
 import argparse
-import unicodedata
 import json
-from pathlib import Path
 import re
 import sys
+import unicodedata
+from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import quote, urlsplit
-from http_check import check, req, upload, png
+
+from http_check import check, png, req, upload
 from media_http import get
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
@@ -73,7 +74,7 @@ def pair(path, port):
         assert item.one("link", rel="canonical")["href"] == canonical
         assert item.one("meta", property="og:url")["content"] == canonical
         assert item.structured[0]["@type"] == "NewsArticle"
-        assert item.one("div", **{"class":"copy"})["id"].startswith("more-")
+        assert item.one("div", **{"class": "copy"})["id"].startswith("more-")
         assert item.structured[0]["mainEntityOfPage"]["url"] == canonical
         assert item.structured[0]["mainEntityOfPage"]["@id"] == canonical + "#webpage"
         assert item.structured[0]["@id"] == canonical + "#richSnippet"
@@ -173,6 +174,23 @@ def synthetic():
         mobile = page(alt.removeprefix("https://econmingle.com"))
         assert not mobile.all("link", rel="amphtml") and not mobile.all("img") and mobile.all("amp-img")
         assert mobile.stories() == normal.stories()
+        for edition in [normal, mobile]:
+            assert edition.one("meta", name="twitter:site")["content"] == "@econmingle"
+            assert edition.one("meta", name="twitter:card")["content"] == "summary_large_image"
+            assert edition.one("meta", name="theme-color")["content"] == "#0b2536"
+            assert (
+                edition.one("meta", property="og:title")["content"]
+                == edition.one("meta", name="twitter:title")["content"]
+            )
+            feeds = {r["href"] for r in edition.all("link", rel="alternate", type="application/rss+xml")}
+            root = "https://econmingle.com"
+            assert {root + "/feed/", root + "/comments/feed/"} <= feeds
+            if route.startswith("/?s="):
+                assert root + "/search/" + quote("고용시장") + "/feed/rss2/" in feeds
+            elif route != "/":
+                assert root + route + "feed/" in feeds
+                field = "twitter:data2" if route.startswith("/author/") else "twitter:data1"
+                assert edition.one("meta", name=field)["content"] == "12"
         assert mobile.one("link", rel="canonical")["href"] == alt.removesuffix("?amp=1").removesuffix(
             "&amp=1"
         )
@@ -192,6 +210,16 @@ def synthetic():
         ]
         atom = XML.fromstring(check("GET", url + "atom/"))
         assert len(atom.findall("{*}entry")) == 12
+    for query in ["고용시장", "연구&산업", "청년 고용시장"]:
+        path = "/search/" + quote(query) + "/feed/rss2/"
+        assert check("GET", path[:-1], status=301) == path
+        rss = XML.fromstring(check("GET", path))
+        assert [i.findtext("link") for i in rss.findall("channel/item")] == [
+            "https://econmingle.com" + p["livePath"] for p in published[::-1]
+        ]
+        assert len(XML.fromstring(check("GET", path.replace("rss2", "atom"))).findall("{*}entry")) == 12
+    for bad in ["%2F", "%00", "%2E%2E", "%FF", "%20", "x" * 101]:
+        check("GET", "/search/" + bad + "/feed/rss2/", status=404)
     check("GET", "/tag/never-existed/feed/", status=404)
     print("Category, author and Korean tag RSS/Atom feeds OK")
     assert start.stories() == [p["livePath"] for p in published[::-1][:10]]

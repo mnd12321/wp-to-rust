@@ -174,7 +174,7 @@ pub async fn page(
 ) -> Result<Response> {
     let row = db
         .query_opt(
-            "SELECT published,modified,contents,(SELECT profile FROM publisher_identity WHERE singleton) FROM info_pages WHERE path=$1",
+            "SELECT published,modified,contents,(SELECT profile FROM publisher_identity WHERE singleton),id FROM info_pages WHERE path=$1",
             &[&path],
         )
         .await?
@@ -187,7 +187,10 @@ pub async fn page(
         .map(crate::publisher::parse)
         .transpose()?;
     let url = format!("{ORIGIN}{path}");
-    let mut head = format!(r#"<link rel="canonical" href="{url}">"#);
+    let id: i64 = row.get(4);
+    let mut head = format!(
+        r#"<link rel="canonical" href="{url}"><link rel="shortlink" href="{ORIGIN}/?p={id}">"#
+    );
     if !amp {
         write!(head, r#"<link rel="amphtml" href="{url}?amp=1">"#).unwrap()
     }

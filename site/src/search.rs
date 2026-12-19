@@ -54,6 +54,32 @@ pub fn description(doc: &Document) -> String {
     }
     snippet.trim().to_owned()
 }
+// Count runs of letters in the published text, preserving Korean word
+// boundaries and ignoring markup, URLs in attributes, ads and retired blocks.
+fn reading_estimate(d: &Document) -> String {
+    fn words(s: &str) -> usize {
+        s.split(|ch: char| !ch.is_alphabetic())
+            .filter(|x| !x.is_empty())
+            .count()
+    }
+    let count: usize = d
+        .blocks
+        .iter()
+        .map(|b| {
+            if b.kind == "image" {
+                words(&b.caption) + words(&b.credit)
+            } else if b.html.contains(['<', '&', '>']) {
+                words(&text_only(&b.html))
+            } else {
+                words(&b.html)
+            }
+        })
+        .sum();
+    match count / 200 {
+        0 => "1분 미만".to_owned(),
+        n => format!("{n}분"),
+    }
+}
 pub fn brand_image() -> Value {
     let url = format!("{ORIGIN}{SHARE_IMAGE}");
     json!({"@type":"ImageObject","@id":url,"url":url,"width":1200,"height":630,"caption":"이콘밍글","encodingFormat":"image/jpeg"})
@@ -110,6 +136,15 @@ pub(crate) fn article_with_comments(
     let mut result = format!(
         r#"<link rel="canonical" href="{link}"><meta name="description" content="{desc}"><meta property="og:locale" content="ko_KR"><meta property="og:type" content="article"><meta property="og:site_name" content="이콘밍글"><meta property="og:title" content="{title}"><meta property="og:description" content="{desc}"><meta property="og:url" content="{link}"><meta property="article:section" content="{category}"><meta property="article:published_time" content="{posted}"><meta property="article:modified_time" content="{modified}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{title}"><meta name="twitter:description" content="{desc}">"#
     );
+    let name = if d.author.is_empty() {
+        "이콘밍글 편집국"
+    } else {
+        &d.author
+    };
+    write!(result,r#"<meta name="twitter:site" content="@econmingle"><meta name="twitter:creator" content="@econmingle"><meta name="twitter:label1" content="작성자"><meta name="twitter:data1" content="{}"><meta name="twitter:label2" content="읽을 시간"><meta name="twitter:data2" content="{}">"#,e(name),reading_estimate(d)).unwrap();
+    if s.id > 0 {
+        write!(result,r#"<link rel="shortlink" href="{ORIGIN}/?p={}"><link rel="alternate" type="application/rss+xml" href="{link}feed/" title="{title} 댓글 RSS">"#,s.id).unwrap();
+    }
     if !amp {
         write!(result, r#"<link rel="amphtml" href="{link}?amp=1">"#).unwrap()
     }

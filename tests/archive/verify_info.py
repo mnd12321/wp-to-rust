@@ -76,6 +76,8 @@ def main():
             (path[:-1], ""),
             (path + "amp/", "?amp=1"),
             ("/?page_id=" + str(row["id"]), ""),
+            ("/?p=" + str(row["id"]), ""),
+            ("/index.php?p=" + str(row["id"]) + "&amp=1", "?amp=1"),
         ]:
             assert get(raw, status=301, port=port)[1]["location"] == path + suffix
         if row["image"]:
@@ -92,6 +94,14 @@ def main():
                     assert page.one("meta", name="robots")["content"] == expected
                     assert 'href="/desk' not in code
                 assert page.one("link", rel="canonical")["href"] == ORIGIN + path
+                assert page.one("link", rel="shortlink")["href"] == ORIGIN + "/?p=" + str(row["id"])
+                assert page.one("meta", name="theme-color")["content"] == "#0b2536"
+                feeds = [
+                    p["href"]
+                    for p in page.all("link", rel="alternate")
+                    if p.get("type") == "application/rss+xml"
+                ]
+                assert sorted(feeds) == sorted([ORIGIN + "/feed/", ORIGIN + "/comments/feed/"])
                 if not amp:
                     assert page.one("link", rel="amphtml")["href"] == ORIGIN + path + "?amp=1"
                 else:

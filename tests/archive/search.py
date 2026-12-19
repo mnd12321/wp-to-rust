@@ -10,7 +10,7 @@ import sys
 import tempfile
 from contextlib import ExitStack
 from datetime import datetime
-from html import escape
+from html import escape, unescape
 from html.parser import HTMLParser
 from itertools import chain
 from pathlib import Path
@@ -25,6 +25,7 @@ class Head(HTMLParser):
     def __init__(self, text):
         super().__init__()
         self.tags = {}
+        self.subscriptions = []
         self.values = []
         self.node = None
         self.feed(text.partition("</head>")[0])
@@ -35,6 +36,12 @@ class Head(HTMLParser):
         if tag == "title" or (tag == "script" and info.get("type") == "application/ld+json"):
             self.node = tag
             self.buffer = []
+        if (
+            tag == "link"
+            and info.get("rel") == "alternate"
+            and info.get("type") == "application/rss+xml"
+        ):
+            self.subscriptions.append(info["href"])
         if tag in {"meta", "link"}:
             key = info.get("property") or info.get("name") or info.get("rel")
             if key and key not in {"article:tag", "alternate"}:
@@ -70,6 +77,17 @@ def samples():
         yield tags["canonical"], tags
 
 
+def reading_time(doc):
+    count = 0
+    for block in doc["blocks"]:
+        if block["kind"] == "image":
+            texts = (block.get("caption") or "", block.get("credit") or "")
+        else:
+            texts = (unescape(re.sub(r"<[^>]+>", "", block.get("html") or "")),)
+        count += sum(len(re.findall(r"[^\W\d_]+", text)) for text in texts)
+    return f"{count // 200}분" if count >= 200 else "1분 미만"
+
+
 def verify(post, row, amp, old, prior, *, parsed=None, videos=0, release=False):
     assert row["id"] == post["id"] and row["amp"] is amp
     doc = post["doc"]
@@ -77,6 +95,14 @@ def verify(post, row, amp, old, prior, *, parsed=None, videos=0, release=False):
     tags = head.tags
     url = ORIGIN + post["path"]
     assert tags["canonical"] == tags["og:url"] == url
+    assert tags["theme-color"] == "#0b2536"
+    assert tags["shortlink"] == ORIGIN + "/?p=" + str(post["id"])
+    assert sorted(head.subscriptions) == sorted(
+        [ORIGIN + "/feed/", ORIGIN + "/comments/feed/", url + "feed/"]
+    )
+    assert tags["twitter:site"] == tags["twitter:creator"] == "@econmingle"
+    assert tags["twitter:label1"] == "작성자" and tags["twitter:data1"] == doc["author"].strip()
+    assert tags["twitter:label2"] == "읽을 시간" and tags["twitter:data2"] == reading_time(doc)
     assert tags.get("amphtml") == (None if amp else url + "?amp=1")
     assert tags["robots"] == (
         "follow, index, max-snippet:-1, max-video-preview:-1, max-image-preview:large"

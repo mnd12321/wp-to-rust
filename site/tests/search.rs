@@ -118,3 +118,30 @@ fn article_outline_follows_headings_without_modifying_other_stories() {
     doc.blocks.push(toc);
     assert!(doc.prepare(false).is_err());
 }
+
+#[test]
+fn discoverable_feeds_shortlinks_and_reading_time_use_current_visible_copy() {
+    let mut story = example();
+    story.doc.author = "강 & 박 <기자>".into();
+    for (count, label) in [(199, "1분 미만"), (200, "1분"), (399, "1분"), (400, "2분")] {
+        story.doc.blocks[0].html = format!(
+            r#"<a href="https://example.com/">0123</a> {}"#,
+            "한글 123 ".repeat(count)
+        );
+        for amp in [false, true] {
+            let html = article(&story, &Photos::new(), amp, false);
+            for tag in [
+                r#"<link rel="shortlink" href="https://econmingle.com/?p=10">"#,
+                r#"href="https://econmingle.com/comments/feed/""#,
+                r#"href="https://econmingle.com/car/today/feed/""#,
+                r##"name="theme-color" content="#0b2536""##,
+                r#"name="twitter:site" content="@econmingle""#,
+                r#"name="twitter:creator" content="@econmingle""#,
+                r#"name="twitter:data1" content="강 &amp; 박 &lt;기자&gt;""#,
+                &format!(r#"name="twitter:data2" content="{label}""#),
+            ] {
+                assert_eq!(html.matches(tag).count(), 1, "{tag}");
+            }
+        }
+    }
+}

@@ -166,7 +166,7 @@ pub fn shell(title: &str, meta: &str, body: &str, mode: Layout<'_>) -> String {
         )
     };
     format!(
-        r##"<!doctype html><html{root} lang="ko"><head><meta charset="utf-8">{icons}<meta name="viewport" content="width=device-width,minimum-scale=1,initial-scale=1"><meta name="robots" content="{robots}"><title>{}</title>{meta}<link rel="alternate" type="application/rss+xml" href="{ORIGIN}/feed/" title="이콘밍글 RSS">{boiler}<style{style}>{CSS}</style>{script}{extra}</head><body>{fallback}
+        r##"<!doctype html><html{root} lang="ko"><head><meta charset="utf-8">{icons}<meta name="theme-color" content="#0b2536"><meta name="viewport" content="width=device-width,minimum-scale=1,initial-scale=1"><meta name="robots" content="{robots}"><title>{}</title>{meta}<link rel="alternate" type="application/rss+xml" href="{ORIGIN}/feed/" title="이콘밍글 RSS"><link rel="alternate" type="application/rss+xml" href="{ORIGIN}/comments/feed/" title="이콘밍글 댓글 RSS">{boiler}<style{style}>{CSS}</style>{script}{extra}</head><body>{fallback}
  <a class="skip" href="#main">본문 바로가기</a>
  {private}
  <header id="top"><div class="wrap mast">{logo}<nav aria-label="주요 메뉴">{sections}</nav>{search}</div></header>
@@ -214,7 +214,12 @@ fn card(story: &Story, photos: &Photos, kind: &str, amp: bool, priority: bool) -
     )
 }
 
+pub(crate) fn search_segment(q: &str) -> bool {
+    !matches!(q, "" | "." | "..") && !q.contains(['/', '\\']) && !q.chars().any(char::is_control)
+}
+
 pub struct Collection<'a> {
+    pub total: Option<i64>,
     pub publisher: Option<Value>,
     pub info: bool,
     pub amp: bool,
@@ -265,6 +270,16 @@ pub fn listing(
         if view.page > 1 {
             title = format!("{} {}페이지 - 이콘밍글", view.title, view.page)
         }
+        if view.page == 1 {
+            if !view.query.is_empty() {
+                title = format!("You searched for {} - 이콘밍글", view.query);
+            } else if view.base.starts_with("/tag/") || view.base.starts_with("/category/") {
+                title = format!(
+                    "{} Archives - 이콘밍글",
+                    view.title.strip_prefix('#').unwrap_or(view.title)
+                );
+            }
+        }
         if let Some(p) = view.profile.filter(|_| view.query.is_empty()) {
             let mut location = format!("{ORIGIN}{}", p.path);
             if view.page > 1 {
@@ -273,10 +288,10 @@ pub fn listing(
             if view.page == 1 && !p.page_title.is_empty() {
                 title = p.page_title.clone();
             }
-            write!(head,r#"<link rel="canonical" href="{location}"><meta property="og:type" content="profile"><meta property="og:url" content="{location}"><meta property="og:title" content="{}"><meta property="og:site_name" content="이콘밍글">"#,e(&title)).unwrap();
+            write!(head,r#"<link rel="canonical" href="{location}"><meta property="og:locale" content="ko_KR"><meta property="og:type" content="profile"><meta property="og:url" content="{location}"><meta property="og:title" content="{}"><meta property="og:site_name" content="이콘밍글">"#,e(&title)).unwrap();
             if !p.description.is_empty() {
                 let desc = e(&p.description);
-                write!(head,r#"<meta name="description" content="{desc}"><meta property="og:description" content="{desc}">"#).unwrap();
+                write!(head,r#"<meta name="description" content="{desc}"><meta property="og:description" content="{desc}"><meta name="twitter:description" content="{desc}">"#).unwrap();
             }
             head.push_str(&crate::search::image_tags(&crate::search::brand_image()));
             let website = crate::search::website(view.publisher.as_ref());
@@ -299,6 +314,23 @@ pub fn listing(
         } else {
             write!(html, r#"<h1 class="list-title">{}</h1>"#, e(view.title)).unwrap();
         }
+    }
+    write!(head,r#"<meta name="twitter:site" content="@econmingle"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{}">"#,e(&title)).unwrap();
+    if home {
+        head.push_str(r#"<meta name="twitter:description" content="다양한 경제 정보와 뉴스가 모여 있는 이콘밍글">"#);
+    } else if view.profile.is_none() || !view.query.is_empty() {
+        write!(head,r#"<meta property="og:locale" content="ko_KR"><meta property="og:type" content="article"><meta property="og:title" content="{}"><meta property="og:url" content="{ORIGIN}{here}"><meta property="og:site_name" content="이콘밍글">"#,e(&title)).unwrap();
+        head.push_str(&crate::search::image_tags(&crate::search::brand_image()));
+    }
+    if let Some(total) = view.total {
+        write!(head,r#"<link rel="alternate" type="application/rss+xml" href="{ORIGIN}{}feed/" title="{} RSS">"#,e(view.base),e(view.title)).unwrap();
+        if let Some(p) = view.profile {
+            write!(head,r#"<meta name="twitter:label1" content="이름"><meta name="twitter:data1" content="{}"><meta name="twitter:label2" content="게시물"><meta name="twitter:data2" content="{total}">"#,e(&p.byline)).unwrap();
+        } else {
+            write!(head,r#"<meta name="twitter:label1" content="글"><meta name="twitter:data1" content="{total}">"#).unwrap();
+        }
+    } else if view.base == "/" && search_segment(view.query) {
+        write!(head,r#"<link rel="alternate" type="application/rss+xml" href="{ORIGIN}/search/{}/feed/rss2/" title="{} RSS">"#,utf8_percent_encode(view.query,SEGMENT),e(view.title)).unwrap();
     }
     if stories.is_empty() {
         html.push_str(r#"<section class="empty"><h2>아직 발행한 기사가 없습니다.</h2>"#);
