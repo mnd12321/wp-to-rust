@@ -25,6 +25,8 @@
 
 ## 출력 전수 비교
 
+- `set -o pipefail` 후 `tests/archive/check.sh --blocks --combined | node tests/browser/archive-blocks.mjs`로 Rust에서 검증한 전체 블록을 네트워크가 없는 Chrome의 Gutenberg로 변환한다. 문단 하나를 바꾼 뒤 다른 블록, 출처 키, 사진·캡션 값이 유지되는지 검사한다. 중간 출력은 기사 내용이므로 저장하거나 화면에 출력하지 않는다.
+- `tests/browser/archive-edit.sh`는 비공개 표본 10편을 4281에 두 번 적재한다. Chrome에서 문단 하나를 편집하고 임시본 격리, 발행, 일반·AMP의 본문과 이미지 주소, 첫 판 복원 후 현재 발행본을 비교한다. 시험 결과와 복사본은 운영으로 옮기지 않는다.
 - `tests/archive/check.sh --heads --combined | python3 tests/archive/search.py --combined`로 기본·증분 기사 두 형식의 메타 정보와 저장된 비교 자료를 검사한다.
 - `tests/archive/check.sh --release-amp --combined | node tests/amp/archive.mjs --release --combined`는 저장된 매체 설정으로 발행 후보 AMP를 검사한다. 단독 실행해 HTML을 출력하거나 외부에 보내지 않는다.
 - `python3 tests/archive/verify_public.py 4280 | node tests/amp/archive.mjs --combined --private-http`는 영상·댓글까지 등록한 터널에서 두 형식과 본문 사진·기자·검색 정보를 비교한다. `set -o pipefail`로 양쪽 실패를 확인한다. `python3 tests/archive/verify_routes.py --combined --port 4280`은 숫자형 기존 글 주소와 AMP 이동을 확인한다.

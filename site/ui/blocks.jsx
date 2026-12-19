@@ -10,7 +10,7 @@ import {Field,Icon,Modal} from "./common.jsx";
 const Context=createContext(null);
 const symbols={paragraph:Type,heading:Heading2,quote:TextQuote,list:List,divider:Minus,toc:ListOrdered,image:Pic};
 const textual=["paragraph","heading","quote","list"];
-const wpBlock=({kind,...attrs})=>createBlock(blockNames[kind],attrs);
+export const wpBlock=({kind,...attrs})=>createBlock(blockNames[kind],attrs);
 const formats=["core/bold","core/italic","core/link","core/strikethrough"];
 for(const [name,title,tagName] of [["core/bold","굵게","strong"],["core/italic","기울임꼴","em"],["core/link","링크","a"],["core/strikethrough","취소선","s"]]){
  registerFormatType(name,{title,tagName,className:null,attributes:tagName==="a"?{url:"href",target:"target",rel:"rel"}:{},edit:()=>null});

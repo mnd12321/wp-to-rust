@@ -6,9 +6,10 @@ template=.local/dev/archive
 site/ops/cargo.sh build --offline --locked --example archive -j 2
 args=()
 case ${1-} in
+  --blocks) [[ ! -t 1 ]] || { echo 'Pipe projections to the offline editor test' >&2; exit 2; }; args=("$1");;
   --amp|--heads|--release-amp) args=("$1");;
   "") ;;
-  *) echo "check.sh [--amp|--heads|--release-amp]" >&2; exit 2;;
+  *) echo "check.sh [--amp|--heads|--release-amp|--blocks]" >&2; exit 2;;
 esac
 if (( $# > 2 )) || [[ $# -eq 2 && $2 != --combined ]]; then
   echo "Expected optional --combined as second argument" >&2

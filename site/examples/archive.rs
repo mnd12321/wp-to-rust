@@ -10,7 +10,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    io::{self, BufRead},
+    io::{self, BufRead, IsTerminal},
 };
 
 #[derive(Deserialize)]
@@ -30,6 +30,7 @@ fn run(
     mut e: Entry,
     export: bool,
     heads: bool,
+    blocks_only: bool,
     channels: Option<&Channels>,
 ) -> Result<(usize, bool), String> {
     if e.source.len() != e.doc.blocks.len() {
@@ -164,6 +165,12 @@ fn run(
             println!("{}", serde_json::json!({"id":story.id,"html":html}))
         }
     }
+    if blocks_only {
+        println!(
+            "{}",
+            serde_json::json!({"id":story.id,"blocks":story.doc.blocks})
+        );
+    }
     Ok((e.source.len(), e.hold))
 }
 fn main() {
@@ -183,11 +190,15 @@ fn main() {
     };
     let export = release || std::env::args().any(|s| s == "--amp");
     let heads = std::env::args().any(|s| s == "--heads");
+    let blocks_only = std::env::args().any(|s| s == "--blocks");
     assert!(!(heads && export));
+    if blocks_only {
+        assert!(!heads && !export && !io::stdout().is_terminal());
+    }
     for line in lines {
         let e: Entry = serde_json::from_str(&line.unwrap()).expect("invalid offline record");
         let id = e.id;
-        match run(e, export, heads, channels.as_ref()) {
+        match run(e, export, heads, blocks_only, channels.as_ref()) {
             Ok((n, hold)) => {
                 posts += 1;
                 blocks += n;
