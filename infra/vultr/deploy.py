@@ -1,0 +1,71 @@
+"""Package explicitly named inputs and stage a verified build on econ-rust only."""
+
+import argparse
+import hashlib
+import io
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import tarfile
+
+BASE = Path(__file__).resolve().parents[2]
+INPUTS = {
+    "site": "Cargo.toml Cargo.lock",
+    "site/src": "main.rs db.rs domain.rs files.rs media.rs store.rs download.rs transfer.rs lib.rs pages.rs render.rs syndication.rs editor.html news.css amp.html",
+    "site/migrations": "001_editor.sql 002_views.sql 003_media.sql 004_archive.sql 005_integrity.sql 006_legacy_images.sql",
+    "site/ops": "build.sh cargo.sh compose.sh compose.yaml pg_hba.conf pg_ident.conf migrate.sh psql.sh restart.sh",
+    "site/tests": "domain.rs media.rs schema.sql",
+    "tests/dev": "check.sh http_check.py media_http.py legacy_check.py vault_check.py",
+    "tools/transfer": "target.py approval.py catalog.py ingest.py assets.sql routes.sql",
+}
+ASSETS = ["site/dist/assets/desk.css", "site/dist/assets/desk.js"]
+
+
+def package(full):
+    files = [folder + "/" + file for folder, files in INPUTS.items() for file in files.split()]
+    if full:
+        files.extend(ASSETS)
+    data = io.BytesIO()
+    with tarfile.open(mode="w", fileobj=data, format=tarfile.USTAR_FORMAT) as tar:
+        for name in sorted(files):
+            f = BASE / name
+            if not f.is_file() or f.resolve() != f or not 0 < f.stat().st_size < 12_000_000:
+                raise SystemExit("Invalid or missing release file: " + name)
+            buf = f.read_bytes()
+            info = tarfile.TarInfo(name)
+            info.size = len(buf)
+            info.mode = 0o755 if name.endswith(".sh") else 0o644
+            tar.addfile(info, io.BytesIO(buf))
+    return data.getvalue()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    modes = parser.add_mutually_exclusive_group(required=True)
+    for name in ("check-server", "deploy", "manifest"):
+        modes.add_argument("--" + name, action="store_true")
+    args = parser.parse_args()
+    blob = package(not args.check_server)
+    release = hashlib.sha256(blob).hexdigest()
+    print("Release", release[:14], len(blob), "bytes", flush=True)
+    if args.manifest:
+        with tarfile.open(fileobj=io.BytesIO(blob)) as t:
+            print(*t.getnames(), sep="\n")
+        return
+    script = (BASE / "infra/vultr/activate.sh").read_text()
+    args = ["sudo", "-n", "bash", "-c", script, "econ-rust", release, "full" if args.deploy else "check"]
+    subprocess.run(
+        [str(BASE / "infra/vultr/ssh.sh"), "econ-rust", shlex.join(args)],
+        cwd=BASE,
+        input=blob,
+        check=True,
+    )
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        main()
+    except subprocess.CalledProcessError as exc:
+        raise SystemExit(f"Development host returned status {exc.returncode}")

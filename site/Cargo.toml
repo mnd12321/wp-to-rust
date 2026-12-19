@@ -1,0 +1,29 @@
+[package]
+name = "econmingle"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+axum = { version="0.8", features=["multipart"] }
+tokio = { version="1", features=["macros","rt-multi-thread","time","fs","net","signal","io-util"] }
+tokio-postgres = { version="0.7", features=["with-chrono-0_4","with-serde_json-1"] }
+deadpool-postgres = "0.14"
+serde = { version="1", features=["derive"] }
+serde_json = "1"
+chrono = {version="0.4",features=["serde"]}
+ammonia = "4"
+image = { version="0.25", default-features=false, features=["jpeg","png","webp"] }
+sha2 = "0.10"
+uuid = {version="1", features=["v4"]}
+tower-http = {version="0.6",features=["fs","compression-gzip","limit"]}
+url="2.5"
+percent-encoding="2"
+unicode-normalization="0.1"
+[dev-dependencies]
+tower = {version="0.5",features=["util"]}
+
+[profile.dev]
+debug = 0
+[profile.release]
+strip = "debuginfo"

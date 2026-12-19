@@ -1,0 +1,177 @@
+use crate::store;
+use crate::{
+    Fault, Result, Site,
+    domain::{time_kst, validate_text},
+    media::{self, Upload},
+};
+use axum::{
+    Json,
+    extract::{Multipart, Path, Query, State},
+};
+use chrono::Utc;
+use serde::Deserialize;
+use serde_json::Value;
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct QueryMedia {
+    q: String,
+    month: String,
+    page: i64,
+    ids: String,
+}
+
+pub async fn index(State(s): State<Site>, Query(q): Query<QueryMedia>) -> Result<Json<Value>> {
+    let ids: Vec<i64> = q
+        .ids
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .map(|k| k.parse::<i64>().map_err(|_| "사진 번호를 확인해 주세요."))
+        .collect::<std::result::Result<_, _>>()?;
+    if ids.len() > 900 {
+        return Err("한 번에 너무 많은 사진을 요청했습니다.".into());
+    }
+    let limit: i64 = if ids.is_empty() { 36 } else { 900 };
+    let db = s.pool.get().await?;
+    let row = db
+        .query_one(
+            "WITH chosen AS (SELECT id,created_at,item FROM media_rows
+      WHERE ($1::text='' OR strpos(searchable,lower($1))>0)
+        AND ($2::text='' OR to_char(created_at AT TIME ZONE 'Asia/Seoul','YYYY-MM')=$2)
+        AND (cardinality($3::bigint[])=0 OR id=ANY($3))),
+  shown AS (SELECT * FROM chosen ORDER BY created_at DESC,id DESC LIMIT $4 OFFSET $5)
+  SELECT jsonb_build_object('total',(SELECT count(*) FROM chosen),'items',
+   coalesce((SELECT jsonb_agg(item ORDER BY created_at DESC,id DESC) FROM shown),'[]'))",
+            &[
+                &q.q.trim(),
+                &q.month,
+                &ids,
+                &limit,
+                &((q.page.clamp(1, 100000) - 1) * limit),
+            ],
+        )
+        .await?;
+    Ok(Json(row.get(0)))
+}
+pub async fn one(State(s): State<Site>, Path(id): Path<i64>) -> Result<Json<Value>> {
+    let row = s
+        .pool
+        .get()
+        .await?
+        .query_opt("SELECT item FROM media_rows WHERE id=$1", &[&id])
+        .await?
+        .ok_or_else(Fault::not_found)?;
+    Ok(Json(row.get(0)))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Details {
+    version: i32,
+    alt: String,
+    caption: String,
+    credit: String,
+    description: String,
+}
+pub async fn edit(
+    State(s): State<Site>,
+    Path(id): Path<i64>,
+    Json(d): Json<Details>,
+) -> Result<Json<Value>> {
+    for k in [&d.alt, &d.caption, &d.credit, &d.description] {
+        validate_text(k, 2000)?;
+    }
+    let mut db = s.pool.get().await?;
+    let tx = db.transaction().await?;
+    let updated=tx.execute("UPDATE media SET alt=$3,caption=$4,credit=$5,description=$6,version=version+1 WHERE id=$1 AND version=$2",
+  &[&id,&d.version,&d.alt,&d.caption,&d.credit,&d.description]).await?;
+    if updated != 1 {
+        return Err(Fault::conflict());
+    }
+    let row = tx
+        .query_one("SELECT item FROM media_rows WHERE id=$1", &[&id])
+        .await?;
+    tx.commit().await?;
+    Ok(Json(row.get(0)))
+}
+
+fn valid_filename(name: &str, mime: &str) -> bool {
+    if name
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+    {
+        return false;
+    }
+    let Some((base, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    !base.is_empty()
+        && matches!(
+            (mime, ext.to_ascii_lowercase().as_str()),
+            ("image/jpeg", "jpg" | "jpeg") | ("image/png", "png") | ("image/webp", "webp")
+        )
+}
+pub async fn upload(State(s): State<Site>, mut input: Multipart) -> Result<Json<Value>> {
+    let error = "사진을 한 장씩 12MB 이하로 선택해 주세요.";
+    let permit = s.images.clone().acquire_owned().await.map_err(|_| error)?;
+    let file = input.next_field().await.map_err(|_| error)?.ok_or(error)?;
+    if file.name() != Some("file") {
+        return Err(error.into());
+    }
+    let name = file.file_name().ok_or(error)?.to_owned();
+    validate_text(&name, 255)?;
+    let mime = file.content_type().ok_or(error)?.to_ascii_lowercase();
+    if !valid_filename(&name, &mime) {
+        return Err("JPG, PNG, WebP 확장자와 형식을 확인해 주세요.".into());
+    }
+    let bytes = file.bytes().await.map_err(|_| error)?;
+    if input.next_field().await.map_err(|_| error)?.is_some() {
+        return Err(error.into());
+    }
+    let Upload {
+        hash,
+        full,
+        thumbnail,
+        mime,
+        extension,
+        width,
+        height,
+    } = tokio::task::spawn_blocking(move || {
+        let _slot = permit;
+        media::transcode(&bytes, &mime)
+    })
+    .await
+    .map_err(|_| error)??;
+    let mut db = s.pool.get().await?;
+    let tx = db.transaction().await?;
+    tx.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1,1))",
+        &[&hash],
+    )
+    .await?;
+    let id = if let Some(row) = tx
+        .query_opt(
+            "SELECT id FROM media WHERE digest=$1 AND NOT wp_source",
+            &[&hash],
+        )
+        .await?
+    {
+        row.get::<_, i64>(0)
+    } else {
+        let month = Utc::now()
+            .with_timezone(&time_kst())
+            .format("%Y/%m")
+            .to_string();
+        let base = format!("/wp-content/uploads/{month}/{hash}");
+        let url = format!("{base}.{extension}");
+        let thumb = format!("{base}-480.webp");
+        store::install(&tx, &format!("{hash}-full"), &full).await?;
+        store::install(&tx, &format!("{hash}-thumb"), &thumbnail).await?;
+        tx.query_one("INSERT INTO media(filename,digest,path,thumb,mime,width,height) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id",
+      &[&name,&hash,&url,&thumb,&mime,&(width as i32),&(height as i32)]).await?.get::<_,i64>(0)
+    };
+    let row = tx
+        .query_one("SELECT item FROM media_rows WHERE id=$1", &[&id])
+        .await?;
+    tx.commit().await?;
+    Ok(Json(row.get(0)))
+}

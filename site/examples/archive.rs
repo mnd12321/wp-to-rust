@@ -1,0 +1,151 @@
+//! Offline check on the full public snapshot. Rehearse the editor and two SSR
+//! formats. Sizes come from the original catalog, not from invented images.
+use chrono::{DateTime, Utc};
+use econmingle::{
+    domain::{Document, escape, retired},
+    render::{self, Photo, Photos, Story},
+};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    io::{self, BufRead},
+};
+
+#[derive(Deserialize)]
+struct Entry {
+    id: i64,
+    path: String,
+    doc: Document,
+    source: Vec<String>,
+    hash: String,
+    hold: bool,
+    guid: String,
+    published: DateTime<Utc>,
+    modified: DateTime<Utc>,
+    dimensions: HashMap<String, (i32, i32)>,
+}
+fn run(mut e: Entry, export: bool) -> Result<(usize, bool), String> {
+    if e.source.len() != e.doc.blocks.len() {
+        return Err("block count".into());
+    }
+    let mut digest = Sha256::new();
+    for (i, (raw, b)) in e.source.iter().zip(e.doc.blocks.iter()).enumerate() {
+        if retired(raw) {
+            return Err("retired raw block".into());
+        }
+        digest.update(raw.as_bytes());
+        let content = format!("{}/{i}/{raw}", e.id);
+        let token = format!("{:x}", Sha256::digest(content.as_bytes()));
+        if b.source_key.as_deref() != Some(&token) {
+            return Err("source token".into());
+        }
+    }
+    if format!("{:x}", digest.finalize()) != e.hash {
+        return Err("body hash".into());
+    }
+    e.doc.prepare(true)?;
+    let before = e.doc.clone();
+    e.doc.prepare(true)?;
+    if before != e.doc {
+        return Err("non-idempotent edit projection".into());
+    }
+    if e.doc.path() != e.path || e.guid != format!("https://econmingle.com/?p={}", e.id) {
+        return Err("URL drift".into());
+    }
+    let mut map = Photos::new();
+    for b in &e.doc.blocks {
+        if b.kind != "image" {
+            continue;
+        }
+        let id = b.asset.ok_or("image id")?;
+        let path = b.variant.as_ref().ok_or("legacy path")?;
+        let &(width, height) = e.dimensions.get(path).ok_or("image dimensions")?;
+        if width < 1 || height < 1 {
+            return Err("invalid dimensions".into());
+        }
+        map.entry(id)
+            .or_insert_with(|| Photo {
+                id,
+                path: path.clone(),
+                width,
+                height,
+                thumb: path.clone(),
+                alt: b.alt.clone(),
+                caption: b.caption.clone(),
+                credit: String::new(),
+                description: String::new(),
+                filename: String::new(),
+                mime: String::new(),
+                variants: HashMap::new(),
+            })
+            .variants
+            .insert(path.clone(), (width, height));
+    }
+    let story = Story {
+        id: e.id,
+        doc: e.doc,
+        published: e.published,
+        updated: e.published.max(e.modified),
+        path: e.path,
+    };
+    let canonical = format!(
+        r#"rel="canonical" href="https://econmingle.com{}""#,
+        story.path
+    );
+    for amp in [false, true] {
+        let html = render::article(&story, &map, amp, false);
+        if !html.contains(&canonical)
+            || html.contains("<html amp") != amp
+            || retired(&html)
+            || html.contains("[econ_ad")
+            || html.contains("cdn.jsdelivr.net/npm/chart.js")
+        {
+            return Err("output contract".into());
+        }
+        if story.id == 80246 && (!html.contains("<table>") || !html.contains("<td>1369</td>")) {
+            return Err("chart projection".into());
+        }
+        for path in e.dimensions.keys() {
+            if !html.contains(&format!("src=\"{}\"", escape(path))) {
+                return Err("missing photo in SSR".into());
+            }
+        }
+        if amp && export {
+            println!("{}", serde_json::json!({"id":story.id,"html":html}))
+        }
+    }
+    Ok((e.source.len(), e.hold))
+}
+fn main() {
+    let mut failures = HashMap::<String, Vec<i64>>::new();
+    let (mut posts, mut blocks, mut review) = (0, 0, 0);
+    let export = std::env::args().any(|s| s == "--amp");
+    for line in io::stdin().lock().lines() {
+        let e: Entry = serde_json::from_str(&line.unwrap()).expect("invalid offline record");
+        let id = e.id;
+        match run(e, export) {
+            Ok((n, hold)) => {
+                posts += 1;
+                blocks += n;
+                review += i32::from(hold)
+            }
+            Err(msg) => failures.entry(msg).or_default().push(id),
+        }
+    }
+    eprintln!(
+        "Checked {posts} posts, {blocks} blocks, {} HTML/AMP renderings, {review} held for editorial review",
+        posts * 2
+    );
+    for (msg, ids) in &failures {
+        eprintln!(
+            "{} failures: {} first {:?}",
+            ids.len(),
+            msg,
+            &ids[..ids.len().min(5)]
+        )
+    }
+    if posts != 10388 || !failures.is_empty() {
+        std::process::exit(1)
+    }
+}

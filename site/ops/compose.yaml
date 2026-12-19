@@ -1,0 +1,80 @@
+name: econmingle-private
+services:
+  db:
+    image: postgres:17-bookworm
+    pull_policy: never
+    restart: unless-stopped
+    network_mode: none
+    command: ["postgres","-c","listen_addresses=","-c","max_connections=25","-c","shared_buffers=64MB","-c","hba_file=/etc/econ/pg_hba.conf","-c","ident_file=/etc/econ/pg_ident.conf"]
+    environment:
+      POSTGRES_DB: econdev
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - dev_pg:/var/lib/postgresql/data
+      - db_sock:/var/run/postgresql
+      - "${ECON_CONFIG_DIR}/pg_hba.conf:/etc/econ/pg_hba.conf:ro"
+      - "${ECON_CONFIG_DIR}/pg_ident.conf:/etc/econ/pg_ident.conf:ro"
+    healthcheck:
+      test: ["CMD","gosu","postgres","psql","-U","postgres","-X","-d","econdev","-tAc","SELECT 1"]
+      interval: 3s
+      timeout: 5s
+      retries: 18
+    mem_limit: 640m
+  prepare:
+    image: postgres:17-bookworm
+    pull_policy: never
+    network_mode: none
+    entrypoint: ["/bin/sh","-ec","chown 65534:65534 /media"]
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    volumes: [dev_media:/media]
+  site:
+    image: postgres:17-bookworm
+    pull_policy: never
+    entrypoint: ["/app/server"]
+    user: "65534:65534"
+    restart: unless-stopped
+    networks: [private]
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - db_sock:/var/run/postgresql:ro
+      - type: volume
+        source: dev_media
+        target: /media
+        volume: {nocopy: true}
+      - "${ECON_VAULT_DIR}:/vault:ro"
+      - ../dist/bin/server:/app/server:ro
+      - ../dist/assets:/app/assets:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 90
+    mem_limit: 820m
+  gateway:
+    image: caddy:2.10-alpine
+    pull_policy: never
+    restart: unless-stopped
+    depends_on: [site]
+    command: ["caddy","reverse-proxy","--from",":4280","--to","http://site:4280"]
+    networks: [front,private]
+    ports: ["127.0.0.1:${ECON_LOOP_PORT:-4280}:4280"]
+    user: "65534:65534"
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 72m
+    read_only: true
+    tmpfs:
+      - /config:uid=65534,gid=65534,mode=0700,size=4m
+      - /data:uid=65534,gid=65534,mode=0700,size=4m
+networks:
+  front:
+  private:
+    internal: true
+volumes:
+  db_sock:
+  dev_pg:
+  dev_media:

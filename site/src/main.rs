@@ -1,0 +1,68 @@
+use econmingle::{app, db};
+use std::time::Duration;
+
+#[tokio::main(worker_threads = 3)]
+async fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--build-id") {
+        println!("{}", option_env!("ECON_RELEASE").unwrap_or("local"));
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--stage-media") {
+        if !econmingle::transfer::stage().await {
+            std::process::exit(2)
+        }
+        println!("objects verified");
+        return;
+    }
+    let pool = db::pool();
+    for run in 0..15 {
+        if let Ok(client) = pool.get().await {
+            if client
+                .simple_query("SELECT 1 FROM articles LIMIT 0")
+                .await
+                .is_ok()
+            {
+                break;
+            }
+        }
+        if run == 14 {
+            panic!("isolated database is not ready")
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--enroll-media") {
+        db::enroll_legacy(&pool)
+            .await
+            .expect("media integrity enrollment failed");
+        return;
+    }
+    let worker = pool.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(3));
+        loop {
+            interval.tick().await;
+            for _ in 0..12 {
+                match db::publish_due(&worker).await {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(_) => {
+                        eprintln!("scheduled release delayed");
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:4280")
+        .await
+        .expect("listen");
+    axum::serve(listener, app(pool))
+        .with_graceful_shutdown(async {
+            let mut term =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                    .expect("SIGTERM");
+            tokio::select! {_=term.recv()=>(),_=tokio::signal::ctrl_c()=>()}
+        })
+        .await
+        .expect("HTTP server");
+}

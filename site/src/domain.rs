@@ -1,0 +1,326 @@
+use chrono::{DateTime, FixedOffset, NaiveDateTime, TimeZone, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashSet};
+use std::fmt::Write;
+use std::sync::LazyLock;
+
+pub type Check<T> = Result<T, &'static str>;
+pub const SECTIONS: &[(&str, &str)] = &[
+    ("economy", "경제"),
+    ("car", "자동차"),
+    ("realestate", "부동산"),
+    ("society", "사회"),
+    ("military", "밀리터리"),
+    ("news", "뉴스"),
+    ("finance", "금융"),
+    ("international", "국제"),
+    ("entertainment", "연예"),
+    ("biz", "비즈"),
+    ("headline", "헤드라인"),
+    ("ai", "AI"),
+    ("uncategorized", "Uncategorized"),
+];
+pub fn section(code: &str) -> Option<&'static str> {
+    SECTIONS
+        .iter()
+        .find_map(|(slug, title)| (*slug == code).then_some(*title))
+}
+static INLINE: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| sanitizer(false));
+static PRESERVED: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| sanitizer(true));
+fn sanitizer(legacy: bool) -> ammonia::Builder<'static> {
+    let mut config = ammonia::Builder::default();
+    config
+        .tags(
+            [
+                "b", "i", "em", "strong", "s", "a", "code", "br", "sup", "sub", "u", "mark", "del",
+            ]
+            .into_iter()
+            .collect(),
+        )
+        .url_schemes(["https", "http", "mailto"].into_iter().collect())
+        .generic_attributes(HashSet::new())
+        .link_rel(Some("noopener noreferrer"));
+    if legacy {
+        config.add_tags([
+            "p",
+            "ul",
+            "ol",
+            "li",
+            "blockquote",
+            "cite",
+            "figure",
+            "figcaption",
+            "table",
+            "caption",
+            "thead",
+            "tbody",
+            "tfoot",
+            "tr",
+            "td",
+            "th",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+        ]);
+        config
+            .add_tag_attributes("th", ["colspan", "rowspan", "scope"])
+            .add_tag_attributes("td", ["colspan", "rowspan"]);
+    }
+    config
+}
+pub fn clean_preserved(html: &str) -> String {
+    PRESERVED.clean(html).to_string()
+}
+pub fn clean_html(html: &str) -> String {
+    INLINE.clean(html).to_string()
+}
+pub fn plain(html: &str) -> String {
+    ammonia::Builder::empty().clean(html).to_string()
+}
+pub fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+pub fn time_kst() -> FixedOffset {
+    FixedOffset::east_opt(9 * 3600).unwrap()
+}
+pub fn schedule_time(input: &str, now: DateTime<Utc>) -> Check<DateTime<Utc>> {
+    let invalid = "예약할 한국 날짜와 시간을 확인해 주세요.";
+    let time = NaiveDateTime::parse_from_str(input, "%Y-%m-%dT%H:%M").map_err(|_| invalid)?;
+    let utc = time_kst()
+        .from_local_datetime(&time)
+        .single()
+        .ok_or(invalid)?
+        .to_utc();
+    if utc <= now {
+        return Err("미래 시각으로 예약해 주세요.");
+    }
+    Ok(utc)
+}
+pub fn article_path(category: &str, slug: &str) -> Check<String> {
+    let invalid = "주소에는 한글·영문·숫자·하이픈·밑줄을 사용할 수 있습니다.";
+    if section(category).is_none()
+        || slug.is_empty()
+        || slug.len() > 640
+        || matches!(slug, "." | "..")
+    {
+        return Err(invalid);
+    }
+    let mut raw = Vec::new();
+    let mut bytes = slug.bytes();
+    while let Some(c) = bytes.next() {
+        if c == b'%' {
+            let high = char::from(bytes.next().ok_or(invalid)?)
+                .to_digit(16)
+                .ok_or(invalid)?;
+            let low = char::from(bytes.next().ok_or(invalid)?)
+                .to_digit(16)
+                .ok_or(invalid)?;
+            if high < 8 {
+                return Err(invalid);
+            }
+            raw.push((high * 16 + low) as u8)
+        } else if !c.is_ascii() || c.is_ascii_alphanumeric() || b"._-".contains(&c) {
+            raw.push(c)
+        } else {
+            return Err(invalid);
+        }
+    }
+    let decoded = std::str::from_utf8(&raw).map_err(|_| invalid)?;
+    if decoded.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(invalid);
+    }
+    let mut path = format!("/{category}/");
+    for byte in raw {
+        if byte.is_ascii() {
+            path.push(byte as char)
+        } else {
+            write!(path, "%{byte:02x}").unwrap()
+        }
+    }
+    path.push('/');
+    if path.len() > 900 {
+        return Err(invalid);
+    }
+    Ok(path)
+}
+pub fn retired(input: &str) -> bool {
+    let x = input.to_ascii_lowercase();
+    [
+        "ai-faq-generator/",
+        "ai-faq-box",
+        "ai-chatbot-box",
+        "ai-quiz-box",
+        "ai-summary-box",
+        "[aifaq_calculator",
+        "summary-modal-panel",
+    ]
+    .iter()
+    .any(|m| x.contains(m))
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct Block {
+    pub kind: String,
+    pub html: String,
+    pub level: u8,
+    pub asset: Option<i64>,
+    pub variant: Option<String>,
+    pub alt: String,
+    pub caption: String,
+    pub credit: String,
+    pub source_key: Option<String>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct Document {
+    pub title: String,
+    pub category: String,
+    pub categories: Vec<String>,
+    pub slug: String,
+    pub author: String,
+    pub excerpt: String,
+    pub tags: Vec<String>,
+    pub seo_title: String,
+    pub seo_description: String,
+    pub focus: String,
+    pub featured: Option<i64>,
+    pub blocks: Vec<Block>,
+}
+fn unique_trim(values: &mut Vec<String>) {
+    let mut set = HashSet::new();
+    for v in values.iter_mut() {
+        *v = v.trim().to_string()
+    }
+    values.retain(|x| !x.is_empty() && set.insert(x.clone()));
+}
+pub fn validate_text(text: &str, max: usize) -> Check<()> {
+    if text.chars().count() > max || text.contains('\0') {
+        return Err("글자 수 또는 입력 형식을 확인해 주세요.");
+    }
+    if retired(text) {
+        return Err("사용하지 않는 요약·퀴즈·문답·계산기 블록이 포함돼 있습니다.");
+    }
+    Ok(())
+}
+impl Document {
+    pub fn path(&self) -> String {
+        article_path(&self.category, &self.slug).unwrap_or_default()
+    }
+    pub fn media_ids(&self) -> Vec<i64> {
+        self.blocks
+            .iter()
+            .filter_map(|b| b.asset)
+            .chain(self.featured)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+    pub fn prepare(&mut self, release: bool) -> Check<()> {
+        self.title = self.title.trim().to_owned();
+        self.slug = self.slug.trim().to_owned();
+        self.author = self.author.trim().to_owned();
+        for (s, n) in [
+            (&self.title, 300),
+            (&self.slug, 640),
+            (&self.author, 80),
+            (&self.seo_title, 300),
+            (&self.seo_description, 1000),
+            (&self.excerpt, 2000),
+            (&self.focus, 400),
+        ] {
+            validate_text(s, n)?
+        }
+        if self.category.is_empty() {
+            self.category = "economy".into()
+        }
+        if section(&self.category).is_none() {
+            return Err("주 카테고리를 확인해 주세요.");
+        }
+        self.categories.insert(0, self.category.clone());
+        unique_trim(&mut self.categories);
+        unique_trim(&mut self.tags);
+        if self.categories.iter().any(|k| section(k).is_none()) || self.tags.len() > 100 {
+            return Err("카테고리 또는 태그 수를 확인해 주세요.");
+        }
+        for t in &self.tags {
+            validate_text(t, 80)?
+        }
+        if !self.slug.is_empty() {
+            article_path(&self.category, &self.slug)?;
+        }
+        if self.blocks.len() > 800 {
+            return Err("블록 수가 너무 많습니다.");
+        }
+        if self.featured.is_some_and(|id| id <= 0) {
+            return Err("대표 이미지를 확인해 주세요.");
+        }
+        let mut content = false;
+        for b in &mut self.blocks {
+            for field in [&b.alt, &b.caption, &b.credit] {
+                validate_text(field, 2000)?;
+            }
+            validate_text(&b.html, 120000)?;
+            if b.source_key
+                .as_ref()
+                .is_some_and(|k| k.len() != 64 || !k.bytes().all(|c| c.is_ascii_hexdigit()))
+            {
+                return Err("기존 블록 식별자가 올바르지 않습니다.");
+            }
+            if let Some(path) = &b.variant {
+                if b.kind != "image"
+                    || !path.starts_with("/wp-content/uploads/")
+                    || path.len() > 1800
+                    || path.contains("..")
+                    || path.contains("//")
+                    || path.contains(['?', '#', '\\'])
+                    || !path.bytes().all(|x| x.is_ascii_graphic())
+                {
+                    return Err("기존 이미지의 주소를 확인해 주세요.");
+                }
+            }
+            match b.kind.as_str() {
+                "heading" | "paragraph" | "quote" | "list" => {
+                    if b.asset.is_some() {
+                        return Err("텍스트와 이미지는 각각의 블록에 담아 주세요.");
+                    }
+                    b.html = clean_html(&b.html);
+                    validate_text(&b.html, 120000)?;
+                    content |= !plain(&b.html).replace("&nbsp;", " ").trim().is_empty();
+                    if b.kind == "heading" && !matches!(b.level, 2..=6) {
+                        b.level = 2;
+                    }
+                }
+                "image" => {
+                    if !b.asset.is_some_and(|id| id > 0) {
+                        return Err("업로드가 끝난 사진을 선택해 주세요.");
+                    }
+                    b.html.clear();
+                    content = true;
+                }
+                "divider" => {
+                    b.html.clear();
+                    b.asset = None;
+                }
+                "legacy" => {
+                    if b.source_key.is_none() {
+                        return Err("원본이 없는 보존 블록입니다.");
+                    }
+                    b.html = clean_preserved(&b.html);
+                    content |= !plain(&b.html).trim().is_empty();
+                }
+                _ => return Err("지원하지 않는 블록이 있습니다."),
+            }
+        }
+        if release && (self.title.is_empty() || !content) {
+            return Err("제목과 본문을 입력한 다음 발행해 주세요.");
+        }
+        Ok(())
+    }
+}

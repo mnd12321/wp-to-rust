@@ -1,0 +1,324 @@
+pub use crate::store::enroll_legacy;
+use crate::{
+    Fault, Result, Site,
+    domain::{Document, schedule_time},
+    store,
+};
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::StatusCode,
+};
+use chrono::Utc;
+use deadpool_postgres::{Manager, Pool, Transaction};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use tokio_postgres::{Config, NoTls};
+
+pub fn pool() -> Pool {
+    let mut config = Config::new();
+    config
+        .host_path("/var/run/postgresql")
+        .user("newsroom")
+        .dbname("econdev");
+    Pool::builder(Manager::new(config, NoTls))
+        .max_size(10)
+        .build()
+        .unwrap()
+}
+const ONE: &str = r#"SELECT jsonb_build_object('id',id,'version',version,'liveVersion',live,'scheduledVersion',planned,
+ 'scheduledAt',due,'mediaHold',(SELECT retry_at IS NOT NULL FROM articles a WHERE a.id=editor_rows.id),'livePath',CASE WHEN live IS NOT NULL THEN live_path END,
+ 'status',status,'modified',changed_at,'publishedAt',published_at,'doc',doc)
+ FROM editor_rows WHERE id=$1"#;
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Filters {
+    pub q: String,
+    pub status: String,
+    pub page: i64,
+    pub category: String,
+    pub month: String,
+    pub author: String,
+}
+pub async fn index(
+    State(site): State<Site>,
+    Query(filters): Query<Filters>,
+) -> Result<Json<Value>> {
+    let db = site.pool.get().await?;
+    let result=db.query_one(r#"
+  WITH chosen AS (SELECT * FROM editor_rows
+  WHERE (CASE WHEN $1::text IN ('','all') THEN status!='trash' ELSE status=$1 END)
+   AND ($2::text='' OR strpos(lower(coalesce(doc->>'title','')||' '||coalesce(doc->>'author','')||' '||coalesce(doc->>'tags','')||' '||id::text),lower($2))>0)
+   AND ($3::text='' OR doc->>'category'=$3)
+   AND ($4::text='' OR to_char(changed_at AT TIME ZONE 'Asia/Seoul','YYYY-MM')=$4)
+   AND ($5::text='' OR doc->>'author'=$5)),
+  shown AS (SELECT c.id,c.version,c.status,c.live,c.due,c.changed_at,c.live_path,
+  c.doc->>'title' title,c.doc->>'category' category,c.doc->>'author' author,m.thumb
+  FROM chosen c LEFT JOIN media m ON m.id=(c.doc->>'featured')::bigint
+  ORDER BY c.changed_at DESC,c.id DESC LIMIT 24 OFFSET $6)
+  SELECT jsonb_build_object('total',(SELECT count(*) FROM chosen),
+    'counts',(SELECT coalesce(jsonb_object_agg(status,n),'{}') FROM (SELECT status,count(*) n FROM editor_rows GROUP BY status) z),
+    'authors',(SELECT coalesce(jsonb_agg(DISTINCT doc->>'author'),'[]') FROM editor_rows WHERE doc->>'author'!=''),
+    'items',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'title',title,'status',status,'version',version,
+    'liveVersion',live,'livePath',live_path,'modified',changed_at,'category',category,'author',author,'scheduledAt',due,
+    'thumbnail',thumb,'mediaHold',(SELECT retry_at IS NOT NULL FROM articles a WHERE a.id=shown.id)) ORDER BY changed_at DESC,id DESC) FROM shown),'[]'))"#,
+  &[&filters.status,&filters.q.trim(),&filters.category,&filters.month,&filters.author,&((filters.page.clamp(1,100000)-1)*24)]).await?;
+    Ok(Json(result.get(0)))
+}
+pub async fn one(State(s): State<Site>, Path(id): Path<i64>) -> Result<Json<Value>> {
+    let row = s
+        .pool
+        .get()
+        .await?
+        .query_opt(ONE, &[&id])
+        .await?
+        .ok_or_else(Fault::not_found)?;
+    Ok(Json(row.get(0)))
+}
+pub async fn versions(State(s): State<Site>, Path(id): Path<i64>) -> Result<Json<Value>> {
+    let rows=s.pool.get().await?.query("SELECT jsonb_build_object('version',rev,'at',saved_at,'action',action,'title',doc->>'title') FROM versions WHERE article_id=$1 ORDER BY rev DESC LIMIT 100",&[&id]).await?;
+    Ok(Json(Value::Array(rows.iter().map(|r| r.get(0)).collect())))
+}
+pub async fn prior(
+    State(s): State<Site>,
+    Path((id, rev)): Path<(i64, i32)>,
+) -> Result<Json<Value>> {
+    let row=s.pool.get().await?.query_opt("SELECT jsonb_build_object('version',rev,'doc',doc,'at',saved_at) FROM versions WHERE article_id=$1 AND rev=$2",&[&id,&rev]).await?.ok_or_else(Fault::not_found)?;
+    Ok(Json(row.get(0)))
+}
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Command {
+    pub request: String,
+    pub id: Option<i64>,
+    pub base: i32,
+    pub doc: Document,
+    pub action: String,
+    #[serde(default)]
+    pub when: String,
+}
+fn duplicate_path() -> Fault {
+    Fault(
+        StatusCode::CONFLICT,
+        "다른 글에 이미 사용된 주소입니다. 고유주소를 바꿔 주세요.",
+    )
+}
+async fn claim(tx: &Transaction<'_>, id: i64, path: &str, active: bool) -> Result<()> {
+    let count=tx.execute("INSERT INTO paths(path,article_id,active) VALUES($1,$2,$3)
+    ON CONFLICT(path) DO UPDATE SET active=paths.active OR excluded.active WHERE paths.article_id=excluded.article_id",
+  &[&path,&id,&active]).await?;
+    if count != 1 {
+        return Err(duplicate_path());
+    }
+    Ok(())
+}
+async fn event(tx: &Transaction<'_>, id: i64, rev: i32, action: &str) -> Result<()> {
+    tx.execute(
+        "INSERT INTO events(article_id,rev,action) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+        &[&id, &rev, &action],
+    )
+    .await?;
+    Ok(())
+}
+async fn apply_live(tx: &Transaction<'_>, id: i64, rev: i32, path: &str) -> Result<()> {
+    claim(tx, id, path, true).await?;
+    tx.execute("UPDATE articles SET live=$2,live_path=$3,planned=NULL,due=NULL,retry_at=NULL,published_at=coalesce(published_at,now()),changed_at=now() WHERE id=$1",&[&id,&rev,&path]).await?;
+    event(tx, id, rev, "published").await
+}
+async fn check_refs(tx: &Transaction<'_>, id: i64, doc: &Document) -> Result<()> {
+    let media = doc.media_ids();
+    if !media.is_empty() {
+        let count: i64 = tx
+            .query_one("SELECT count(*) FROM media WHERE id=ANY($1)", &[&media])
+            .await?
+            .get(0);
+        if count != media.len() as i64 {
+            return Err("업로드를 마친 이미지만 사용할 수 있습니다.".into());
+        }
+    }
+    let variants: Vec<_> = doc
+        .blocks
+        .iter()
+        .filter_map(|b| b.variant.as_ref())
+        .collect();
+    if !variants.is_empty() {
+        let rows = tx
+            .query(
+                "SELECT path,media_id FROM resolved_variants WHERE path=ANY($1)",
+                &[&variants],
+            )
+            .await?;
+        for b in &doc.blocks {
+            if let Some(ref path) = b.variant
+                && !rows
+                    .iter()
+                    .any(|r| r.get::<_, &str>(0) == path && Some(r.get::<_, i64>(1)) == b.asset)
+            {
+                return Err("저장된 이미지 크기와 맞지 않는 주소입니다.".into());
+            }
+        }
+    }
+    let keys: Vec<_> = doc
+        .blocks
+        .iter()
+        .filter_map(|b| b.source_key.as_ref())
+        .collect();
+    if !keys.is_empty() {
+        let sources = tx
+            .query(
+                "SELECT token,projection FROM wp_blocks WHERE article_id=$1 AND token=ANY($2)",
+                &[&id, &keys],
+            )
+            .await?;
+        for b in &doc.blocks {
+            if let Some(ref key) = b.source_key {
+                let src = sources
+                    .iter()
+                    .find(|r| r.get::<_, String>(0) == *key)
+                    .ok_or("기존 블록이 이 글에 속하지 않습니다.")?;
+                let projection: crate::domain::Block = serde_json::from_value(src.get(1))?;
+                if (projection.kind == "legacy" || b.kind == "legacy") && *b != projection {
+                    return Err("보존 블록은 직접 수정할 수 없습니다.".into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+pub async fn save(State(site): State<Site>, Json(mut cmd): Json<Command>) -> Result<Json<Value>> {
+    let request = uuid::Uuid::parse_str(&cmd.request)
+        .map_err(|_| "요청 ID가 필요합니다.")?
+        .to_string();
+    let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&cmd)?));
+    let mut db = site.pool.get().await?;
+    let tx = db.transaction().await?;
+    tx.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+        &[&request],
+    )
+    .await?;
+    if let Some(old) = tx
+        .query_opt(
+            "SELECT input_hash,result FROM requests WHERE id=$1::text::uuid",
+            &[&request],
+        )
+        .await?
+    {
+        if old.get::<_, String>(0) != hash {
+            return Err(Fault::conflict());
+        }
+        return Ok(Json(old.get(1)));
+    }
+    let action = cmd.action.as_str();
+    let release = matches!(action, "publish" | "schedule");
+    if !matches!(
+        action,
+        "publish" | "schedule" | "save" | "cancel" | "unpublish" | "trash" | "restore"
+    ) {
+        return Err("지원하지 않는 작업입니다.".into());
+    }
+    let (id, base, trashed, planned, live) = match cmd.id {
+        Some(id) => {
+            let row=tx.query_opt("SELECT head,in_trash,planned IS NOT NULL,live IS NOT NULL FROM articles WHERE id=$1 FOR UPDATE",&[&id]).await?.ok_or_else(Fault::not_found)?;
+            (id, row.get::<_, i32>(0), row.get(1), row.get(2), row.get(3))
+        }
+        None => {
+            if !matches!(action, "save" | "publish" | "schedule") {
+                return Err("새 글을 먼저 저장해 주세요.".into());
+            }
+            let id: i64 = tx
+                .query_one("INSERT INTO articles DEFAULT VALUES RETURNING id", &[])
+                .await?
+                .get(0);
+            (id, 0, false, false, false)
+        }
+    };
+    if cmd.base != base
+        || trashed != (action == "restore")
+        || (action == "cancel" && !planned)
+        || (action == "unpublish" && !live)
+    {
+        return Err(Fault::conflict());
+    }
+    if cmd.doc.slug.trim().is_empty() {
+        cmd.doc.slug = format!("story-{id}");
+    }
+    cmd.doc.prepare(release)?;
+    check_refs(&tx, id, &cmd.doc).await?;
+    if release {
+        store::ready(&tx, &cmd.doc).await?;
+    }
+    let rev = base + 1;
+    let payload = serde_json::to_value(&cmd.doc)?;
+    tx.execute(
+        "INSERT INTO versions(article_id,rev,doc,action) VALUES($1,$2,$3,$4)",
+        &[&id, &rev, &payload, &action],
+    )
+    .await?;
+    tx.execute(
+        "UPDATE articles SET head=$2,changed_at=now() WHERE id=$1",
+        &[&id, &rev],
+    )
+    .await?;
+    if action != "save" {
+        tx.execute(
+            "DELETE FROM paths WHERE article_id=$1 AND active=false",
+            &[&id],
+        )
+        .await?;
+    }
+    match action {
+        "publish" => apply_live(&tx, id, rev, &cmd.doc.path()).await?,
+        "schedule" => {
+            let due = schedule_time(&cmd.when, Utc::now())?;
+            claim(&tx, id, &cmd.doc.path(), false).await?;
+            tx.execute(
+                "UPDATE articles SET planned=$2,due=$3,retry_at=NULL WHERE id=$1",
+                &[&id, &rev, &due],
+            )
+            .await?;
+        }
+        "unpublish" | "trash" | "restore" => {
+            tx.execute("UPDATE articles SET live=NULL,planned=NULL,due=NULL,retry_at=NULL,in_trash=$2 WHERE id=$1",&[&id,&(action=="trash")]).await?;
+        }
+        "cancel" => {
+            tx.execute(
+                "UPDATE articles SET planned=NULL,due=NULL,retry_at=NULL WHERE id=$1",
+                &[&id],
+            )
+            .await?;
+        }
+        _ => {}
+    }
+    event(&tx, id, rev, action).await?;
+    let reply: Value = tx.query_one(ONE, &[&id]).await?.get(0);
+    tx.execute(
+        "INSERT INTO requests(id,input_hash,result) VALUES($1::text::uuid,$2,$3)",
+        &[&request, &hash, &reply],
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(reply))
+}
+pub async fn publish_due(pool: &Pool) -> Result<bool> {
+    let mut db = pool.get().await?;
+    let tx = db.transaction().await?;
+    let Some(row)=tx.query_opt("SELECT a.id,a.planned,v.doc FROM articles a JOIN versions v ON (v.article_id,v.rev)=(a.id,a.planned)
+ WHERE a.due<=clock_timestamp() AND (a.retry_at IS NULL OR a.retry_at<=clock_timestamp()) AND NOT a.in_trash ORDER BY a.due,a.id LIMIT 1 FOR UPDATE OF a SKIP LOCKED",&[]).await? else {return Ok(false)};
+    let (id, rev) = (row.get::<_, i64>(0), row.get::<_, i32>(1));
+    let mut doc: Document = serde_json::from_value(row.get(2))?;
+    doc.prepare(true)?;
+    check_refs(&tx, id, &doc).await?;
+    if let Err(err) = store::ready(&tx, &doc).await {
+        if err.0 != StatusCode::SERVICE_UNAVAILABLE {
+            return Err(err);
+        }
+        tx.execute("UPDATE articles SET retry_at=clock_timestamp()+interval '30 seconds' WHERE id=$1 AND planned=$2",&[&id,&rev]).await?;
+        tx.commit().await?;
+        return Ok(true);
+    }
+    apply_live(&tx, id, rev, &doc.path()).await?;
+    tx.commit().await?;
+    Ok(true)
+}

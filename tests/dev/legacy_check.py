@@ -1,0 +1,118 @@
+"""Synthetic asset collisions and exact historical addresses on an isolated DB only."""
+
+from pathlib import Path
+from urllib.parse import quote
+import hashlib
+import sys
+import unicodedata
+from http_check import png, check, req
+from media_http import get, media_response
+
+BASE = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(BASE / "tools/transfer"))
+from target import Target, TransferError
+from ingest import Record, commit, stage, load_media
+
+
+def run():
+    target = Target("disposable")
+    a = png(128)
+    b = png(129)
+
+    def record(name, body, owner, kind="full", mime="image/png"):
+        return Record.create(
+            name, hashlib.sha256(body).hexdigest(), len(body), mime, [[owner, kind, 2, 1]]
+        )
+
+    old = record("2024/03/서울 +Blue.png", a, 782)
+    copy = record("2025/01/Same-Mixed.PNG", a, 783)
+    web = record("2025/01/smaller-2x1.png", b, 783, "large")
+    aliases = [old, copy, web]
+    blobs = {old.digest: a, web.digest: b}
+
+    def data(r):
+        return blobs[r.digest]
+
+    assert stage(target, aliases, data) == 2
+    assert commit(target, aliases) == 3
+    assert stage(target, aliases, data) == 0
+    assert commit(target, aliases) == 0
+    assert target.sql("SELECT count(DISTINCT object_key) FROM wp_image_routes;") == "2"
+    for path, body in [(old.path, a), (copy.path, a), (web.path, b)]:
+        assert get(path)[0] == body and get(path + "?version=x")[0] == body
+        media_response(path)
+    for name in ["서울 +Blue.png", unicodedata.normalize("NFD", "서울 +Blue.png")]:
+        url = "/wp-content/uploads/2024/03/" + quote(name)
+        for variant in [url, url.replace("%EC", "%ec"), url.replace("%2B", "+")]:
+            assert get(variant)[0] == a
+    get(copy.path.lower(), 404)
+    get("/wp-content/uploads/2024/03/" + quote(quote("서울 +Blue.png")), 404)
+    for bad in ["%252e%252e/image.png", "foo%2Fbar.png", "missing.webp"]:
+        get("/wp-content/uploads/2024/03/" + bad, 404)
+    collision = record("2024/03/서울 +Blue.png", b, 782)
+    stray = record("2025/01/should-not-appear.png", b, 783)
+    stage(target, [stray, collision], data)
+    try:
+        commit(target, [stray, collision])
+    except TransferError:
+        pass
+    else:
+        raise AssertionError("A URL was reassigned")
+    get(stray.path, 404)
+    assert get(old.path)[0] == a
+    try:
+        stage(target, [record("2025/01/corrupt.png", png(127), 786)], lambda _: a)
+    except TransferError:
+        pass
+    else:
+        raise AssertionError("bad data accepted")
+    assets = [
+        dict(
+            id=i,
+            path=r.path,
+            thumb=r.path,
+            width=2,
+            height=1,
+            alt="고유 대체문구 " + str(i),
+            caption="원문",
+            credit="출처",
+            description="",
+            created="2024-05-01T00:00:00Z",
+        )
+        for i, r in ((782, old), (783, copy))
+    ]
+    assert load_media(target, assets) == 2
+    assert load_media(target, assets) == 0
+    one = check("GET", "/api/media/782")
+    two = check("GET", "/api/media/783")
+    assert one["url"] == old.path and two["url"] == copy.path and one["alt"] != two["alt"]
+    check(
+        "PUT",
+        "/api/media/782",
+        dict(version=1, alt="하나만 변경", caption="", description="", credit=""),
+    )
+    assert check("GET", "/api/media/783") == two
+    assert load_media(target, assets) == 0 and check("GET", "/api/media/782")["alt"] == "하나만 변경"
+    assert get(copy.path)[0] == a
+    doc = dict(
+        title="원 주소 그대로",
+        category="car",
+        author="검수팀",
+        slug="historical-photo",
+        featured=782,
+        blocks=[
+            dict(kind="image", asset=783, variant=web.path, alt="서울"),
+            dict(kind="image", asset=782, alt="다른 컷"),
+        ],
+    )
+    post = check("POST", "/api/articles", req(doc, "publish"))
+    for suffix in ("", "?amp=1"):
+        html = check("GET", post["livePath"] + suffix).decode()
+        assert 'src="' + web.path + '"' in html and 'src="' + old.path + '"' in html
+    print(
+        "Verified historical URLs, NFC/NFD, immutable bytes, separate owners, reimport and rollback OK"
+    )
+
+
+if __name__ == "__main__":
+    run()

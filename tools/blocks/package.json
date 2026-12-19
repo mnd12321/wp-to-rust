@@ -1,0 +1,12 @@
+{
+  "name": "econmingle-block-audit",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test *.test.mjs"
+  },
+  "dependencies": {
+    "@wordpress/block-serialization-default-parser": "6.4.1",
+    "parse5": "8.1.1"
+  }
+}

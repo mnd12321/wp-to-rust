@@ -1,0 +1,187 @@
+pub mod db;
+pub mod domain;
+mod download;
+mod files;
+pub mod media;
+mod pages;
+pub mod render;
+mod store;
+mod syndication;
+pub mod transfer;
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{DefaultBodyLimit, Request, State},
+    http::{HeaderValue, Method, StatusCode},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Response},
+    routing::{get, post, put},
+};
+use deadpool_postgres::Pool;
+use serde_json::json;
+use std::sync::Arc;
+use tower_http::services::ServeDir;
+
+#[derive(Clone)]
+pub struct Site {
+    pub pool: Pool,
+    pub images: Arc<tokio::sync::Semaphore>,
+}
+
+#[derive(Debug)]
+pub struct Fault(pub StatusCode, pub &'static str);
+pub type Result<T> = std::result::Result<T, Fault>;
+impl Fault {
+    pub fn not_found() -> Self {
+        Self(StatusCode::NOT_FOUND, "페이지를 찾을 수 없습니다.")
+    }
+    pub fn conflict() -> Self {
+        Self(
+            StatusCode::CONFLICT,
+            "저장된 버전이 바뀌었습니다. 현재 입력은 유지됩니다. 새 버전과 비교해 주세요.",
+        )
+    }
+}
+impl From<&'static str> for Fault {
+    fn from(s: &'static str) -> Self {
+        Self(StatusCode::UNPROCESSABLE_ENTITY, s)
+    }
+}
+impl From<deadpool_postgres::PoolError> for Fault {
+    fn from(_: deadpool_postgres::PoolError) -> Self {
+        Self(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "데이터베이스 연결을 확인해 주세요.",
+        )
+    }
+}
+impl From<tokio_postgres::Error> for Fault {
+    fn from(e: tokio_postgres::Error) -> Self {
+        if let Some(c) = e.code() {
+            if *c == tokio_postgres::error::SqlState::UNIQUE_VIOLATION {
+                return Self(
+                    StatusCode::CONFLICT,
+                    "이미 사용 중인 주소 또는 중복된 요청입니다.",
+                );
+            }
+            eprintln!("DB error code {}", c.code());
+        } else {
+            eprintln!(
+                "DB operation failed: {:?}",
+                e.to_string().split(':').next().unwrap_or("unknown")
+            );
+        }
+        Self(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "저장소 요청을 처리하지 못했습니다.",
+        )
+    }
+}
+impl From<std::io::Error> for Fault {
+    fn from(e: std::io::Error) -> Self {
+        eprintln!("io: {:?}", e.kind());
+        Self(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "미디어 저장 공간을 확인해 주세요.",
+        )
+    }
+}
+impl From<serde_json::Error> for Fault {
+    fn from(_: serde_json::Error) -> Self {
+        Self::from("저장된 문서 형식을 확인해 주세요.")
+    }
+}
+impl IntoResponse for Fault {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({"error":self.1}))).into_response()
+    }
+}
+
+fn local_request(req: &Request<Body>) -> bool {
+    let headers = req.headers();
+    let read = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let host = read("host");
+    if !matches!(
+        host,
+        "127.0.0.1:4280" | "127.0.0.1:4281" | "localhost:4280" | "localhost:4281"
+    ) {
+        return false;
+    }
+    if matches!(read("sec-fetch-site"), "cross-site" | "same-site") {
+        return false;
+    }
+    if matches!(*req.method(), Method::GET | Method::HEAD) {
+        return true;
+    }
+    read("origin") == format!("http://{host}") && read("x-econ-editor") == "1"
+}
+async fn guard(req: Request, next: Next) -> Response {
+    let mut res = if local_request(&req) {
+        next.run(req).await
+    } else {
+        (StatusCode::FORBIDDEN, "접근이 제한된 개발 환경입니다.").into_response()
+    };
+    if res.status() == StatusCode::SERVICE_UNAVAILABLE {
+        res.headers_mut()
+            .insert("retry-after", HeaderValue::from_static("30"));
+    }
+    for (name, value) in [
+        ("x-robots-tag", "noindex, nofollow, noarchive"),
+        ("cache-control", "private, no-store"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+        ("x-frame-options", "SAMEORIGIN"),
+        (
+            "content-security-policy",
+            "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'; object-src 'none'",
+        ),
+    ] {
+        res.headers_mut()
+            .insert(name, HeaderValue::from_static(value));
+    }
+    res
+}
+async fn health(State(s): State<Site>) -> Result<&'static str> {
+    s.pool
+        .get()
+        .await?
+        .simple_query("SELECT 1 FROM articles LIMIT 0")
+        .await?;
+    Ok("ok")
+}
+async fn editor() -> Html<&'static str> {
+    Html(include_str!("editor.html"))
+}
+pub fn app(pool: Pool) -> Router {
+    Router::new()
+        .route("/health", get(health))
+        .route(
+            "/robots.txt",
+            get(|| async { "User-agent: *\nDisallow: /\n" }),
+        )
+        .route("/desk", get(editor))
+        .route("/desk/{*rest}", get(editor))
+        .route("/api/articles", get(db::index).post(db::save))
+        .route("/api/articles/{id}", get(db::one))
+        .route("/api/articles/{id}/versions", get(db::versions))
+        .route("/api/articles/{id}/versions/{rev}", get(db::prior))
+        .route(
+            "/api/media",
+            get(files::index).merge(
+                post(files::upload).layer(DefaultBodyLimit::max(media::MAX_FILE + 64 * 1024)),
+            ),
+        )
+        .route("/api/media/{id}", put(files::edit).get(files::one))
+        .route("/wp-content/uploads/{*key}", get(download::get))
+        .nest_service("/static", ServeDir::new("/app/assets"))
+        .fallback_service(get(pages::view).with_state(Site {
+            pool: pool.clone(),
+            images: Arc::new(tokio::sync::Semaphore::new(1)),
+        }))
+        .with_state(Site {
+            pool,
+            images: Arc::new(tokio::sync::Semaphore::new(1)),
+        })
+        .layer(tower_http::compression::CompressionLayer::new().gzip(true))
+        .layer(middleware::from_fn(guard))
+}
