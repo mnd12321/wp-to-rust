@@ -92,7 +92,10 @@ def wordmarks(t, data):
         assert headers["etag"] == '"' + digest + '"' and headers["content-type"] == "image/png"
         assert media_response(wire, 4280) == headers["etag"]
         response = http_render(t, media_requests(wire, headers["etag"]))
-        assert validate_media(response, True) == headers["etag"] and response[0]["sha256"] == digest
+        assert (
+            validate_media(response, True, archived=True) == headers["etag"]
+            and response[0]["sha256"] == digest
+        )
     print("33 source pages, mobile and desktop PNGs, 11 shared publisher emblems OK")
 
 
@@ -167,7 +170,7 @@ def read_icons(target, n):
         assert h["etag"] == etag and h["content-type"] == "image/jpeg"
         dimensions(body, side)
         results = http_render(target, media_requests(path, etag))
-        assert validate_media(results, True) == etag
+        assert validate_media(results, True, archived=True) == etag
         assert results[0]["sha256"] == digest and results[0]["headers"]["content-type"] == "image/jpeg"
         if side == 32:
             for item in http_render(

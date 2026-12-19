@@ -10,7 +10,7 @@ from xml.etree import ElementTree as ET
 BASE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(BASE / "tests/dev"), str(BASE / "tools/transfer")]
 from media_http import get
-from reader_http_check import media_requests, render, validate_media
+from reader_http_check import edge, media_requests, render, validate_media
 from target import Target
 from verify_index import NS, ORIGIN, SAVED, links
 
@@ -97,6 +97,7 @@ def same_xml(target, paths, thumbs):
         text = entry["text"]
         private, h = get(p, port=4280)
         sha = hashlib.sha256(private).hexdigest()
+        edge(entry)
         tags = entry["headers"]
         assert entry["status"] == 200 and entry["size"] == len(private) and sha == entry["sha256"], (
             "payload",
@@ -115,6 +116,7 @@ def same_xml(target, paths, thumbs):
         validate.extend([dict(path=p, head=True), dict(path=p, validator=tags["etag"])])
     checks = render(target, validate)
     for n, entry in enumerate(checks):
+        edge(entry)
         p = paths[n // 2]
         assert entry["status"] == (304 if n % 2 else 200) and not entry["size"], ("validator", p)
         assert entry["headers"]["etag"] == bodies[n // 2]["headers"]["etag"]

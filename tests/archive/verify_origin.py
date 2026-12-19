@@ -25,11 +25,11 @@ def main():
         JOIN reader_authors r ON r.byline=i.byline
         CROSS JOIN LATERAL (SELECT slug FROM reader_tags WHERE lower(name)=ANY(i.tags)
            ORDER BY slug LIMIT 1) t
-        WHERE EXISTS(SELECT 1 FROM jsonb_array_elements(p.doc->'blocks') AS b
+        WHERE m.wp_source AND EXISTS(SELECT 1 FROM jsonb_array_elements(p.doc->'blocks') AS b
           WHERE b->>'kind'='paragraph' AND length(trim(b->>'html'))>0)
         ORDER BY p.published_at DESC,p.id DESC LIMIT 1; COMMIT;""")
     ident, path, asset, profile, tag, day = json.loads(line)
-    verify(target, path, asset)
+    verify(target, path, asset, archived=True)
     cases = [
         ("/about/", True),
         ("/contact/", True),

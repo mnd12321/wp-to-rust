@@ -15,7 +15,7 @@
 | 합성 트래픽·동시 편집 | [성능 시험](docs/guide/performance.md) |
 | 이전 주소·301·404 확인 | [주소 관리](docs/guide/redirects.md) |
 | 응답 시간·오류·예약·메모리 캐시 | [운영 상태](docs/guide/operations.md) |
-| 갱신·IndexNow·재시도 | [발행 알림](docs/guide/delivery.md) |
+| 갱신·IndexNow·재시도 | [발행 알림](docs/guide/delivery.md) · [Cloudflare 캐시](docs/guide/cache.md) |
 | 사이트맵·유입·안내 | [검색과 구독](docs/guide/discovery.md) |
 | 글 조회·수정·MCP | [편집 도구](docs/guide/abilities.md) |
 | n8n·REST·자동 초안·늦은 사진 | [자동 초안](docs/guide/automation.md) |

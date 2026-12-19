@@ -116,6 +116,9 @@ fn byte_range(header: &str, len: usize) -> Selection {
     }
     Part(start, end.min(len - 1))
 }
+// Set only for imported routes that have no private state or publication lifecycle.
+#[derive(Clone, Copy)]
+pub(crate) struct Archived;
 pub async fn get(
     State(s): State<Site>,
     method: Method,
@@ -135,21 +138,21 @@ pub async fn get(
         let db = s.pool.get().await?;
         let lookup=db.prepare_cached(
   "WITH matched AS (
-      SELECT object_key,mime,0 AS priority,NULL::bigint AS asset FROM wp_image_routes WHERE path_hash=$2
-      UNION ALL SELECT r.object_key,r.mime,0,NULL::bigint FROM wp_recovered f JOIN wp_image_routes r ON r.path_hash=f.target_hash WHERE f.path_hash=$2
-      UNION ALL SELECT object_key,'video/mp4',0,NULL::bigint FROM video_files WHERE path=ANY($1)
-      UNION ALL SELECT digest||'-full',mime,array_position($1::text[],path),id FROM media
+      SELECT object_key,mime,0 AS priority,NULL::bigint AS asset,true AS archived FROM wp_image_routes WHERE path_hash=$2
+      UNION ALL SELECT r.object_key,r.mime,0,NULL::bigint,true FROM wp_recovered f JOIN wp_image_routes r ON r.path_hash=f.target_hash WHERE f.path_hash=$2
+      UNION ALL SELECT object_key,'video/mp4',0,NULL::bigint,true FROM video_files WHERE path=ANY($1)
+      UNION ALL SELECT digest||'-full',mime,array_position($1::text[],path),id,false FROM media
         WHERE NOT wp_source AND path=ANY($1)
-      UNION ALL SELECT digest||'-thumb','image/webp',array_position($1::text[],thumb),id FROM media
+      UNION ALL SELECT digest||'-thumb','image/webp',array_position($1::text[],thumb),id,false FROM media
         WHERE NOT wp_source AND thumb=ANY($1)
-      UNION ALL SELECT digest||'-full',mime,array_position($1::text[],path),media_id FROM media_variants WHERE path=ANY($1)
-   ) SELECT m.object_key,m.mime,o.sha256,o.byte_count,w.object_key IS NOT NULL,CASE WHEN m.asset IS NOT NULL AND NOT EXISTS(SELECT FROM public_assets WHERE media_id=m.asset) AND NOT EXISTS(SELECT FROM media WHERE id=m.asset AND wp_source) THEN m.asset END,NULL::bytea FROM matched m
+      UNION ALL SELECT digest||'-full',mime,array_position($1::text[],path),media_id,false FROM media_variants WHERE path=ANY($1)
+   ) SELECT m.object_key,m.mime,o.sha256,o.byte_count,w.object_key IS NOT NULL,CASE WHEN m.asset IS NOT NULL AND NOT EXISTS(SELECT FROM public_assets WHERE media_id=m.asset) AND NOT EXISTS(SELECT FROM media WHERE id=m.asset AND wp_source) THEN m.asset END,NULL::bytea,m.archived FROM matched m
      LEFT JOIN media_objects o USING(object_key) LEFT JOIN wp_offloaded w USING(object_key) ORDER BY priority LIMIT 1").await?;
         let normal = db.query_opt(&lookup, &[&paths, &fingerprint]).await?;
         if let Some(ordinary) = normal {
             ordinary
         } else {
-            db.query_opt("SELECT NULL::text,mime,sha256,octet_length(content)::bigint,false,NULL::bigint,content
+            db.query_opt("SELECT NULL::text,mime,sha256,octet_length(content)::bigint,false,NULL::bigint,content,false
              FROM wp_static_responses WHERE path_hash=$1",&[&fingerprint]).await?.ok_or_else(Fault::not_found)?
         }
     };
@@ -196,6 +199,11 @@ pub async fn get(
     let builder = Response::builder()
         .header(ETAG, &tag)
         .header(ACCEPT_RANGES, "bytes");
+    let builder = if s.channels.is_some() && len > 0 && row.get::<_, bool>(7) {
+        builder.extension(Archived)
+    } else {
+        builder
+    };
     if crate::pages::unchanged(&headers, &tag) {
         return Ok(builder
             .status(StatusCode::NOT_MODIFIED)

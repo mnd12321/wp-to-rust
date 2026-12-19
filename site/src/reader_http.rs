@@ -36,6 +36,60 @@ async fn worker() -> Response {
     response
 }
 
+// The old zone has a catch-all TTL override. At cutover it must be
+// replaced by a dynamic bypass and origin-respecting TTLs for uploads.
+// The path alone never proves that an upload is already public.
+fn edge_cache(uri: &axum::http::Uri, status: StatusCode, archived: bool) -> &'static str {
+    if archived
+        && uri.query().is_none()
+        && uri.path().starts_with("/wp-content/uploads/")
+        && matches!(status, StatusCode::OK | StatusCode::NOT_MODIFIED)
+    {
+        "max-age=3600, must-revalidate"
+    } else {
+        "no-store"
+    }
+}
+
+#[cfg(test)]
+mod edge_policy {
+    use super::*;
+    use axum::http::Uri;
+
+    #[test]
+    fn proof_is_bound_to_an_unqualified_full_archive_response() {
+        let image: Uri = "/wp-content/uploads/2024/01/file.jpg".parse().unwrap();
+        for path in [
+            "/",
+            "/feed/",
+            "/news-sitemap.xml",
+            "/page-sitemap.xml",
+            "/sw.js",
+            "/robots.txt",
+            "/car/test/",
+            "/car/test/?amp=1",
+            "/desk",
+            "/api/reader/comments",
+            "/wp-content/uploads/2024/01/file.jpg?q=1",
+        ] {
+            let resource: Uri = path.parse().unwrap();
+            assert_eq!(edge_cache(&resource, StatusCode::OK, true), "no-store");
+        }
+        assert_eq!(edge_cache(&image, StatusCode::OK, false), "no-store");
+        for status in [200, 304, 206, 301, 302, 404, 416, 503] {
+            let rule = edge_cache(&image, StatusCode::from_u16(status).unwrap(), true);
+            assert_eq!(
+                rule,
+                if matches!(status, 200 | 304) {
+                    "max-age=3600, must-revalidate"
+                } else {
+                    "no-store"
+                }
+            );
+        }
+    }
+}
+
 // These endpoints use neither cookies nor staff credentials. The two client
 // scripts issue same-origin JSON requests, not navigations or regular forms.
 fn reader_submission(req: &Request) -> bool {
@@ -95,7 +149,13 @@ async fn guard(req: Request, next: Next) -> Response {
         next.run(req).await
     };
     let status = response.status();
+    let archived = response.extensions().get::<download::Archived>().is_some()
+        && !response.headers().contains_key(header::SET_COOKIE);
     let h = response.headers_mut();
+    h.insert(
+        "cloudflare-cdn-cache-control",
+        HeaderValue::from_static(edge_cache(&uri, status, archived)),
+    );
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),

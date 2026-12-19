@@ -17,4 +17,6 @@
 
 ## 공개 전 확인
 
+[Cloudflare 캐시 시험](cache.md)에서 발행 직후 기사와 홈·뉴스·구독 응답이 같은 시점인지 비교한다.
+
 시험 완료는 내부 기록만 뜻한다. 외부 전송 코드·운영 키를 넣지 않았다. 시험 이력을 실서버에 재생하지 않는다. [Cloudflare](https://developers.cloudflare.com/cache/how-to/purge-cache/) 캐시 키, 관련글·깊은 목록까지의 갱신 범위, [IndexNow](https://www.indexnow.org/documentation) 소유 확인, 응답 코드별 재시도와 한도를 별도로 검증한다. Google 뉴스 사이트맵과 피드는 독립적으로 생성한다.

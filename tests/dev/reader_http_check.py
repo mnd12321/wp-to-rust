@@ -42,7 +42,17 @@ def browser_submission(target, path, article, contact):
     )
 
 
-def verify(target, path, asset, draft=None):
+def edge(row, archived=False):
+    policy = row["headers"].get("cloudflare-cdn-cache-control")
+    cacheable = archived and row["status"] in {200, 304}
+    assert policy == ("max-age=3600, must-revalidate" if cacheable else "no-store"), (
+        "edge",
+        row["status"],
+        policy,
+    )
+
+
+def verify(target, path, asset, draft=None, *, archived=False):
     inputs = []
     codes = []
 
@@ -66,6 +76,8 @@ def verify(target, path, asset, draft=None):
     worker = expect("/sw.js")
     contact = expect("/contact/")
     photo = expect(asset)
+    expect(asset + "?v=1")
+    expect(asset, 206, first_bytes=True)
     if draft:
         expect(draft, 404)
     hidden = expect("/preview/1/", 404)
@@ -106,6 +118,7 @@ def verify(target, path, asset, draft=None):
     for i, (row, expected) in enumerate(zip(responses, codes, strict=True)):
         assert row["status"] == expected, ("status", i, row["status"], expected)
         h = row["headers"]
+        edge(row, i == photo and archived)
         assert "set-cookie" not in h
         assert h.get("x-content-type-options") == "nosniff"
         if i == links[0]:
@@ -172,7 +185,8 @@ def verify(target, path, asset, draft=None):
     repeat = [
         dict(path=inputs[n]["path"], validator=responses[n]["headers"]["etag"]) for n in links + [photo]
     ]
-    for r in render(target, repeat):
+    for i, r in zip(links + [photo], render(target, repeat), strict=True):
+        edge(r, i == photo and archived)
         assert r["status"] == 304 and not r["size"]
     print(
         "Offline public HTTP",
@@ -195,7 +209,9 @@ def public_media(target, path, visible, etag="*"):
     return validate_media(render(target, media_requests(path, etag)), visible)
 
 
-def validate_media(rows, visible):
+def validate_media(rows, visible, *, archived=False):
+    for row in rows:
+        edge(row, archived and visible)
     statuses = [r["status"] for r in rows]
     if not visible:
         assert statuses == [404] * 5
@@ -305,10 +321,10 @@ def run():
 
     target = Target("disposable")
     path, asset = target.sql(
-        "SELECT p.path,m.path FROM published p JOIN media m ON m.id=(p.doc->>'featured')::bigint ORDER BY p.id LIMIT 1"
+        "SELECT p.path,m.path FROM published p JOIN media m ON m.id=(p.doc->>'featured')::bigint WHERE m.wp_source AND EXISTS(SELECT FROM wp_image_routes r WHERE r.path=m.path) ORDER BY p.id LIMIT 1"
     ).split("|")
     hidden = upload(png(204), name="unpublished-probe.png")
-    verify(target, path, asset, hidden["url"])
+    verify(target, path, asset, hidden["url"], archived=True)
     imported_visibility(target)
     shared_access(target, hidden)
     assert b"Disallow: /\n" in check("GET", "/robots.txt")
