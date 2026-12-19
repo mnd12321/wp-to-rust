@@ -12,6 +12,7 @@ from itertools import islice
 from pathlib import Path
 from threading import local
 from time import monotonic
+from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree as XML
 
 BASE = Path(__file__).resolve().parents[2]
@@ -45,13 +46,57 @@ def fetch(client, path):
     return data.decode()
 
 
+HREF = re.compile(r"""<a\s[^>]*?\bhref=["']([^"']+)["']""", re.I)
+
+
+def internal_links(html, path):
+    for href in HREF.findall(html):
+        url = urlsplit(urljoin(ORIGIN + path, unescape(href)))
+        if url.hostname in ("econmingle.com", "www.econmingle.com"):
+            assert url.scheme == "https" and url.netloc == "econmingle.com"
+            yield (
+                url.path
+                + ("?" + url.query if url.query else "")
+                + ("#" + url.fragment if url.fragment else "")
+            )
+
+
+def article_links(post):
+    urls = []
+    for block in post["doc"]["blocks"]:
+        for url in internal_links(block.get("html", ""), post["path"]):
+            if url.startswith("/wp-admin/"):
+                # Toolbar links are markup mistakes, never replay or export their query.
+                assert "action=clear-breeze-cache" in url
+            elif block["kind"] == "legacy" and url.startswith("/wp-content/uploads/"):
+                # Placeholder replaced by a typed image in the final document.
+                continue
+            else:
+                urls.append(url)
+    return urls
+
+
 def inspect(post, amp, body, expected, *, release=False):
     assert ("<html amp" in body) == amp
     assert not RETIRED.search(body)
+    assert not re.search(r"/wp-admin/|_wpnonce=|clear-breeze-cache", body, re.I)
     if not release:
         assert not FORBIDDEN.search(body)
     assert body.count('rel="canonical"') == 1
+    assert body.count(f'id="more-{post["id"]}"') == 1
     assert body.count('rel="amphtml"') == int(not amp)
+    assert body.count('id="comments"') == 1
+    copy = body.split(f'<div class="copy" id="more-{post["id"]}">', 1)[1].split("</article>", 1)[0]
+    for delimiter in [
+        '<div class="tags">',
+        '<section class="discussion"',
+        '<div id="taboola-below-article-thumbnails">',
+        "<amp-embed ",
+    ]:
+        copy = copy.partition(delimiter)[0]
+    if "links" not in post:
+        post["links"] = article_links(post)
+    assert list(internal_links(copy, post["path"])) == post["links"]
     doc = post["doc"]
     head = Head(body)
     result = verify(

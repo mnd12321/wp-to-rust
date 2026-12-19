@@ -27,6 +27,15 @@ pub fn section(code: &str) -> Option<&'static str> {
 }
 static INLINE: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| sanitizer(false));
 static PRESERVED: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| sanitizer(true));
+// Imported HTML can contain links copied from a WordPress toolbar.
+// Preserve their visible text, never the action or its query string.
+pub(crate) fn has_editor_link(value: &str) -> bool {
+    let v = percent_encoding::percent_decode_str(value)
+        .decode_utf8_lossy()
+        .to_ascii_lowercase();
+    v.contains("/wp-admin/") || v.contains("_wpnonce=") || v.contains("action=clear-breeze-cache")
+}
+
 fn sanitizer(legacy: bool) -> ammonia::Builder<'static> {
     let mut config = ammonia::Builder::default();
     config
@@ -38,6 +47,13 @@ fn sanitizer(legacy: bool) -> ammonia::Builder<'static> {
             .collect(),
         )
         .url_schemes(["https", "http", "mailto"].into_iter().collect())
+        .attribute_filter(|tag, attr, value| {
+            if tag == "a" && attr == "href" && has_editor_link(value) {
+                None
+            } else {
+                Some(std::borrow::Cow::Borrowed(value))
+            }
+        })
         .generic_attributes(HashSet::new())
         .link_rel(Some("noopener noreferrer"));
     if legacy {

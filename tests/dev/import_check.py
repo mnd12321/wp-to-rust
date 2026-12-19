@@ -172,6 +172,7 @@ def main():
         dict(link, path="/car/reserved-slug/"),
         dict(id=FIRST + 1, path="/car/reserved-slug/", canonical=second["path"]),
         dict(link, path="/car/../"),
+        dict(link, path=first["path"].replace("/car/", "/economy/")),
         dict(link, path="/car/old/", canonical=second["path"]),
     ]:
         try:

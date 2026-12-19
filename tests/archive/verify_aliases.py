@@ -37,7 +37,7 @@ def main():
         assert ('rel="canonical" href="https://econmingle.com' + to + '"').encode() in body
     print(
         len(rows),
-        "same-target slug histories,",
+        "verified slug and section histories,",
         count,
         "redirect requests and canonical destinations OK",
     )

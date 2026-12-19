@@ -15,7 +15,7 @@ from time import monotonic
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
 
 from channels import extract
-from verify_public import BASE, Target, inspect, posts, snapshot
+from verify_public import BASE, Target, article_links, inspect, posts, snapshot
 
 ATTRIBUTION = re.compile(r"""gtag\('event','view_post',\{'author_name':(".*?")\}\);""")
 
@@ -81,10 +81,12 @@ def main():
     truth = snapshot()
     frozen = {}
     for p in posts():
+        p["links"] = article_links(p)
         p.pop("source", None)
         p["doc"]["blocks"] = [b for b in p["doc"]["blocks"] if b["kind"] == "image"]
         frozen[p["id"]] = p
     assert len(frozen) == 10389
+    assert sum(len(p["links"]) for p in frozen.values()) == 6435
     cmd = target.command(
         [
             "bash",

@@ -368,9 +368,10 @@ pub(crate) fn connected(
     let content = format!(
         r#"<div class="reading {width}"><article><div class="eyebrow">{trail}{action}</div><h1>{}</h1>
      <div class="line"><div class="by"><b>{author}</b><div class="dates"><span>입력 <time datetime="{posted}">{}</time></span>{changed}</div></div>{controls}</div>
-     <div class="copy">{article}</div>{tags}{recommendations}{replies}</article>{related}</div>"#,
+     <div class="copy" id="more-{}">{article}</div>{tags}{recommendations}{replies}</article>{related}</div>"#,
         e(&d.title),
-        date(s.published)
+        date(s.published),
+        s.id
     );
     edition::shell(
         title,

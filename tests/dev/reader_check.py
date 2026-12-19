@@ -73,6 +73,7 @@ def pair(path, port):
         assert item.one("link", rel="canonical")["href"] == canonical
         assert item.one("meta", property="og:url")["content"] == canonical
         assert item.structured[0]["@type"] == "NewsArticle"
+        assert item.one("div", **{"class":"copy"})["id"].startswith("more-")
         assert item.structured[0]["mainEntityOfPage"]["url"] == canonical
         assert item.structured[0]["mainEntityOfPage"]["@id"] == canonical + "#webpage"
         assert item.structured[0]["@id"] == canonical + "#richSnippet"

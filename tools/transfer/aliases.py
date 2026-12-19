@@ -1,9 +1,11 @@
 """Install only WordPress slug histories with captured 301 evidence for the same post."""
 
 import argparse
+import hashlib
 import json
 import re
 import sys
+from datetime import datetime
 from urllib.parse import unquote
 
 from ingest import apply
@@ -38,6 +40,21 @@ def aliases():
         existing.add(path)
         rows.append(dict(id=ident, path=path, canonical=address))
     require(rows and not observed, "Redirect evidence does not match the snapshot")
+    # One confirmed category change is identified by its exact (source, destination) pair.
+    [move] = json.loads((ARCHIVE / "confirmed-section-change.json").read_bytes())
+    old, new = move["path"], move["canonical"]
+    require(
+        move["first"] == 301
+        and move["final"] == 200
+        and datetime.fromisoformat(move["observed"]).tzinfo
+        and old not in existing
+        and current.get(move["id"]) == new
+        and old.split("/")[2:] == new.split("/")[2:]
+        and hashlib.sha256((old + "\n" + new).encode()).hexdigest()
+        == "bf894e5e8f29c2ff977ffe27929f029beee45a59949f5c751ed6d1f6a88e5e1e",
+        "Unexpected section change evidence",
+    )
+    rows.append(dict(id=move["id"], path=old, canonical=new))
     return rows
 
 

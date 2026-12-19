@@ -83,6 +83,26 @@ pub(crate) async fn index(
        &filters.author,&((filters.page.clamp(1,100000)-1)*24),&actor.scope(),&actor.publish()]).await?;
     Ok(Json(result.get(0)))
 }
+fn desk_document(mut value: Value) -> Value {
+    if let Some(blocks) = value
+        .pointer_mut("/doc/blocks")
+        .and_then(Value::as_array_mut)
+    {
+        for block in blocks {
+            if let Some(raw) = block["html"].as_str()
+                && crate::domain::has_editor_link(raw)
+            {
+                let html = if block["kind"] == "legacy" {
+                    crate::domain::clean_preserved(raw)
+                } else {
+                    crate::domain::clean_html(raw)
+                };
+                block["html"] = Value::String(html);
+            }
+        }
+    }
+    value
+}
 pub(crate) async fn one(
     State(s): State<Site>,
     Extension(actor): Extension<Actor>,
@@ -95,7 +115,7 @@ pub(crate) async fn one(
         .query_opt(ONE, &[&id, &actor.scope(), &actor.publish()])
         .await?
         .ok_or_else(Fault::not_found)?;
-    Ok(Json(row.get(0)))
+    Ok(Json(desk_document(row.get(0))))
 }
 pub(crate) async fn versions(
     State(s): State<Site>,
@@ -114,7 +134,7 @@ pub(crate) async fn prior(
     Path((id, rev)): Path<(i64, i32)>,
 ) -> Result<Json<Value>> {
     let row=s.pool.get().await?.query_opt("SELECT jsonb_build_object('version',rev,'doc',doc,'at',saved_at) FROM versions WHERE article_id=$1 AND rev=$2 AND staff_article(article_id,$3,$4)",&[&id,&rev,&actor.scope(),&actor.publish()]).await?.ok_or_else(Fault::not_found)?;
-    Ok(Json(row.get(0)))
+    Ok(Json(desk_document(row.get(0))))
 }
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
@@ -253,7 +273,7 @@ pub(crate) async fn save(
         }
         let prior:Value=old.get(1);
         actor.article(&tx,prior["id"].as_i64().ok_or_else(Fault::conflict)?).await?;
-        return Ok(Json(prior));
+        return Ok(Json(desk_document(prior)));
     }
     let action = cmd.action.as_str();
     let release = matches!(action, "publish" | "schedule");
@@ -359,7 +379,7 @@ pub(crate) async fn save(
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(reply))
+    Ok(Json(desk_document(reply)))
 }
 pub async fn publish_due(pool: &Pool) -> Result<bool> {
     let mut db = pool.get().await?;

@@ -6,6 +6,22 @@ fn doc(v: serde_json::Value) -> Document {
 }
 
 #[test]
+fn copied_toolbar_links_are_inert_in_both_block_types() {
+    let source = r#"<a href="https://econmingle.com/wp-admin/post.php?post=7&amp;action=clear-breeze-cache&amp;_wpnonce=test">여기</a> <a href="/wp-%61dmin/post.php">문구</a> <a href="https://econmingle.com/car/example/#more-7">다음</a>"#;
+    for clean in [clean_html, econmingle::domain::clean_preserved] {
+        let out = clean(source);
+        assert_eq!(out.matches("href=").count(), 1);
+        assert!(out.contains("여기") && out.contains("문구") && out.contains("example/#more-7"));
+        assert!(
+            !out.contains("post.php")
+                && !out.contains("_wpnonce")
+                && !out.contains("clear-breeze-cache")
+        );
+        assert_eq!(clean(&out), out);
+    }
+}
+
+#[test]
 fn article_categories_allow_a_secondary_headline() {
     let mut d = doc(json!({"category":"biz","categories":["headline"]}));
     assert!(d.prepare(false).is_ok());
