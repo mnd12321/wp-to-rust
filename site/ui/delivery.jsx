@@ -5,7 +5,7 @@ import {dateTime} from "./model.mjs";
 
 const stages={queued:"대기",retry:"재시도 예정",failed:"실패",captured:"시험 완료"};
 const endpoints={purge:"캐시 갱신",indexnow:"IndexNow"};
-const origins={published:"기사 발행",withdrawn:"공개 중단",media:"사진 정보",comment:"댓글 관리",feed:"피드 설정"};
+const origins={redirect:"주소 변경",published:"기사 발행",withdrawn:"공개 중단",media:"사진 정보",comment:"댓글 관리",feed:"피드 설정"};
 const number=n=>n.toLocaleString("ko-KR");
 
 function Retry({row,close,done}){

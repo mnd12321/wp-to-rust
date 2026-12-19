@@ -53,6 +53,7 @@ function Details({data,change}){
      <span>시각 경과 {fmt(plan.late)}건 · 보류 {fmt(plan.held)}건</span>
      {plan.next&&<span>가장 이른 예약 {dateTime(plan.next)}</span>}</a>
     <a href="/desk/delivery"><strong>발행 알림 <ArrowRight/></strong><span>모의 처리 실패 {fmt(failedJobs)}건</span></a>
+    <a href="/desk/redirects"><strong>주소 관리 <ArrowRight/></strong><span>이전 기사 연결 · 404 확인</span></a>
    </div>
   </section>
   <section><h2>응답 시간</h2>

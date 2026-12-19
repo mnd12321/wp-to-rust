@@ -115,8 +115,8 @@ async fn news(db: &Client, path: &str, out: &mut String) -> Result<()> {
             r#"WITH page AS MATERIALIZED (
       SELECT * FROM sitemap_news(statement_timestamp())
       ORDER BY published_at DESC,id DESC LIMIT $1 OFFSET $2
-    ) SELECT s.path,s.published_at,v.doc->>'title'
-    FROM page s JOIN versions v ON (v.article_id,v.rev)=(s.id,s.live)
+    ) SELECT s.path,s.published_at,v.title
+    FROM page s CROSS JOIN LATERAL (SELECT doc->>'title' AS title FROM versions WHERE article_id=s.id AND rev=s.live LIMIT 1) v
     ORDER BY s.published_at DESC,s.id DESC"#,
             &[&PER_NEWS, &offset],
         )
@@ -136,7 +136,7 @@ async fn articles(db: &Client, path: &str, out: &mut String) -> Result<()> {
     let n = number(path, "/post-sitemap")?;
     if n == 1 {
         let last = db
-            .query_one("SELECT max(updated) FROM sitemap_entries", &[])
+            .query_one("SELECT greatest((SELECT published_at FROM sitemap_entries ORDER BY published_at DESC LIMIT 1),(SELECT sort_time FROM sitemap_entries ORDER BY sort_time DESC LIMIT 1))", &[])
             .await?
             .get(0);
         entry(out, "url", "/", last);
@@ -153,7 +153,7 @@ async fn articles(db: &Client, path: &str, out: &mut String) -> Result<()> {
        ELSE ARRAY(SELECT m.path FROM unnest(sitemap_assets(v.doc)) WITH ORDINALITY AS ids(asset,ord)
                   JOIN media m ON m.id=ids.asset GROUP BY m.path ORDER BY min(ord))
      END AS images
-   FROM page p JOIN versions v ON (v.article_id,v.rev)=(p.id,p.live)
+   FROM page p CROSS JOIN LATERAL (SELECT doc FROM versions WHERE article_id=p.id AND rev=p.live LIMIT 1) v
    LEFT JOIN wp_sitemap_images w ON w.article_id=p.id
    ORDER BY p.sort_time DESC,p.id DESC"#,
             &[&PER_PAGE, &offset],

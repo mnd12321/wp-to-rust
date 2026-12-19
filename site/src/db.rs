@@ -161,6 +161,9 @@ fn duplicate_path() -> Fault {
     )
 }
 async fn claim(tx: &Transaction<'_>, id: i64, path: &str, active: bool) -> Result<()> {
+    if crate::redirects::reserved(path) {
+        return Err(duplicate_path());
+    }
     let count=tx.execute("INSERT INTO paths(path,article_id,active) VALUES($1,$2,$3)
     ON CONFLICT(path) DO UPDATE SET active=paths.active OR excluded.active WHERE paths.article_id=excluded.article_id",
   &[&path,&id,&active]).await?;

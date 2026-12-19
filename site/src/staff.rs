@@ -232,7 +232,11 @@ pub(crate) async fn route(s: &Site, mut req: Request, next: Next) -> Result<Resp
         || ((!actor.management())
             && (matches!(
                 path.trim_end_matches('/'),
-                "/desk/inquiries" | "/desk/operations" | "/api/operations"
+                "/desk/inquiries"
+                    | "/desk/operations"
+                    | "/api/operations"
+                    | "/api/redirects"
+                    | "/desk/redirects"
             ) || path == "/api/inquiries"
                 || path.starts_with("/api/inquiries/")));
     let key = actor.account.clone();

@@ -181,12 +181,20 @@ fn headline(title: &str) -> String {
 }
 
 pub async fn feed(db: &Client, mode: &str) -> Result<Response> {
+    // Apply current exclusions before LIMIT, load version documents only for that slice.
     let rows = db
         .query(
-            "SELECT p.*,(SELECT count(*) FROM visible_comments c WHERE c.article_id=p.id) AS replies,(SELECT saved_at FROM versions v WHERE (v.article_id,v.rev)=(p.id,p.live)) AS revision_time,coalesce(r.headline,'') AS partner_title,
+            "WITH latest_rules AS MATERIALIZED (SELECT article_id,headline,mode,at FROM feed_rules),
+             front AS MATERIALIZED (
+                SELECT id,live,published_at FROM articles
+                WHERE live IS NOT NULL AND NOT in_trash AND published_at<=statement_timestamp()
+                 AND id NOT IN (SELECT article_id FROM latest_rules WHERE mode='remove' AND article_id IS NOT NULL)
+                ORDER BY published_at DESC,id DESC LIMIT 50)
+             SELECT p.*,(SELECT count(*) FROM visible_comments c WHERE c.article_id=p.id) AS replies,(SELECT saved_at FROM versions v WHERE (v.article_id,v.rev)=(p.id,p.live)) AS revision_time,coalesce(r.headline,'') AS partner_title,
              CASE WHEN r.mode='expire' THEN to_char((r.at-interval '1 hour') AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD\"T\"HH24:MI:SS')||'+0900' END AS partner_end
-             FROM published p LEFT JOIN feed_rules r ON p.id=r.article_id WHERE r.mode IS DISTINCT FROM 'remove'
-             ORDER BY p.published_at DESC,p.id DESC LIMIT 50",
+             FROM front b JOIN published p ON (p.id,p.live)=(b.id,b.live)
+             LEFT JOIN latest_rules r ON r.article_id=b.id
+             ORDER BY b.published_at DESC,b.id DESC",
             &[],
         )
         .await?;

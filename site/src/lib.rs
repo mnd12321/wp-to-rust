@@ -8,6 +8,7 @@ pub use channels::Channels;
 pub mod db;
 mod operations;
 mod reader_cache;
+mod redirects;
 pub use pages::{archive_proof, release_proof};
 mod delivery;
 pub use delivery::record_local;
@@ -53,6 +54,7 @@ pub struct Site {
     pub pool: Pool,
     cache: Arc<reader_cache::Cache>,
     monitor: Arc<operations::Monitor>,
+    redirects: Arc<redirects::Tracker>,
     pub(crate) sessions: Arc<session::Memory>,
     pub images: Arc<tokio::sync::Semaphore>,
 }
@@ -239,6 +241,7 @@ pub fn app(pool: Pool) -> Router {
         pool,
         cache: Arc::default(),
         monitor: Arc::default(),
+        redirects: Arc::default(),
         images: Arc::new(tokio::sync::Semaphore::new(1)),
         sessions: Arc::default(),
     };
@@ -335,6 +338,11 @@ pub fn app(pool: Pool) -> Router {
             "/api/operations",
             get(operations::report)
                 .merge(post(operations::control).layer(DefaultBodyLimit::max(512))),
+        )
+        .route(
+            "/api/redirects",
+            get(redirects::report)
+                .merge(post(redirects::manage).layer(DefaultBodyLimit::max(4096))),
         )
         .route("/api/delivery", get(delivery::list))
         .route(

@@ -27,18 +27,19 @@ const BUSY: Fault = Fault(
 struct Stamp {
     epoch: i64,
     day: String,
-    newest: String,
+    newest: Option<chrono::DateTime<chrono::Utc>>,
     enabled: bool,
 }
 async fn stamp(s: &Site) -> Result<Stamp> {
     let db = s.pool.get().await?;
     // A future-dated row can enter the public set without another transaction.
     // Compare the latest eligible publication and the issue date in Seoul, too.
+    // Retain the timestamp type. Ordering by its text alias sorts the whole archive.
     let query = db
         .prepare_cached(
             "SELECT epoch,enabled,(statement_timestamp() AT TIME ZONE 'Asia/Seoul')::date::text,
-        coalesce((SELECT published_at::text FROM articles WHERE live IS NOT NULL AND NOT in_trash
-          AND published_at<=statement_timestamp() ORDER BY published_at DESC LIMIT 1),'')
+        (SELECT a.published_at FROM articles a WHERE a.live IS NOT NULL AND NOT a.in_trash
+          AND a.published_at<=statement_timestamp() ORDER BY a.published_at DESC LIMIT 1)
         FROM reader_freshness WHERE singleton",
         )
         .await
@@ -331,7 +332,7 @@ mod tests {
             epoch: n,
             enabled: true,
             day: "01".to_string(),
-            newest: "00".to_string(),
+            newest: None,
         }
     }
     #[test]
@@ -356,7 +357,7 @@ mod tests {
             if field == "day" {
                 next.day = "02".into()
             } else {
-                next.newest = "11".into()
+                next.newest = Some(chrono::DateTime::<chrono::Utc>::UNIX_EPOCH)
             }
             assert!(x.get(&next, "home").is_none());
         }

@@ -1,3 +1,4 @@
+use crate::redirects::{self, GONE as REMOVED, LEGACY};
 use crate::{
     Fault, Result, Site,
     channels::Channels,
@@ -17,12 +18,6 @@ use deadpool_postgres::Client;
 use percent_encoding::percent_decode_str;
 use std::collections::HashMap;
 use url::form_urlencoded;
-const REMOVED: &[&str] = &[
-    "hwang-jae-gyuns-delayed-divorce-rumor",
-    "bmw-i7-mdrive50",
-    "namjin-past-news",
-    "tens-of-millions-of-won-for-two-weeks",
-];
 fn missing(gone: bool) -> Response {
     (
         if gone {
@@ -391,7 +386,8 @@ pub async fn view(
     headers: HeaderMap,
     actor: Option<axum::Extension<crate::staff::Actor>>,
 ) -> Result<Response> {
-    let response = crate::reader_cache::read(&s, uri, &headers, actor.map(|a| a.0)).await?;
+    let response = crate::reader_cache::read(&s, uri.clone(), &headers, actor.map(|a| a.0)).await?;
+    s.redirects.observe(uri.path(), response.status());
     if response.status() == StatusCode::OK
         && let Some(tag) = response.headers().get(ETAG)
         && tag.to_str().is_ok_and(|t| unchanged(&headers, t))
@@ -429,19 +425,15 @@ pub(crate) async fn read(
     {
         return Ok(missing(true));
     }
-    if path.starts_with("/realestate/lotto-apartment-in-dontan") {
-        return moved(
-            &format!("/economy/lotto-apartment-in-dontan/{suffix}"),
-            &params,
-        );
-    }
-    if path.starts_with("/uncategorized/highest-number-of-recalls-ever-this-year/") {
-        return moved(
-            &format!("/car/highest-number-of-recalls-ever-this-year/{suffix}"),
-            &params,
-        );
-    }
     let db = s.pool.get().await?;
+    if let Some(&(_, original)) = LEGACY.iter().find(|(prefix, _)| path.starts_with(prefix)) {
+        // Preserve the historic prefix rules. Follow their registered owner
+        // through subsequent slug changes and stop if publication is withdrawn.
+        let Some(target) = redirects::fixed_target(&db, original).await? else {
+            return Ok(missing(false));
+        };
+        return moved(&format!("{target}{suffix}"), &params);
+    }
     let atom_comments = plain.ends_with("/feed/atom");
     let tail = if atom_comments { "feed/atom/" } else { "feed/" };
     if matches!(plain, "/comments/feed" | "/comments/feed/atom") {
@@ -566,6 +558,11 @@ pub(crate) async fn read(
                 return moved(&format!("{live}{trail}{suffix}"), &params);
             }
             return story(&db, row, comment_page, amp, None).await;
+        }
+        if comment_page.is_none()
+            && let Some(live) = redirects::resolve(&db, &key).await?
+        {
+            return moved(&format!("{live}{suffix}"), &params);
         }
         return Ok(missing(false));
     }

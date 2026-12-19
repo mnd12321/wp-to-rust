@@ -27,6 +27,11 @@ impl Targets {
         self.add(path);
         self.add(&format!("{path}?amp=1"));
     }
+    pub(crate) fn alias(&mut self, path: &str) {
+        self.pair(path);
+        self.add(path.trim_end_matches('/'));
+        self.add(&format!("{path}amp/"));
+    }
     fn feed(&mut self, path: &str) {
         for suffix in ["feed/", "feed/rss2/", "feed/atom/"] {
             self.add(&format!("{path}{suffix}"));
@@ -75,6 +80,16 @@ impl Targets {
         self.feeds();
         if notify {
             self.index.insert(path.to_owned());
+            for alias in tx
+                .query(
+                    "SELECT source FROM reader_redirects WHERE enabled AND article_id=$1
+             UNION SELECT path FROM paths WHERE active AND article_id=$1 AND path<>$2",
+                    &[&id, &path],
+                )
+                .await?
+            {
+                self.alias(alias.get(0));
+            }
         }
         for key in row.get::<_, Vec<String>>(1) {
             if crate::domain::section(&key).is_some() {
