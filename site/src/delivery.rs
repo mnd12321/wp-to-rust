@@ -29,8 +29,9 @@ impl Targets {
     }
     pub(crate) fn alias(&mut self, path: &str) {
         self.pair(path);
-        self.add(path.trim_end_matches('/'));
+        self.pair(path.trim_end_matches('/'));
         self.add(&format!("{path}amp/"));
+        self.add(&format!("{path}amp"));
     }
     fn feed(&mut self, path: &str) {
         for suffix in ["feed/", "feed/rss2/", "feed/atom/"] {
@@ -79,6 +80,7 @@ impl Targets {
         self.pair("/");
         self.feeds();
         if notify {
+            self.alias(path);
             self.index.insert(path.to_owned());
             for alias in tx
                 .query(
@@ -177,35 +179,74 @@ impl Targets {
     }
 }
 
+// A single body receives a single local response. If the receiver rejects it,
+// none of its URLs are acknowledged. Other destinations use a separate transaction.
 pub async fn record_local(pool: &Pool, endpoint: &str) -> Result<usize> {
     let mut db = pool.get().await?;
     let tx = db.transaction().await?;
     let work = tx
         .query(
-            "SELECT id,generation,attempts FROM delivery_jobs
+            "SELECT id,path FROM delivery_jobs
        WHERE endpoint=$1 AND due<=statement_timestamp() AND state IN ('queued','retry')
-       ORDER BY due,id LIMIT 80 FOR UPDATE SKIP LOCKED",
-            &[&endpoint],
+       ORDER BY due,id LIMIT $2 FOR UPDATE SKIP LOCKED",
+            &[&endpoint, &crate::delivery_packet::MAX_JOBS],
         )
         .await?;
-    for row in &work {
-        let id: i64 = row.get(0);
-        let generation: i64 = row.get(1);
-        let attempt = row.get::<_, i32>(2) + 1;
-        tx.batch_execute("SAVEPOINT receipt").await?;
-        let captured=tx.execute("INSERT INTO delivery_attempts(job_id,generation,attempt,result) VALUES($1,$2,$3,'captured')",&[&id,&generation,&attempt]).await;
-        let state = if captured.is_err() {
+    if work.is_empty() {
+        tx.commit().await?;
+        return Ok(0);
+    }
+    let ids: Vec<i64> = work.iter().map(|r| r.get(0)).collect();
+    let packet = crate::delivery_packet::prepare(endpoint, work.iter().map(|r| r.get(1)));
+    let batch = uuid::Uuid::new_v4().to_string();
+    let (positions, size, digest) = packet
+        .map(|p| (p.positions, p.size, crate::store::digest(&p.body)))
+        .unwrap_or_else(|| (vec![None; ids.len()], 0, String::new()));
+    let statement = tx
+        .prepare(
+            "
+        WITH outcome AS (
+           SELECT j.id,j.generation,j.attempts+1 attempt,p.ordinal,
+             CASE WHEN p.ordinal IS NULL THEN 'failed' WHEN $6::boolean THEN 'captured'
+                 WHEN (j.attempts+1)%3=0 THEN 'failed' ELSE 'retry' END result
+           FROM unnest($1::bigint[],$2::smallint[]) p(id,ordinal)
+           JOIN delivery_jobs j USING(id)
+        ), receipts AS (
+           INSERT INTO delivery_attempts(job_id,generation,attempt,result,
+                    packet_id,packet_position,packet_size,request_digest)
+           SELECT id,generation,attempt,result,
+               CASE WHEN ordinal IS NOT NULL THEN $3::text::uuid END,ordinal,
+               CASE WHEN ordinal IS NOT NULL THEN $4::smallint END,
+               CASE WHEN ordinal IS NOT NULL THEN $5::text END
+           FROM outcome
+           RETURNING job_id,generation,attempt,result
+        )
+        UPDATE delivery_jobs j SET attempts=r.attempt,state=r.result,updated=clock_timestamp(),
+          due=CASE WHEN r.result='retry' THEN clock_timestamp() +
+              (CASE WHEN r.attempt%3=1 THEN interval '30 seconds' ELSE interval '2 minutes' END) END
+        FROM receipts r WHERE (j.id,j.generation)=(r.job_id,r.generation)",
+        )
+        .await?;
+    tx.batch_execute("SAVEPOINT receipt").await?;
+    let acknowledged = tx
+        .execute(
+            &statement,
+            &[&ids, &positions, &batch, &size, &digest, &true],
+        )
+        .await;
+    let count = match acknowledged {
+        Ok(n) => n,
+        Err(_) => {
             tx.batch_execute("ROLLBACK TO SAVEPOINT receipt").await?;
-            let reason = if attempt % 3 == 0 { "failed" } else { "retry" };
-            tx.execute("INSERT INTO delivery_attempts(job_id,generation,attempt,result) VALUES($1,$2,$3,$4)",&[&id,&generation,&attempt,&reason]).await?;
-            reason
-        } else {
-            "captured"
-        };
-        tx.batch_execute("RELEASE SAVEPOINT receipt").await?;
-        tx.execute("UPDATE delivery_jobs SET attempts=$3,state=$4,updated=clock_timestamp(),
-            due=CASE WHEN $4='retry' THEN clock_timestamp() + (CASE WHEN $3::int%3=1 THEN interval '30 seconds' ELSE interval '2 minutes' END) END
-            WHERE id=$1 AND generation=$2",&[&id,&generation,&attempt,&state]).await?;
+            tx.execute(
+                &statement,
+                &[&ids, &positions, &batch, &size, &digest, &false],
+            )
+            .await?
+        }
+    };
+    if count != ids.len() as u64 {
+        return Err(Fault::conflict());
     }
     tx.commit().await?;
     Ok(work.len())

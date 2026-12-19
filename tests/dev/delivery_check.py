@@ -6,6 +6,7 @@ import sys
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from pathlib import Path
 
 from http_check import check, png, req, upload
@@ -14,6 +15,57 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
 from target import Target
 
 URL = "/api/delivery"
+
+
+def verify_packets(sql, p, unique):
+    # Same deadline and endpoint. Ordering, split boundary, invalid encoding,
+    # immutable request digests and compact JSON must match the Rust worker.
+    prefix = "/car/packet-" + unique + "-"
+    sql(f"""WITH seed AS (
+         SELECT change_id FROM delivery_jobs WHERE endpoint='purge' AND path='{p}'
+    ), created AS (
+         INSERT INTO delivery_jobs(endpoint,path,change_id,state,due)
+         SELECT 'purge','{prefix}'||CASE WHEN n=88 THEN '%zz' ELSE n::text END||'/',
+             change_id,'queued',statement_timestamp()-interval '1 day'
+         FROM seed,generate_series(1,96) n ORDER BY n
+         RETURNING id,change_id,generation
+    )
+    INSERT INTO delivery_intents(change_id,job_id,generation)
+      SELECT change_id,id,generation FROM created""")
+    for _ in range(90):
+        state = sql(f"""SELECT count(*) FILTER(WHERE j.state='captured'),
+              count(*) FILTER(WHERE j.state='failed' AND j.path='{prefix}%zz/' AND packet_id IS NULL)
+            FROM delivery_attempts a JOIN delivery_jobs j ON (a.job_id,a.generation)=(j.id,j.generation)
+            WHERE j.endpoint='purge' AND starts_with(j.path,'{prefix}')""")
+        if state == "95|1":
+            break
+        time.sleep(0.25)
+    assert state == "95|1", state
+    # Includes failed test deliveries, overlapping manual attempts and generations.
+    result = sql(f"""WITH chosen AS (
+         SELECT DISTINCT packet_id FROM delivery_attempts a JOIN delivery_jobs j ON j.id=a.job_id
+         WHERE (j.path='{p}' OR starts_with(j.path,'{prefix}')) AND a.packet_id IS NOT NULL)
+       SELECT json_build_array(j.endpoint,a.packet_size,a.request_digest,
+           array_agg(j.path ORDER BY packet_position),
+           array_agg(packet_position ORDER BY packet_position),array_agg(DISTINCT a.result))
+       FROM chosen c JOIN delivery_attempts a USING(packet_id) JOIN delivery_jobs j ON a.job_id=j.id
+       GROUP BY j.endpoint,packet_id,a.packet_size,a.request_digest""")
+    groups = [json.loads(row) for row in result.splitlines()]
+    assert {endpoint for endpoint, *_ in groups} == {"indexnow", "purge"}
+    assert any("retry" in r[-1] for r in groups)
+    assert max(r[1] for r in groups) == 80
+    for endpoint, count, digest, paths, order, states in groups:
+        assert 0 < count <= 80 and len(set(paths)) == len(paths) == count
+        assert order == list(range(1, count + 1))
+        assert "captured" not in states or states == ["captured"]
+        urls = ["https://econmingle.com" + path for path in paths]
+        if endpoint == "purge":
+            body = {"files": urls}
+        else:
+            body = {"host": "econmingle.com", "key": "rehearsal-only", "urlList": urls}
+        wire = json.dumps(body, separators=(",", ":")).encode()
+        assert sha256(wire).hexdigest() == digest
+    print("Ordered outgoing JSON, 80-URL limit, bad URL isolation, per-batch receipts and retry OK")
 
 
 def main():
@@ -78,6 +130,10 @@ def main():
         "/?amp=1",
         p,
         p + "?amp=1",
+        p.rstrip("/"),
+        p.rstrip("/") + "?amp=1",
+        p + "amp/",
+        p + "amp",
         p + "feed/atom/",
         "/feed/",
         "/feed/atom/",
@@ -100,6 +156,7 @@ def main():
         y["version"]
     )
     assert check("GET", p, status=301) == q
+    assert {p + "amp/", p.rstrip("/"), q + "amp/", q.rstrip("/")} <= paths(y["version"])
     assert check("GET", p + "?amp=1", status=301) == q + "?amp=1"
     z = check("POST", "/api/articles", req(original, "publish", y))
     assert check("GET", q, status=301) == p and check("GET", p)
@@ -197,6 +254,9 @@ def main():
     assert check("GET", p)
     assert check("GET", q, status=301) == p
     assert sql("SELECT count(*) FROM delivery_jobs WHERE path LIKE '%nonpublic-test%'") == "0"
+    await_state("captured")
+    await_state("captured", "purge")
+    verify_packets(sql, p, unique)
     print(
         "Mock purge, index notices, path reversal, feed changes, independent retry and atomic rollback OK"
     )

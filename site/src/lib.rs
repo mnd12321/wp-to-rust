@@ -13,6 +13,7 @@ pub use reader_http::{check as reader_http_check, router as reader_router};
 mod redirects;
 pub use pages::{archive_proof, release_proof};
 mod delivery;
+mod delivery_packet;
 pub use delivery::record_local;
 mod discussion;
 mod distribution;
