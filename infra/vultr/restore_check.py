@@ -60,6 +60,7 @@ OPTIONAL = (
     "media_owners",
     "version_actors",
     "live_assets",
+    "wp_static_responses",
 )
 
 

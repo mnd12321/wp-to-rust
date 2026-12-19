@@ -155,6 +155,15 @@ async fn guard(State(site): State<Site>, req: Request, next: Next) -> Response {
         res.headers_mut()
             .insert(name, HeaderValue::from_static(value));
     }
+    if res
+        .headers()
+        .get("content-type")
+        .is_some_and(|h| h == "image/svg+xml")
+    {
+        res.headers_mut().insert("content-security-policy",HeaderValue::from_static("sandbox; default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"));
+        res.headers_mut()
+            .insert("x-frame-options", HeaderValue::from_static("DENY"));
+    }
     res
 }
 async fn health(State(s): State<Site>) -> Result<&'static str> {

@@ -72,6 +72,9 @@ enum Selection {
 }
 fn byte_range(header: &str, len: usize) -> Selection {
     use Selection::*;
+    if len == 0 {
+        return Selection::Unsatisfied;
+    }
     let Some((unit, range)) = header.trim().split_once('=') else {
         return Full;
     };
@@ -128,7 +131,9 @@ pub async fn get(
         .ok_or_else(Fault::not_found)?;
     let normalized: String = relative.nfc().collect();
     let fingerprint = store::digest(normalized.as_bytes());
-    let row=s.pool.get().await?.query_opt(
+    let row = {
+        let db = s.pool.get().await?;
+        let normal=db.query_opt(
   "WITH matched AS (
       SELECT object_key,mime,0 AS priority,NULL::bigint AS asset FROM wp_image_routes WHERE path_hash=$2
       UNION ALL SELECT object_key,'video/mp4',0,NULL::bigint FROM video_files WHERE path=ANY($1)
@@ -137,9 +142,16 @@ pub async fn get(
       UNION ALL SELECT digest||'-thumb','image/webp',array_position($1::text[],thumb),id FROM media
         WHERE NOT wp_source AND thumb=ANY($1)
       UNION ALL SELECT digest||'-full',mime,array_position($1::text[],path),media_id FROM media_variants WHERE path=ANY($1)
-   ) SELECT m.object_key,m.mime,o.sha256,o.byte_count,w.object_key IS NOT NULL,CASE WHEN m.asset IS NOT NULL AND NOT EXISTS(SELECT FROM live_assets WHERE media_id=m.asset) AND NOT EXISTS(SELECT FROM media WHERE id=m.asset AND wp_source) THEN m.asset END FROM matched m
+   ) SELECT m.object_key,m.mime,o.sha256,o.byte_count,w.object_key IS NOT NULL,CASE WHEN m.asset IS NOT NULL AND NOT EXISTS(SELECT FROM live_assets WHERE media_id=m.asset) AND NOT EXISTS(SELECT FROM media WHERE id=m.asset AND wp_source) THEN m.asset END,NULL::bytea FROM matched m
      LEFT JOIN media_objects o USING(object_key) LEFT JOIN wp_offloaded w USING(object_key) ORDER BY priority LIMIT 1",
-  &[&paths,&fingerprint]).await?.ok_or_else(Fault::not_found)?;
+  &[&paths,&fingerprint]).await?;
+        if let Some(ordinary) = normal {
+            ordinary
+        } else {
+            db.query_opt("SELECT NULL::text,mime,sha256,octet_length(content)::bigint,false,NULL::bigint,content
+             FROM wp_static_responses WHERE path_hash=$1",&[&fingerprint]).await?.ok_or_else(Fault::not_found)?
+        }
+    };
     if let Some(id) = row.get::<_, Option<i64>>(5) {
         let actor = crate::staff::identity(&s, &headers)
             .await
@@ -163,6 +175,7 @@ pub async fn get(
         mime,
         "image/jpeg"
             | "image/png"
+            | "image/svg+xml"
             | "image/webp"
             | "image/gif"
             | "image/avif"
@@ -213,7 +226,20 @@ pub async fn get(
     .await
     .map_err(|_| store::unavailable())?
     .map_err(|_| store::unavailable())?;
-    let bytes = store::read_verified(row.get(0), len, hash, row.get(4)).await?;
+    let bytes = if let Some(icon) = row.get::<_, Option<Vec<u8>>>(6) {
+        if icon.len() as i64 != len
+            || store::digest(&icon) != hash
+            || !matches!((mime, len), ("image/svg+xml", 1..=8192) | ("image/png", 0))
+        {
+            return Err(store::unavailable());
+        }
+        icon
+    } else {
+        if mime == "image/svg+xml" || len <= 0 {
+            return Err(store::unavailable());
+        }
+        store::read_verified(row.get(0), len, hash, row.get(4)).await?
+    };
     let bytes = axum::body::Bytes::from_owner(LeasedBytes(bytes, permit));
     let builder = builder
         .header(CONTENT_TYPE, mime)
