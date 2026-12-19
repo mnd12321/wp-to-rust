@@ -203,11 +203,14 @@ pub(crate) async fn route(s: &Site, mut req: Request, next: Next) -> Result<Resp
             | "/desk/comments"
             | "/api/review"
             | "/desk/review"
+            | "/api/delivery"
+            | "/desk/delivery"
             | "/api/distribution"
             | "/desk/distribution"
             | "/api/automation"
             | "/desk/automation"
     ) || path.starts_with("/api/comments/")
+        || path.starts_with("/api/delivery/")
         || path.starts_with("/api/distribution/")
         || path.starts_with("/api/automation/")
         || path.starts_with("/api/review/"))

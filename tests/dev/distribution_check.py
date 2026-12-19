@@ -80,6 +80,7 @@ def main():
     assert orig[guid].findtext("{*}encoded").count("<img ") == 2
     assert orig[guid].findtext("description").startswith("사진 설명 &amp; 출처 보존할")
     assert orig[guid].findtext("description").endswith("Read more</a></p>")
+    assert f'href="https://econmingle.com{article}#more-{aid}"' in orig[guid].findtext("description")
     [atom] = [
         node
         for node in ET.fromstring(get("/feed/atom/")[0]).findall("{*}entry")

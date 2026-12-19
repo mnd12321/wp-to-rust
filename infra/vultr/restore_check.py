@@ -76,6 +76,11 @@ OPTIONAL = (
     "automation_results",
     "publisher_identity",
     "distribution_changes",
+    "delivery_changes",
+    "delivery_jobs",
+    "delivery_intents",
+    "delivery_attempts",
+    "delivery_retries",
 )
 
 

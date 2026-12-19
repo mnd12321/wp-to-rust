@@ -172,8 +172,14 @@ async fn event(tx: &Transaction<'_>, id: i64, rev: i32, action: &str) -> Result<
     Ok(())
 }
 async fn apply_live(tx: &Transaction<'_>, id: i64, rev: i32, path: &str) -> Result<()> {
+    let mut targets = crate::delivery::Targets::default();
+    targets.article(tx, id, true).await?;
+    targets.maps(tx).await?;
     claim(tx, id, path, true).await?;
     tx.execute("UPDATE articles SET live=$2,live_path=$3,planned=NULL,due=NULL,retry_at=NULL,permission_hold=false,published_at=coalesce(published_at,now()),changed_at=now() WHERE id=$1",&[&id,&rev,&path]).await?;
+    targets.article(tx, id, true).await?;
+    targets.maps(tx).await?;
+    targets.store(tx, "published", id, rev).await?;
     event(tx, id, rev, "published").await
 }
 pub(crate) async fn check_refs(tx: &Transaction<'_>, id: i64, doc: &Document) -> Result<()> {
@@ -362,6 +368,12 @@ pub(crate) async fn save(
             .await?;
         }
         "unpublish" | "trash" | "restore" => {
+            if live {
+                let mut targets = crate::delivery::Targets::default();
+                targets.article(&tx, id, true).await?;
+                targets.maps(&tx).await?;
+                targets.store(&tx, "withdrawn", id, rev).await?;
+            }
             tx.execute("UPDATE articles SET live=NULL,planned=NULL,due=NULL,retry_at=NULL,permission_hold=false,in_trash=$2 WHERE id=$1",&[&id,&(action=="trash")]).await?;
         }
         "cancel" => {

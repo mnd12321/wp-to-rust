@@ -63,7 +63,7 @@ export default function Distribution(){
  useEffect(()=>{if(data?.total!=null&&page>1&&!data.items.length)go(page-1)},[data,page]);
  return <><Header section="posts"/><main className="frame job-list feed-list">
    <a href="/desk" className="job-back"><ArrowLeft/>글 관리</a>
-   <div className="page-title"><h1>피드 관리</h1><span className="stretch"/><Icon label="목록 새로고침" onClick={refresh}><RefreshCw/></Icon></div>
+   <div className="page-title"><h1>피드 관리</h1><span className="stretch"/><a href="/desk/delivery" className="link">발행 알림</a><Icon label="목록 새로고침" onClick={refresh}><RefreshCw/></Icon></div>
    <p>발행본을 기준으로 표시합니다. 변경은 비공개 시험 피드에만 적용됩니다.</p>
    <div className="feed-tools">
     <select aria-label="송출 필터" value={filter} onChange={e=>{set(e.target.value);go(1);toast("")}}>

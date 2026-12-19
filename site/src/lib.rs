@@ -5,6 +5,8 @@ mod draft_blocks;
 pub use channels::Channels;
 pub mod db;
 pub use pages::{archive_proof, release_proof};
+mod delivery;
+pub use delivery::record_local;
 mod discussion;
 mod distribution;
 pub mod domain;
@@ -301,6 +303,11 @@ pub fn app(pool: Pool) -> Router {
             "/api/automation/{id}",
             get(automation_review::detail)
                 .merge(post(automation_review::resolve).layer(DefaultBodyLimit::max(1024))),
+        )
+        .route("/api/delivery", get(delivery::list))
+        .route(
+            "/api/delivery/{id}",
+            post(delivery::retry).layer(DefaultBodyLimit::max(1024)),
         )
         .route("/api/distribution", get(distribution::list))
         .route(

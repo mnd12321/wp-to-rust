@@ -269,7 +269,7 @@ pub async fn moderate(
     actor.log(&tx, "moderation", id).await?;
     let row = tx
         .query_opt(
-            "SELECT status,previous,version FROM reader_comments WHERE id=$1 FOR UPDATE",
+            "SELECT status,previous,version,article_id FROM reader_comments WHERE id=$1 FOR UPDATE",
             &[&id],
         )
         .await?
@@ -285,11 +285,20 @@ pub async fn moderate(
         ("spam" | "trash", "restore") => (row.get::<_, &str>(1), None),
         _ => return Err("변경할 수 없는 상태입니다.".into()),
     };
+    let mut targets = crate::delivery::Targets::default();
+    let article: i64 = row.get(3);
+    if before == "approved" {
+        targets.article(&tx, article, false).await?;
+    }
     tx.execute(
         "UPDATE reader_comments SET status=$2,previous=$3,version=version+1 WHERE id=$1",
         &[&id, &change.0, &change.1],
     )
     .await?;
+    if change.0 == "approved" {
+        targets.article(&tx, article, false).await?;
+    }
+    targets.store(&tx, "comment", id, cmd.version + 1).await?;
     tx.execute(
         "INSERT INTO comment_actions(comment_id,version,old_status,new_status) VALUES($1,$2,$3,$4)",
         &[&id, &(cmd.version + 1), &before, &change.0],

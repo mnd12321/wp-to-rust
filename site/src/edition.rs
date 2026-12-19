@@ -368,30 +368,38 @@ pub fn related(stories: &[Story], photos: &Photos, amp: bool, first: bool) -> St
     result.push_str("</aside>");
     result
 }
+pub(crate) fn tag_address(t: &str, slugs: &HashMap<String, String>) -> Option<String> {
+    let slug = slugs.get(t).cloned().unwrap_or_else(|| {
+        utf8_percent_encode(t, SEGMENT)
+            .to_string()
+            .replace('-', "%2D")
+            .replace("%20", "-")
+    });
+    let lower = slug.to_ascii_lowercase();
+    if slug.is_empty()
+        || slug == "."
+        || slug == ".."
+        || ["%2f", "%5c", "%00"].iter().any(|s| lower.contains(s))
+    {
+        None
+    } else {
+        Some(slug)
+    }
+}
 pub fn tag_links(tags: &[String], context: &Context) -> String {
     let mut out = String::new();
     for t in tags {
-        let slug = context.tags.get(t).cloned().unwrap_or_else(|| {
-            utf8_percent_encode(t, SEGMENT)
-                .to_string()
-                .replace('-', "%2D")
-                .replace("%20", "-")
-        });
-        if slug.is_empty()
-            || slug == "."
-            || slug == ".."
-            || slug.to_ascii_lowercase().contains("%2f")
-        {
-            write!(out, "<span>#{}</span>", e(t)).unwrap()
-        } else {
-            write!(
-                out,
-                r#"<a href="/tag/{}/" rel="tag">#{}</a>"#,
-                e(&slug),
-                e(t)
-            )
-            .unwrap()
-        }
+        let Some(slug) = tag_address(t, &context.tags) else {
+            write!(out, "<span>#{}</span>", e(t)).unwrap();
+            continue;
+        };
+        write!(
+            out,
+            r#"<a href="/tag/{}/" rel="tag">#{}</a>"#,
+            e(&slug),
+            e(t)
+        )
+        .unwrap()
     }
     if out.is_empty() {
         out

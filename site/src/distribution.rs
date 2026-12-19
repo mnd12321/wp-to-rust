@@ -144,6 +144,9 @@ pub(crate) async fn change(
     }
     let next = rule.version.checked_add(1).ok_or_else(Fault::conflict)?;
     tx.execute("INSERT INTO distribution_changes(article_id,version,live,actor,mode,headline) VALUES($1,$2,$3,$4::text::uuid,$5,$6)",&[&id,&next,&rule.live,&actor.account,&rule.mode,&headline]).await?;
+    let mut targets = crate::delivery::Targets::default();
+    targets.article(&tx, id, false).await?;
+    targets.store(&tx, "feed", id, next).await?;
     actor.log(&tx, "feed_rule", id).await?;
     let response = view(&tx, id).await?;
     tx.commit().await?;

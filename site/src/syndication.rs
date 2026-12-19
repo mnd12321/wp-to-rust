@@ -125,6 +125,7 @@ fn excerpt(s: &Story, photo: Option<&Photo>, url: &str) -> String {
         return summary;
     }
     let title = e(&headline(&s.doc.title));
+    let url = format!("{url}#more-{}", s.id);
     format!(
         r#"{summary} ... <p class="read-more-container"><a title="{title}" class="read-more button" href="{url}" aria-label="{title}에 대해 더 자세히 알아보세요">Read more</a></p>"#
     )

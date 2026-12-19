@@ -123,7 +123,14 @@ def run():
         for msg in check("GET", f"/api/reader/comments?article={FIRST}")["items"]
     )
     item = next(i for i in q["items"] if not i["suspect"])
+    assert t.sql("SELECT count(*) FROM delivery_changes WHERE cause='comment'") == "0"
     yes = change(item, "approve")
+    destinations = t.sql(f"""SELECT j.endpoint||' '||j.path FROM delivery_changes c
+        JOIN delivery_intents i ON i.change_id=c.id JOIN delivery_jobs j ON j.id=i.job_id
+        WHERE c.cause='comment' AND subject={int(item['id'])}""").splitlines()
+    assert {"purge " + path, "purge " + path + "feed/atom/", "purge /comments/feed/",
+            "purge " + path + "comment-page-2/"} <= set(destinations)
+    assert all(j.startswith("purge ") for j in destinations)
     change(item, "approve", 409)
     assert "가" * 100 in check("GET", path).decode()
     spam = change(yes, "spam")

@@ -16,6 +16,18 @@ from target import Target, TransferError
 from ingest import Record, commit, stage, load_media, apply
 
 
+def legacy_media(target, article_path):
+    current = check("GET", "/api/media/783")
+    payload = {key: current[key] for key in ("version", "caption", "description", "credit")}
+    updated = check("PUT", "/api/media/783", dict(payload, alt="옛 사진 변경"))
+    paths = target.sql(f"""SELECT j.path FROM delivery_jobs j JOIN delivery_intents i ON j.id=i.job_id
+        JOIN delivery_changes c ON c.id=i.change_id WHERE c.cause='media' AND c.subject=783
+        AND c.revision={int(updated['version'])} AND j.endpoint='purge'""").splitlines()
+    assert article_path in paths and article_path + "?amp=1" in paths
+    # The other published story removed this photo. Equal bytes are not shared metadata.
+    assert "/car/evidence/" not in paths
+
+
 def run():
     target = Target("disposable")
     a = png(128)
@@ -181,6 +193,7 @@ def run():
     revised["blocks"] = [dict(kind="paragraph", html="교체한 문단")]
     check("POST", "/api/articles", req(revised, "publish", saved))
     assert current() == [old.path]
+    legacy_media(target, post["livePath"])
     print("Sitemap import rejects mismatches and preserves original order until media changes OK")
     print(
         "Verified historical URLs, NFC/NFD, immutable bytes, separate owners, reimport and rollback OK"

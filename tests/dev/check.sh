@@ -55,6 +55,7 @@ from http_check import check
 assert check('GET','/api/articles')['items'][0]['mediaHold']
 PY
 docker_check exec -T site mv "/media/$key.recover" "/media/$key"
+[[ $(psql_check -c "SELECT count(*) FROM delivery_changes WHERE cause='published' AND revision IN (10,11,12)") == 0 ]]
 psql_check -c "UPDATE articles SET retry_at=now()-interval '1 second' WHERE planned=11"
 echo 'Media outage 503, metadata 304 and scheduled hold OK'
 for n in {1..40}; do
@@ -66,6 +67,7 @@ done
 curl -fsS --noproxy '*' http://127.0.0.1:4281/economy/updated/ | grep '바뀐 원고' >/dev/null
 [[ $(psql_check -c "SELECT count(*) FROM articles WHERE head=12 AND live=11 AND planned IS NULL AND retry_at IS NULL") == 1 ]]
 [[ $(psql_check -c "SELECT count(*) FROM events WHERE action='published' AND rev=2") == 1 ]]
+[[ $(psql_check -c "SELECT count(*) FROM delivery_changes WHERE cause='published' AND revision=11") == 1 ]]
 echo 'Restart recovery, pinned scheduled version and single event OK'
 python3 tests/dev/legacy_check.py
 python3 tests/dev/vault_check.py
@@ -89,5 +91,7 @@ python3 tests/dev/automation_check.py
 if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/automation.mjs;fi
 python3 tests/dev/distribution_check.py
 if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/distribution.mjs;fi
+python3 tests/dev/delivery_check.py
+if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/delivery.mjs;fi
 python3 tests/dev/staff_check.py
 if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/staff.mjs;fi

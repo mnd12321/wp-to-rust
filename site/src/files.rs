@@ -116,6 +116,19 @@ pub async fn edit(
     if updated != 1 {
         return Err(Fault::conflict());
     }
+    let mut targets = crate::delivery::Targets::default();
+    for row in tx
+        .query(
+            "SELECT a.id FROM versions v JOIN articles a ON (v.article_id,v.rev)=(a.id,a.live)
+             WHERE NOT a.in_trash AND a.published_at<=statement_timestamp()
+               AND sitemap_assets(v.doc) @> ARRAY[$1::bigint] ORDER BY a.id",
+            &[&id],
+        )
+        .await?
+    {
+        targets.article(&tx, row.get(0), false).await?;
+    }
+    targets.store(&tx, "media", id, d.version + 1).await?;
     let row = tx
         .query_one("SELECT CASE WHEN $2::text IS NULL OR EXISTS(SELECT FROM media_owners WHERE media_id=media_rows.id AND account=$2::text::uuid) THEN item ELSE item || jsonb_build_object('readOnly',true) END FROM media_rows WHERE id=$1", &[&id,&actor.scope()])
         .await?;

@@ -92,6 +92,19 @@ async fn main() {
             }
         }
     });
+    for endpoint in ["purge", "indexnow"] {
+        let jobs = pool.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(Duration::from_secs(1));
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                every.tick().await;
+                if econmingle::record_local(&jobs, endpoint).await.is_err() {
+                    eprintln!("local change queue deferred");
+                }
+            }
+        });
+    }
     let listener = tokio::net::TcpListener::bind("0.0.0.0:4280")
         .await
         .expect("listen");
