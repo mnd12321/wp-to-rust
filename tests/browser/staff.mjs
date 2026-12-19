@@ -110,10 +110,13 @@ try{
   const editor=await user("desk","editor");
   const restricted=await user("limited","editor",true);
   for(const p of [writer,helper,restricted]){
+    await p.request("/api/review",403);
+    await p.request("/api/review/1",403,"POST",{action:"verify"});
     await p.request("/api/comments",403);
     await p.request("/api/comments/1",403,"POST",{action:"approve",version:1});
     assert.equal((await p.request("/api/articles")).total,0);
   }
+  await editor.request("/api/review");
   await editor.request("/api/comments");
   const upload=await writer.page.evaluate(async key=>{
     const canvas=document.createElement("canvas");canvas.width=256;canvas.height=123;

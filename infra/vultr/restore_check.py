@@ -61,6 +61,8 @@ OPTIONAL = (
     "version_actors",
     "live_assets",
     "wp_static_responses",
+    "wp_review_issues",
+    "review_actions",
 )
 
 

@@ -3,7 +3,7 @@
 [공통 지침](AGENTS.md)을 따른다. 필요한 항목만 읽는다.
 
 - [실행과 테스트](docs/guide/development.md) · [Rust](site/src) · [편집기](site/ui) · [인증과 권한](docs/guide/staff.md)
-- [기사·발행·검색](docs/guide/editorial.md) · [이미지 이관](docs/guide/images.md) · [일괄 이관과 복원](docs/guide/import.md)
+- [기사·발행·검색](docs/guide/editorial.md) · [이미지 이관](docs/guide/images.md) · [일괄 이관과 복원](docs/guide/import.md) · [검수함](docs/guide/review.md)
 - [사이트맵·피드·안내](docs/guide/discovery.md) · [댓글](docs/guide/discussion.md) · [공개 검색·분석·광고](docs/guide/channels.md)
 - [전환 계획과 검수](docs/guide/plan.md) · 소유자 환경의 `docs/local-index.md`
 

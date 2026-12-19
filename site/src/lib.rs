@@ -11,6 +11,7 @@ mod info;
 pub mod media;
 mod pages;
 pub mod render;
+mod review;
 pub mod search;
 mod session;
 mod sitemap;
@@ -236,6 +237,11 @@ pub fn app(pool: Pool) -> Router {
             }),
         )
         .route("/comments/{id}", get(discussion::jump))
+        .route("/api/review", get(review::queue))
+        .route(
+            "/api/review/{id}",
+            post(review::record).layer(DefaultBodyLimit::max(8192)),
+        )
         .route("/api/comments", get(discussion::queue))
         .route(
             "/api/comments/{id}",

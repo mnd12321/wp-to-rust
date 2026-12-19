@@ -1,6 +1,7 @@
 import React from "react";
 import {createRoot} from "react-dom/client";
 import Posts from "./posts.jsx";
+import Inspection from "./inspection.jsx";
 import Discussions from "./discussions.jsx";
 import {Library} from "./library.jsx";
 import EditorPage from "./editor.jsx";
@@ -10,6 +11,7 @@ import "@wordpress/components/build-style/style.css";
 import "@wordpress/block-editor/build-style/style.css";
 import "./desk.css";
 import "./writing.css";
+import "./inspection.css";
 
 const root=createRoot(document.getElementById("editor"));
 const path=location.pathname.replace(/\/$/,"");
@@ -34,8 +36,8 @@ async function boot(){
       channel.onmessage=e=>{if(!member.signingOut&&e.data==="signed-out"){clearDrafts();signIn(true)}};
     }
  }
- const heading=edit?"글 편집":path==="/desk/new"?"새 글 쓰기":path==="/desk/media"?"미디어":path==="/desk/comments"?"댓글 관리":"글 관리";
+ const heading=edit?"글 편집":path==="/desk/new"?"새 글 쓰기":path==="/desk/media"?"미디어":path==="/desk/comments"?"댓글 관리":path==="/desk/review"?"이관 검수":"글 관리";
  document.title=heading+" ‹ 이콘밍글 편집실";
- root.render(path==="/desk/comments"?<Discussions/>:path==="/desk/media"?<Library/>:edit||path==="/desk/new"?<EditorPage id={edit?.[1]}/>:<Posts/>);
+ root.render(path==="/desk/review"?<Inspection/>:path==="/desk/comments"?<Discussions/>:path==="/desk/media"?<Library/>:edit||path==="/desk/new"?<EditorPage id={edit?.[1]}/>:<Posts/>);
 }
 boot();

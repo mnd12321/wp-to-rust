@@ -192,9 +192,12 @@ pub(crate) async fn route(s: &Site, mut req: Request, next: Next) -> Result<Resp
     {
         return Err(login_required());
     }
-    let restricted =
-        (path == "/api/comments" || path.starts_with("/api/comments/") || path == "/desk/comments")
-            && !actor.moderation();
+    let restricted = (matches!(
+        path.trim_end_matches('/'),
+        "/api/comments" | "/desk/comments" | "/api/review" | "/desk/review"
+    ) || path.starts_with("/api/comments/")
+        || path.starts_with("/api/review/"))
+        && !actor.moderation();
     let key = actor.account.clone();
     let result = if restricted {
         denied().into_response()
