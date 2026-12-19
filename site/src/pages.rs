@@ -47,6 +47,8 @@ fn profile(row: tokio_postgres::Row) -> Profile {
         byline: row.get("byline"),
         summary: row.get("summary"),
         desk: row.get("desk"),
+        page_title: row.get("page_title"),
+        description: row.get("description"),
     }
 }
 
@@ -164,6 +166,7 @@ async fn listing(
     db: &Client,
     path: &str,
     params: &Params,
+    amp: bool,
     channels: Option<&Channels>,
 ) -> Result<Response> {
     let mut parts: Vec<_> = path.split('/').filter(|v| !v.is_empty()).collect();
@@ -239,7 +242,11 @@ async fn listing(
         format!("/{}/", parts.join("/"))
     };
     if !path.ends_with('/') {
-        return moved(&link(&base, page, q));
+        let mut location = link(&base, page, q);
+        if amp {
+            location.push_str(if q.is_empty() { "?amp=1" } else { "&amp=1" });
+        }
+        return moved(&location);
     }
     let byline = writer.as_ref().map_or("", |p| p.byline.as_str());
     let rows=db.query("WITH hits AS (
@@ -275,6 +282,8 @@ async fn listing(
         &stories,
         &pics,
         Collection {
+            amp,
+            here: &link(&base, page, q),
             title: &title,
             cat,
             query: q,
@@ -370,7 +379,13 @@ pub async fn view(State(s): State<Site>, uri: Uri) -> Result<Response> {
         }
         return Ok(missing(false));
     }
-    listing(&db, path, &params, None).await
+    if no_amp != plain {
+        let base = format!("{no_amp}/");
+        let original = link(&base, 1, params.get("s").map_or("", String::as_str));
+        let sep = if original.contains('?') { "&" } else { "?" };
+        return moved(&format!("{original}{sep}amp=1"));
+    }
+    listing(&db, path, &params, amp, None).await
 }
 
 async fn as_html(page: Response) -> Result<String> {
@@ -412,7 +427,16 @@ pub async fn release_proof(pool: &deadpool_postgres::Pool) -> Result<serde_json:
         ("tag", &format!("/tag/{subject}/"), &empty),
         ("search", "/", &query),
     ] {
-        result[name] = as_html(listing(&db, route, params, Some(&config)).await?)
+        result[name] = as_html(listing(&db, route, params, false, Some(&config)).await?)
+            .await?
+            .into();
+    }
+    for (name, path) in [
+        ("ampHome", "/"),
+        ("ampAuthor", author.as_str()),
+        ("ampTag", &format!("/tag/{subject}/")),
+    ] {
+        result[name] = as_html(listing(&db, path, &empty, true, Some(&config)).await?)
             .await?
             .into();
     }

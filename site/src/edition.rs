@@ -24,6 +24,8 @@ pub struct Profile {
     pub byline: String,
     pub summary: String,
     pub desk: String,
+    pub page_title: String,
+    pub description: String,
 }
 #[derive(Default)]
 pub struct Context {
@@ -186,6 +188,8 @@ fn card(story: &Story, photos: &Photos, kind: &str, amp: bool, priority: bool) -
 }
 
 pub struct Collection<'a> {
+    pub amp: bool,
+    pub here: &'a str,
     pub title: &'a str,
     pub cat: &'a str,
     pub query: &'a str,
@@ -201,10 +205,22 @@ pub fn listing(
     view: Collection<'_>,
     channels: Option<&Channels>,
 ) -> String {
+    let amp = view.amp;
     let home = view.page == 1 && view.base == "/" && view.query.is_empty();
     let mut html = String::new();
     let mut title = format!("{} - 이콘밍글", view.title);
     let mut head = String::new();
+    let here = e(view.here);
+    if !amp {
+        let sep = if view.query.is_empty() { "?" } else { "&amp;" };
+        write!(
+            head,
+            r#"<link rel="amphtml" href="{ORIGIN}{here}{sep}amp=1">"#
+        )
+        .unwrap();
+    } else if !home && (view.profile.is_none() || !view.query.is_empty()) {
+        write!(head, r#"<link rel="canonical" href="{ORIGIN}{here}">"#).unwrap();
+    }
     if home {
         title = "이콘밍글 - 다양한 경제 정보와 뉴스가 모여 있는 이콘밍글".into();
         let desc = "다양한 경제 정보와 뉴스가 모여 있는 이콘밍글";
@@ -222,7 +238,15 @@ pub fn listing(
             if view.page > 1 {
                 write!(location, "page/{}/", view.page).unwrap()
             }
-            write!(head, r#"<link rel="canonical" href="{location}">"#).unwrap();
+            if view.page == 1 && !p.page_title.is_empty() {
+                title = p.page_title.clone();
+            }
+            write!(head,r#"<link rel="canonical" href="{location}"><meta property="og:type" content="profile"><meta property="og:url" content="{location}"><meta property="og:title" content="{}"><meta property="og:site_name" content="이콘밍글">"#,e(&title)).unwrap();
+            if !p.description.is_empty() {
+                let desc = e(&p.description);
+                write!(head,r#"<meta name="description" content="{desc}"><meta property="og:description" content="{desc}">"#).unwrap();
+            }
+            head.push_str(&crate::search::image_tags(&crate::search::brand_image()));
             head.push_str(&json_ld(&json!({"@context":"https://schema.org","@type":"ProfilePage","url":location,
         "mainEntity":{"@type":"Person","name":p.byline,"url":format!("{ORIGIN}{}",p.path),"description":p.summary}})));
             write!(
@@ -245,9 +269,9 @@ pub fn listing(
         html.push_str("</section>")
     } else if home && stories.len() >= 4 {
         let split = stories.len().min(5);
-        write!(html,r#"<div class="front">{}<section class="highlights"><h2 class="heading">주요 기사</h2>"#,card(&stories[0],photos,"lead",false,true)).unwrap();
+        write!(html,r#"<div class="front">{}<section class="highlights"><h2 class="heading">주요 기사</h2>"#,card(&stories[0],photos,"lead",amp,true)).unwrap();
         for s in &stories[1..split] {
-            html.push_str(&card(s, photos, "mini", false, false))
+            html.push_str(&card(s, photos, "mini", amp, false))
         }
         html.push_str("</section></div>");
         if stories.len() > split {
@@ -255,11 +279,11 @@ pub fn listing(
                 r#"<section class="latest"><h2 class="heading">최신 기사</h2><div class="tiles">"#,
             );
             for s in stories[split..].iter().take(3) {
-                html.push_str(&card(s, photos, "tile", false, false))
+                html.push_str(&card(s, photos, "tile", amp, false))
             }
             html.push_str("</div>");
             for s in stories[split..].iter().skip(3) {
-                html.push_str(&card(s, photos, "row", false, false))
+                html.push_str(&card(s, photos, "row", amp, false))
             }
             html.push_str("</section>");
         }
@@ -269,7 +293,7 @@ pub fn listing(
             html.push_str(r#"<h2 class="heading">최신 기사</h2>"#)
         }
         for (i, s) in stories.iter().enumerate() {
-            html.push_str(&card(s, photos, "row", false, i == 0))
+            html.push_str(&card(s, photos, "row", amp, i == 0))
         }
         html.push_str("</div>");
     }
@@ -302,6 +326,7 @@ pub fn listing(
         &html,
         Layout {
             home,
+            amp,
             active,
             channels,
             indexable: view.profile.is_some() && view.query.is_empty(),

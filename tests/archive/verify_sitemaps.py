@@ -115,7 +115,7 @@ def main():
     print(f"GET XML median {median(offsets)}ms, max {max(offsets)}ms")
     authors = list(fetch("/author-sitemap.xml", port))
     published = {item.findtext("{*}loc") for item in XML.parse(SAVED / "author-sitemap.xml").getroot()}
-    assert len(authors) == (6 if full else 3)
+    assert len(authors) == (11 if full else 3)
     assert {item.findtext("{*}loc") for item in authors} <= published
     assert max(item.findtext("{*}lastmod") for item in authors) == links[ORIGIN + "/author-sitemap.xml"]
     print(len(authors), "verified author addresses OK")

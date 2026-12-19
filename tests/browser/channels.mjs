@@ -12,12 +12,14 @@ const reader = await readFile(new URL("../../site/src/reader.js",import.meta.url
 const chunks=[];
 for await (const block of process.stdin) chunks.push(block);
 const proof=JSON.parse(Buffer.concat(chunks).toString());
-const result=amp.validateString(proof.amp);
+for (const type of ["amp","ampHome","ampAuthor","ampTag"]) {
+const result=amp.validateString(proof[type]);
 if(result.status!=="PASS"){
-  console.error("AMP",result.errors.slice(0,8).map(({code,line,col})=>({code,line,col})));
+  console.error(type,result.errors.slice(0,8).map(({code,line,col})=>({code,line,col})));
   process.exit(1);
 }
-console.log("AMP publisher tags validated offline");
+}
+console.log("Article, home, author and tag AMP validated offline");
 const browser=await chromium.launch({channel:"chrome",headless:true,args:[
   "--disable-background-networking","--host-resolver-rules=MAP * ~NOTFOUND",
 ]});

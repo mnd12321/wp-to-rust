@@ -3,6 +3,7 @@
 import argparse
 from collections import defaultdict
 import gzip
+from hashlib import sha256
 from html import unescape
 from html.parser import HTMLParser
 import json
@@ -85,6 +86,64 @@ def authors(names):
     mapped = {n: next(iter(v)) for n, v in found.items()}
     if len(set(mapped.values())) != len(mapped):
         raise TransferError("Ambiguous profile URL")
+    confirmed = DEV / "archive/confirmed-authors.json"
+    if confirmed.is_file():
+        from channels import Page
+
+        records = json.loads(confirmed.read_text())
+        if (
+            len(records) != len(paths)
+            or {ROOT + v["path"] for v in records} != paths
+            or len(records) != len({v["byline"] for v in records})
+        ):
+            raise TransferError("Profile snapshot and author sitemap disagree")
+        result = []
+        for r in records:
+            label, path = r["byline"], r["path"]
+            if label not in names:
+                continue
+            if (
+                mapped.get(label, path) != path
+                or not label
+                or len(label) > 80
+                or "@" in label
+                or not AUTHOR.fullmatch(path)
+            ):
+                raise TransferError("Inconsistent public byline")
+            page = Page(
+                confirmed.parent / "public" / ("author-" + sha256(path.encode()).hexdigest() + ".html")
+            )
+            canonical = [k.get("href") for k in page.lookup("link", "rel", "canonical")]
+            title = re.search(r"<title>([^<]+)</title>", page.source)
+            bio = re.search(
+                r'class="[^"]*dynamic-author-description[^"]*"[^>]*>([^<>]*)</div>', page.source, re.S
+            )
+            description = page.lookup("meta", "name", "description")
+            if (
+                canonical != [ROOT + path]
+                or not title
+                or label not in unescape(title[1])
+                or not bio
+                or len(description) > 1
+            ):
+                raise TransferError("Unverified author page")
+            summary = unescape(bio[1]).strip()
+            desc = description[0]["content"] if description else ""
+            if any("@" in v or len(v) > 2000 for v in (summary, desc)):
+                raise TransferError("Profile requires manual review")
+            result.append(
+                dict(
+                    kind="author",
+                    byline=label,
+                    path=path,
+                    summary=summary,
+                    title=unescape(title[1]),
+                    description=desc,
+                )
+            )
+        if len(result) != len(names):
+            raise TransferError("Missing published profiles")
+        return result
     # Only use the biography on the exact profile page. Never synthesize another byline or photo.
     page = (HTTP / "author.body").read_text()
     summaries = {}

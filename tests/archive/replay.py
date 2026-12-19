@@ -98,8 +98,7 @@ def populate():
         f"Public projection and search index committed locally in {monotonic() - start:.1f}s", flush=True
     )
     directory, stats = build(False)
-    # Deliberately missing bylines remain missing in this test. The production importer rejects them.
-    assert stats["unconfirmed"] == 5 and stats["authors"] == 6
+    assert stats["unconfirmed"] == 0 and stats["authors"] == 11 and stats["biographies"] == 9
     assert apply(target, "directory.sql", directory) == len(directory)
     assert apply(target, "directory.sql", directory) == 0
     checks = target.sql("""

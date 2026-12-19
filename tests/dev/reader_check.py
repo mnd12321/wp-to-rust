@@ -150,6 +150,22 @@ def synthetic():
         found = check("GET", "/api/articles?q=" + quote(tag) + "&status=published")
         assert found["total"] == 12 and found["items"][0]["title"] == "발행 후 편집중"
     start = home(4281)
+    for route in (
+        "/",
+        "/category/finance/",
+        "/tag/existing-2020/",
+        "/author/check-beat/",
+        "/?s=" + quote("고용시장"),
+    ):
+        normal = page(route)
+        alt = normal.one("link", rel="amphtml")["href"]
+        assert alt.startswith("https://econmingle.com/") and alt.endswith("amp=1")
+        mobile = page(alt.removeprefix("https://econmingle.com"))
+        assert not mobile.all("link", rel="amphtml") and not mobile.all("img") and mobile.all("amp-img")
+        assert mobile.stories() == normal.stories()
+        assert mobile.one("link", rel="canonical")["href"] == alt.removesuffix("?amp=1").removesuffix(
+            "&amp=1"
+        )
     assert start.stories() == [p["livePath"] for p in published[::-1][:10]]
     for href in [
         "/category/finance/",
