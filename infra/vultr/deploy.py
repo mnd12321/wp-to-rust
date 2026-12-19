@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import io
 import os
+import re
 import shlex
 import subprocess
 import tarfile
@@ -17,7 +18,7 @@ INPUTS = {
     "site/migrations": "001_editor.sql 002_views.sql 003_media.sql 004_archive.sql 005_integrity.sql 006_legacy_images.sql 007_reader.sql 008_sitemap.sql 009_desk.sql 010_news.sql 011_channels.sql 012_profile.sql 013_info.sql 014_video.sql 015_import.sql 016_discussion.sql 017_staff.sql 018_artifacts.sql 019_review.sql 020_figures.sql 021_inquiries.sql 022_automation.sql 023_publisher.sql 024_distribution.sql 025_delivery.sql 026_operations.sql 027_abilities.sql 028_related_stocks.sql 029_reader_fence.sql 030_redirects.sql 031_sitemap_order.sql 032_responsive.sql 033_feed_cache.sql 034_search.sql 035_delivery_packets.sql 036_search_reference.sql 037_video_schema.sql",
     "site/ops": "build.sh cargo.sh compose.sh compose.yaml pg_hba.conf pg_ident.conf migrate.sh psql.sh restart.sh",
     "site/tests": "domain.rs media.rs search.rs schema.sql visitor.rs",
-    "tests/dev": "check.sh http_check.py media_http.py legacy_check.py vault_check.py reader_check.py sitemap_check.py gallery_check.py news_check.py channel_check.py info_check.py reader_http_check.py visitor.sh video_check.py import_check.py discussion_check.py staff_check.py abilities_check.py review_check.py figures_check.py inquiries_check.py automation_check.py publisher_check.py distribution_check.py delivery_check.py operations_check.py redirects_check.py pictures_check.py settle_check.py reference_check.py",
+    "tests/dev": "check.sh http_check.py media_http.py legacy_check.py vault_check.py reader_check.py sitemap_check.py gallery_check.py news_check.py channel_check.py info_check.py reader_http_check.py visitor.sh video_check.py import_check.py discussion_check.py staff_check.py abilities_check.py review_check.py figures_check.py inquiries_check.py automation_check.py publisher_check.py distribution_check.py delivery_check.py operations_check.py redirects_check.py pictures_check.py settle_check.py reference_check.py freshness_check.py",
     "tools/transfer": "target.py approval.py catalog.py ingest.py pictures.py pictures.sql assets.sql routes.sql sitemaps.sql channels.sql info.sql videos.sql articles.sql aliases.sql comments.sql attachment_comment.sql artifacts.sql review.sql figures.sql terms.sql publisher.sql search_reference.sql video_schema.sql",
 }
 ASSETS = ["site/dist/assets/desk.css", "site/dist/assets/desk.js"]
@@ -34,6 +35,13 @@ def package(full):
             if not f.is_file() or f.resolve() != f or not 0 < f.stat().st_size < 12_000_000:
                 raise SystemExit("Invalid or missing release file: " + name)
             buf = f.read_bytes()
+            if name == "tests/dev/check.sh":
+                needed = set(re.findall(r"\btests/dev/[a-z0-9_]+\.(?:py|sh)\b", buf.decode()))
+                if needed.difference(files):
+                    raise SystemExit(
+                        "Missing disposable test in manifest: "
+                        + ", ".join(sorted(needed.difference(files)))
+                    )
             info = tarfile.TarInfo(name)
             info.size = len(buf)
             info.mode = 0o755 if name.endswith(".sh") else 0o644
