@@ -96,4 +96,5 @@ if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/delivery.mjs;fi
 python3 tests/dev/operations_check.py
 if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/operations.mjs;fi
 python3 tests/dev/staff_check.py
+python3 tests/dev/abilities_check.py
 if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/staff.mjs;fi

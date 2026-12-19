@@ -33,7 +33,7 @@ const TOO_BIG: Fault = Fault(
     StatusCode::PAYLOAD_TOO_LARGE,
     "업로드할 데이터가 너무 큽니다.",
 );
-fn header<'a>(h: &'a HeaderMap, k: &str) -> Option<&'a str> {
+pub(crate) fn header<'a>(h: &'a HeaderMap, k: &str) -> Option<&'a str> {
     let mut it = h.get_all(k).iter();
     let v = it.next()?.to_str().ok()?;
     it.next().is_none().then_some(v)
@@ -220,7 +220,7 @@ struct Draft {
     #[serde(default)]
     meta: Meta,
 }
-async fn terms(tx: &Transaction<'_>, ids: &[i64], kind: &str) -> Result<Vec<String>> {
+pub(crate) async fn terms(tx: &Transaction<'_>, ids: &[i64], kind: &str) -> Result<Vec<String>> {
     if ids.len() > 100 || ids.iter().any(|i| *i <= 0) {
         return Err(BAD);
     }

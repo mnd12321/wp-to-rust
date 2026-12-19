@@ -32,6 +32,39 @@ pub struct Story {
     pub published: DateTime<Utc>,
     pub updated: DateTime<Utc>,
 }
+// Home, archive and related cards need one image and at most the first
+// visible paragraph. Never feed this projection back into an editor or feed.
+fn card_document(mut doc: Document) -> Result<Document> {
+    let blocks = std::mem::take(&mut doc.blocks);
+    if doc.featured.is_none() {
+        doc.featured = blocks
+            .iter()
+            .filter(|b| b.kind == "image")
+            .find_map(|b| b.asset);
+    }
+    if doc.excerpt.trim().is_empty()
+        && (doc.seo_description.trim().is_empty() || doc.seo_description.contains("%excerpt%"))
+        && let Some(first) = blocks
+            .into_iter()
+            .find(|b| b.kind == "paragraph" && !text_only(&clean_html(&b.html)).trim().is_empty())
+    {
+        doc.blocks.push(first)
+    }
+    doc.prepare(false)?;
+    Ok(doc)
+}
+pub(crate) fn unpack_card(row: &Row) -> Result<Story> {
+    let doc = row
+        .try_get::<_, tokio_postgres::types::Json<Document>>("doc")?
+        .0;
+    Ok(Story {
+        id: row.get("id"),
+        path: row.get("path"),
+        doc: card_document(doc)?,
+        published: row.get("published_at"),
+        updated: row.get("updated"),
+    })
+}
 pub fn unpack(row: &Row) -> Result<Story> {
     let mut doc: Document = serde_json::from_value(row.get::<_, Value>("doc"))?;
     doc.prepare(false)?;
@@ -43,7 +76,10 @@ pub fn unpack(row: &Row) -> Result<Story> {
         updated: row.get("updated"),
     })
 }
-pub async fn photos(db: &deadpool_postgres::Client, stories: &[Story]) -> Result<Photos> {
+pub async fn photos(
+    db: &impl deadpool_postgres::GenericClient,
+    stories: &[Story],
+) -> Result<Photos> {
     let ids: Vec<i64> = stories.iter().flat_map(|s| s.doc.media_ids()).collect();
     let mut map = Photos::new();
     if ids.is_empty() {
@@ -282,6 +318,12 @@ pub(crate) fn story_body(
         }
         match b.kind.as_str() {
             "paragraph" => {
+                if let Some(chart) =
+                    crate::stock_chart::render(&inline, release && !amp && !absolute)
+                {
+                    html.push_str(&chart);
+                    continue;
+                }
                 write!(html, "<p>{inline}</p>").unwrap();
                 if slot.is_some()
                     && !text_only(&inline).trim().is_empty()
@@ -446,4 +488,35 @@ pub(crate) fn connected(
             ..Layout::default()
         },
     )
+}
+#[cfg(test)]
+mod cards {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn compact_cards_keep_the_public_text_and_picture() {
+        for seo in ["직접 설명", "%excerpt%", ""] {
+            for excerpt in ["", "설명 필드"] {
+                for featured in [None, Some(4)] {
+                    let raw:Document=serde_json::from_value(json!({
+           "title":"기사 <제목>","author":"기자","category":"car","featured":featured,"excerpt":excerpt,
+           "seoDescription":seo,"blocks":[{"kind":"paragraph","html":"<span>&nbsp;</span>"},
+           {"kind":"heading","html":"제목"},{"kind":"image","asset":8},
+           {"kind":"paragraph","html":"<script>없어짐</script>"},
+           {"kind":"paragraph","html":"<em>기사 내용</em> &amp; 후속"},
+           {"kind":"image","asset":10},{"kind":"paragraph","html":"마지막 문장"}]
+          })).unwrap();
+                    let mut full = raw.clone();
+                    full.prepare(false).unwrap();
+                    let summary = card_document(raw).unwrap();
+                    assert_eq!(description(&full), description(&summary));
+                    assert_eq!(summary.featured, featured.or(Some(8)));
+                    assert_eq!(summary.media_ids(), vec![featured.unwrap_or(8)]);
+                    assert!(summary.blocks.len() <= 1);
+                    assert_eq!(summary.author, full.author);
+                    assert_eq!(summary.title, full.title);
+                }
+            }
+        }
+    }
 }

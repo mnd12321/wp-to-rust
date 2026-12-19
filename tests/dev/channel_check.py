@@ -102,7 +102,8 @@ def verify(target, settings, port=4281):
                 if page.stories():
                     page.one("aside", **{"data-related": "true"})
             assert html.count(settings["container"]) == 2
-            assert html.count(settings["analytics"]) == 2
+            assert html.count(settings["analytics"]) == 2 + int(name=="article")
+            assert html.count("'send_to':'"+settings["analytics"]+"'") == int(name=="article")
             assert html.count("gtag('config'") == 1 and "page_view" not in html
             assert html.count("gtag('event','view_post'") == int(name == "article")
             assert html.count("cdn.taboola.com/libtrc/" + settings["publisher"] + "/loader.js") == 1

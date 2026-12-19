@@ -68,6 +68,14 @@ def main():
     amp = public(path + "?amp=1")
     assert amp[1] == "miss" and amp[0] != first[0] and public(path + "?amp=1")[1] == "hit"
     assert public("/")[1] == "miss" and public("/")[1] == "hit"
+    before = metrics()["epoch"]
+    for i in range(3):
+        working = check(
+            "POST", "/api/articles", req(dict(doc, title=f"임시 저장 {i} " + suffix), "save")
+        )
+        assert working["liveVersion"] is None
+        assert metrics()["epoch"] == before, "creating a private draft invalidated public HTML"
+        assert public(path)[1] == "hit" and public("/")[1] == "hit"
     assert public(path, Cookie="desk=simulated")[1] == "bypass"
     assert public(path + "?other=" + suffix)[1] == "bypass"
     assert public("/?s=" + suffix)[1] == "bypass"
@@ -162,6 +170,60 @@ def main():
     assert public(path)[1] == "hit"
     t.sql(f"BEGIN;UPDATE articles SET published_at=now()+interval '1 day' WHERE id={ident};ROLLBACK")
     assert metrics()["epoch"] == before and public(path)[1] == "hit"
+    # Hold each renderer between the story read and its final generation
+    # check. Parse and bind each lock the table. Force all four attempts
+    # to overlap real commits, including when a statement is already parsed.
+    fenced = metrics()["fenced"]
+    control("clear", metrics()["version"])
+    with (
+        ThreadPoolExecutor(1) as pool,
+        subprocess.Popen(
+            t.command(["site/ops/psql.sh", "-qAt"]),
+            cwd=ROOT,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        ) as barrier,
+    ):
+
+        def block():
+            barrier.stdin.write(
+                "BEGIN; SET LOCAL idle_in_transaction_session_timeout='15s'; LOCK TABLE publisher_identity IN ACCESS EXCLUSIVE MODE; SELECT 1;\n"
+            )
+            barrier.stdin.flush()
+            assert barrier.stdout.readline().strip() == "1"
+
+        try:
+            block()
+            pending = pool.submit(public, path)
+            for i in range(8):
+                for _ in range(30):
+                    if (
+                        t.sql(
+                            "SELECT count(*) FROM pg_locks WHERE relation='publisher_identity'::regclass AND NOT granted"
+                        )
+                        != "0"
+                    ):
+                        break
+                    time.sleep(0.03)
+                else:
+                    raise AssertionError("generation race did not start")
+                # Make a change to the publication timestamp at this instant.
+                barrier.stdin.write(
+                    "UPDATE articles SET published_at=published_at-interval '2 ms' WHERE id="
+                    + str(int(post["id"]))
+                    + "; COMMIT;\n"
+                )
+                if i < 7:
+                    block()
+                else:
+                    barrier.stdin.flush()
+            body, result, _ = pending.result(timeout=6)
+            assert title.encode() in body and result == "bypass"
+            assert metrics()["fenced"] == fenced + 1
+        finally:
+            barrier.communicate("", timeout=5)
+    assert public(path)[1] == "miss" and public(path)[1] == "hit"
     stats = report()
     assert 0 < stats["cache"]["bytes"] <= stats["cache"]["limit"]
     assert stats["cache"]["hits"] > 0 and stats["cache"]["misses"] > 0

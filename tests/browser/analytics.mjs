@@ -1,0 +1,87 @@
+// Run exclusively under verify_analytics.py. Throwaway profiles, loopback
+// only, synthetic headline, no local credentials or unfiltered console logs.
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+import { networkInterfaces } from "node:os";
+import { existsSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+
+assert.ok(existsSync("/.dockerenv") && process.getuid() !== 0);
+assert.ok(Object.values(networkInterfaces()).flat().every(x=>x.internal));
+const chunks=[];
+for await (const data of process.stdin) chunks.push(data);
+const input=JSON.parse(Buffer.concat(chunks));
+const browser=await chromium.launch({headless:true,args:[
+  "--disable-background-networking","--host-resolver-rules=MAP * ~NOTFOUND",
+]});
+async function inspect(name,order,mode){
+  const context=await browser.newContext({serviceWorkers:"block",locale:"ko-KR"});
+  try{
+    const page=await context.newPage();
+    const numbers=[0,0,0,0,0,0,0];
+    page.on("pageerror",()=>numbers[6]++);
+    const origin="https://econmingle.com"+(name==="home"?"/":"/economy/synthetic-feed-check/");
+    let tags=input[name];
+    if(mode==="legacy")tags=tags.replace("'send_to':'"+input.ga+"',","");
+    if(mode==="single"){
+      tags=tags.replace(/<script[^>]*src="https:\/\/www\.googletagmanager\.com\/gtag\/js[^>]*><\/script>/g,"")
+        .replace(/gtag\('config','[^']+'\);/g,"");
+
+    }
+    let navigated=false;
+    await context.route("**/*",async route=>{
+      const req=route.request();
+      const u=new URL(req.url());
+      if(req.isNavigationRequest()&&req.url()===origin&&!navigated){
+        navigated=true;
+        return route.fulfill({contentType:"text/html",body:
+          '<!doctype html><meta charset="utf-8"><title>가상 방문</title><script>window._taboola=[]</script>'+tags+"<main>시험 페이지</main>"});
+      }
+      if(u.hostname==="www.googletagmanager.com" && req.resourceType()==="script"){
+        if(u.pathname==="/gtm.js"&&u.searchParams.get("id")===input.gtm){
+          numbers[1]++;
+          if(order==="ga-first")await delay(220);
+          return route.fulfill({contentType:"application/javascript",body:input.bootstrap});
+        }
+        if(u.pathname==="/gtag/js"&&u.searchParams.get("id")===input.ga){
+          numbers[0]++;
+          if(order==="manager-first")await delay(220);
+          return route.fulfill({contentType:"application/javascript",body:input.analytics});
+        }
+        numbers[2]++;
+      }
+      if(/\/collect$/.test(u.pathname)){
+        const lines=(req.postData()||"").split("\n");
+        for(const line of lines){
+          const p=new URLSearchParams(line);
+          const get=k=>p.get(k)||u.searchParams.get(k);
+          if(get("tid")!==input.ga||!get("en"))continue;
+          const event=get("en");
+          numbers[event==="page_view"?3:event==="view_post"?4:5]++;
+        }
+      }
+      return route.fulfill({status:204,headers:{"access-control-allow-origin":new URL(origin).origin}});
+    });
+    await page.goto(origin,{waitUntil:"load",timeout:8000});
+    // Allow GA's batching timer to flush, then simulate leaving the page.
+    await delay(2600);
+    await page.evaluate(()=>window.dispatchEvent(new Event("pagehide")));
+    await delay(400);
+    console.log(name,order,mode,...numbers);
+    return numbers[1]===1&&numbers[2]===0&&numbers[3]===1&&numbers[4]===Number(name==="article")&&numbers[6]===0;
+  }finally{await context.close()}
+}
+let ok=true;
+try{
+  const tasks=[];
+  for(const name of ["article","home"]){
+    for(const mode of input.compare?["candidate","legacy","single"]:["candidate"]){
+      for(const order of ["normal","ga-first","manager-first"])tasks.push([name,order,mode]);
+    }
+  }
+  for(let i=0;i<tasks.length;i+=2){
+    const passing=await Promise.all(tasks.slice(i,i+2).map(t=>inspect(...t)));
+    if(passing.some((pass,j)=>!pass && tasks[i+j][2]==="candidate"))ok=false;
+  }
+}finally{await browser.close()}
+if(!ok)process.exitCode=1;

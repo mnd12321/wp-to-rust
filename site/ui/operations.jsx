@@ -45,7 +45,7 @@ function Details({data,change}){
    <button className="btn light" onClick={()=>change(c.enabled?"disable":"enable")}>{c.enabled?"중지":"시작"}</button></div>
    <p>익명 독자의 기사와 목록을 최대 {c.ttl}초간 재사용합니다. 검색, 미리보기, 피드, 사이트맵은 제외합니다.</p>
    <Facts rows={[["적중률",ratio],["재사용",fmt(c.hits)],["새로 생성",fmt(c.misses)],["제외",fmt(c.bypass)],["동시 요청 대기",fmt(c.waits)],["저장량",mib(c.bytes)+" / "+mib(c.limit)+" MiB"]]}/>
-   <p>현재 {fmt(c.entries)}개 저장 · 만료 및 용량 초과 {fmt(c.evictions)}건 · 변경 감지 {fmt(c.changes)}회</p>
+   <p>현재 {fmt(c.entries)}개 저장 · 만료 및 용량 초과 {fmt(c.evictions)}건 · 변경 감지 {fmt(c.changes)}회 · 연속 발행 중 재확인 {fmt(c.fenced)}회</p>
   </section>
   <section><h2>발행 일정</h2>
    <div className="ops-links">

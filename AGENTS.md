@@ -16,6 +16,7 @@
 | 응답 시간·오류·예약·메모리 캐시 | [운영 상태](docs/guide/operations.md) |
 | 갱신·IndexNow·재시도 | [발행 알림](docs/guide/delivery.md) |
 | 사이트맵·유입·안내 | [검색과 구독](docs/guide/discovery.md) |
+| 글 조회·수정·MCP | [편집 도구](docs/guide/abilities.md) |
 | n8n·REST·자동 초안·늦은 사진 | [자동 초안](docs/guide/automation.md) |
 | 문의·스팸·모의 알림 | [문의함](docs/guide/inquiries.md) |
 | 공개 검색·분석·광고·푸시 | [매체 설정](docs/guide/channels.md) |

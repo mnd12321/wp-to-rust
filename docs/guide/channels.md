@@ -9,6 +9,7 @@
 ## 운영 태그와 워커의 읽기 전용 대조
 
 - `python3 tests/archive/verify_tag_sources.py`는 저장된 일반 기사만 조사한다. `--read-public-scripts vultr`를 명시하면 기존 공개 GTM 스크립트의 JSON과 두 서비스워커를 GET으로 읽고, 실행·저장 없이 집계한다. 관리 콘솔 내보내기와 실제 실행 측정은 별도다.
+- `python3 tests/archive/verify_analytics.py --read-public-tags --target vultr`로 공개 GA4·GTM 로더만 읽어 격리된 Chrome에서 세 가지 로딩 순서를 재현한다. `mcr.microsoft.com/playwright:v1.66.0-noble` 이미지와 로컬 Playwright가 필요하다. 기사 이벤트는 기존 GA4로 `send_to`를 명시한다. 네트워크를 끈 상태에서 조회와 기사 이벤트 요청 수만 확인한다. `--compare`로 기존 방식과 단일 로더도 비교할 수 있다.
 - 공유 버튼 `#ssb-share-btn`과 댓글 `#comments`를 유지한다. 추천 목록은 한 벌로 만들고 767px 이하에서만 `.rel-mobile`로 표시한다. 원본에는 `.bottom-rel-content-wrap`이 있다. GTM에서 찾는 `.rel-content-wrap`과 일치하지 않아 임의로 데스크톱 집계를 늘리지 않는다.
 - `/sw.js`는 공개 후보 응답에만 담는다. 개발 HTTP는 두 워커 모두 404다. 과거 Firebase 워커는 클라이언트 상태·기존 공급자·종료 계획 확인 전까지 복제·교체·해제하지 않는다. 구독 토큰을 옮기지 않는다.
 - Chrome에서 최초 로더와 인라인 스크립트를 모의 응답과 보고 전용 CSP로 검사한다. 광고·푸시 로더가 추가 호출하는 주소와 동의 흐름은 이 시험으로 보장할 수 없다.

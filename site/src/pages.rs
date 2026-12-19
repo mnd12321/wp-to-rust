@@ -138,7 +138,7 @@ async fn story(
    ), best AS (SELECT id,min(score) score FROM picks GROUP BY id)
    SELECT p.* FROM best b JOIN published p ON p.id=b.id ORDER BY b.score,p.published_at DESC,p.id DESC LIMIT 5",
    &[&items[0].id]).await?{
-    items.push(render::unpack(&other)?)
+    items.push(render::unpack_card(&other)?)
  }
     let photos = render::photos(db, &items).await?;
     let s = items.remove(0);
@@ -339,7 +339,7 @@ async fn listing(
     let stories = rows
         .iter()
         .take(10)
-        .map(render::unpack)
+        .map(render::unpack_card)
         .collect::<Result<Vec<_>>>()?;
     let pics = render::photos(db, &stories).await?;
     let previous = if page > 1 {

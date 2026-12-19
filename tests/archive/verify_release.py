@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
 from channels import extract
 from verify_public import BASE, Target, article_links, inspect, posts, snapshot
 
-ATTRIBUTION = re.compile(r"""gtag\('event','view_post',\{'author_name':(".*?")\}\);""")
+ATTRIBUTION = re.compile(r"""gtag\('event','view_post',\{'send_to':'(G-[0-9A-Z]{8,16})','author_name':(".*?")\}\);""")
 
 
 def verify_tags(html, amp, byline, c):
@@ -53,9 +53,10 @@ def verify_tags(html, amp, byline, c):
             ]
         )
     else:
-        assert html.count(c["container"]) == html.count(c["analytics"]) == 2
+        assert html.count(c["container"]) == 2 and html.count(c["analytics"]) == 3
         assert not re.search(r"gtag\('event','page_view'", html)
-        [name] = ATTRIBUTION.findall(html)
+        [(measurement, name)] = ATTRIBUTION.findall(html)
+        assert measurement == c["analytics"]
         assert json.loads(name) == byline
         for needle in [
             "gtag('config'",

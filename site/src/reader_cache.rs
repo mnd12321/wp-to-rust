@@ -68,6 +68,7 @@ struct Store {
     evictions: u64,
     waits: u64,
     changes: u64,
+    fenced: u64,
 }
 impl Store {
     fn reset(&mut self, key: Option<&Stamp>) {
@@ -144,7 +145,7 @@ impl Store {
     }
 }
 #[derive(Default)]
-pub(crate) struct Cache(Mutex<Store>);
+pub(crate) struct Cache(Mutex<Store>, Gate<()>);
 impl Cache {
     fn lock(&self) -> std::sync::MutexGuard<'_, Store> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
@@ -160,7 +161,7 @@ impl Cache {
         state.expire(Instant::now());
         json!({"hits":state.hits,"misses":state.misses,"bypass":state.skips,"entries":state.items.len(),
             "bytes":state.size,"limit":LIMIT,"evictions":state.evictions,"waits":state.waits,
-            "changes":state.changes,"ttl":TTL.as_secs()})
+            "changes":state.changes,"fenced":state.fenced,"ttl":TTL.as_secs()})
     }
 }
 fn eligible(uri: &Uri, h: &HeaderMap) -> bool {
@@ -278,7 +279,49 @@ pub(crate) async fn read(
         state.put(&before, key, bytes.clone(), Instant::now());
         return Ok(marked(Html(bytes).into_response(), "miss"));
     }
-    Err(BUSY)
+    serialized(s, uri).await
+}
+
+// Several consecutive publishes can overlap every optimistic attempt. As a
+// last resort, hold a share lock on the small publication fence for one fresh
+// uncached render. Only one request per pool may reserve a second connection.
+// Never return a partial result on timeout or if the fence cannot be verified.
+async fn serialized(s: &Site, uri: Uri) -> Result<Response> {
+    let _single = s.cache.1.lock().await;
+    let mut db = s.pool.get().await?;
+    let tx = db.transaction().await?;
+    tx.batch_execute(
+        "SET LOCAL lock_timeout='2s'; SET LOCAL idle_in_transaction_session_timeout='6s'",
+    )
+    .await
+    .map_err(|_| BUSY)?;
+    tx.query_one(
+        "SELECT epoch FROM reader_freshness WHERE singleton FOR SHARE",
+        &[],
+    )
+    .await
+    .map_err(|_| BUSY)?;
+    {
+        let mut state = s.cache.lock();
+        state.skips += 1;
+        state.fenced += 1;
+    }
+    let result = tokio::time::timeout(Duration::from_secs(5), async {
+        // The issue date or eligibility of a scheduled story may change even
+        // while the lock is held. Recheck both before sending anything.
+        for _ in 0..2 {
+            let before = stamp(s).await?;
+            let response = pages::read(s.clone(), uri.clone(), None).await?;
+            if stamp(s).await? == before {
+                return Ok(marked(response, "bypass"));
+            }
+        }
+        Err(BUSY)
+    })
+    .await
+    .map_err(|_| BUSY)??;
+    tx.commit().await.map_err(|_| BUSY)?;
+    Ok(result)
 }
 #[cfg(test)]
 mod tests {

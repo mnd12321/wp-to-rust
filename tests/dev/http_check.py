@@ -23,7 +23,8 @@ def check(method, path, data=None, status=200, headers=None):
     body = reply.read()
     h = dict((k.lower(), v) for k, v in reply.getheaders())
     client.close()
-    assert reply.status == status, (method, path, reply.status, body[:140])
+    expected = status if isinstance(status, tuple) else (status,)
+    assert reply.status in expected, (method, path, reply.status, body[:140])
     assert "noindex" in h["x-robots-tag"] and "no-store" in h["cache-control"], h.keys()
     if "json" in h.get("content-type", ""):
         return json.loads(body)

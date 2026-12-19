@@ -1,7 +1,9 @@
+mod abilities;
 mod automation;
 mod automation_review;
 mod channels;
 mod draft_blocks;
+mod stock_chart;
 pub use channels::Channels;
 pub mod db;
 mod operations;
@@ -85,6 +87,18 @@ impl From<deadpool_postgres::PoolError> for Fault {
 impl From<tokio_postgres::Error> for Fault {
     fn from(e: tokio_postgres::Error) -> Self {
         if let Some(c) = e.code() {
+            match c.code() {
+                "P2011" => return Self(StatusCode::CONFLICT, "stock_code_conflict"),
+                "P2012" => return Self(StatusCode::CONFLICT, "theme_key_conflict"),
+                "P2013" => return Self(StatusCode::CONFLICT, "theme_alias_collision"),
+                "55P03" | "40P01" | "40001" => {
+                    return Self(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "잠시 후 같은 작업 번호로 다시 요청해 주세요.",
+                    );
+                }
+                _ => {}
+            }
             if *c == tokio_postgres::error::SqlState::UNIQUE_VIOLATION {
                 return Self(
                     StatusCode::CONFLICT,
@@ -137,8 +151,9 @@ fn local_request(req: &Request<Body>) -> bool {
     if matches!(read("sec-fetch-site"), "cross-site" | "same-site") {
         return false;
     }
-    if req.uri().path().starts_with("/wp-json/wp/v2/") {
-        return req.method() == Method::POST
+    let ability = abilities::path(req.uri().path());
+    if ability || req.uri().path().starts_with("/wp-json/wp/v2/") {
+        return (req.method() == Method::POST || ability && req.method() == Method::GET)
             && [
                 "origin",
                 "referer",

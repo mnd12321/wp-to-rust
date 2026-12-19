@@ -137,7 +137,7 @@ impl Clip {
     }
 }
 
-pub async fn load(db: &Client, s: &Story) -> Result<Clips> {
+pub async fn load(db: &impl deadpool_postgres::GenericClient, s: &Story) -> Result<Clips> {
     let keys: Vec<&str> = s
         .doc
         .blocks

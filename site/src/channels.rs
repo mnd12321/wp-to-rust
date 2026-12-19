@@ -139,7 +139,10 @@ impl Channels {
             r#"<div id="taboola-below-article-thumbnails"></div><script>window._taboola.push({mode:'alternating-thumbnails-a',container:'taboola-below-article-thumbnails',placement:'Below Article Thumbnails',target_type:'mix'});</script>"#.into()
         }
     }
-    pub fn end(author: Option<&str>) -> String {
+    pub fn end(&self, author: Option<&str>) -> String {
+        Self::end_for(author, &self.analytics)
+    }
+    fn end_for(author: Option<&str>, destination: &str) -> String {
         let mut output = String::from("<script>window._taboola.push({flush:true});");
         if let Some(byline) = author {
             let name = serde_json::json!(byline)
@@ -149,7 +152,7 @@ impl Channels {
                 .replace('&', "\\u0026");
             write!(
                 output,
-                "gtag('event','view_post',{{'author_name':{name}}});"
+                "gtag('event','view_post',{{'send_to':'{destination}','author_name':{name}}});"
             )
             .unwrap();
         }
@@ -190,11 +193,12 @@ mod tests {
     use super::*;
     #[test]
     fn byline_does_not_break_out_of_the_event() {
-        let out = Channels::end(Some("보도 \"A\" & </script><script>"));
+        let out = Channels::end_for(Some("보도 \"A\" & </script><script>"), "G-00000000");
         assert_eq!(out.matches("<script>").count(), 1);
         assert_eq!(out.matches("</script>").count(), 1);
         assert!(out.contains("\\u003c/script\\u003e") && out.contains("\\u0026"));
         assert_eq!(out.matches("view_post").count(), 1);
-        assert!(!Channels::end(None).contains("view_post"));
+        assert!(out.contains("'send_to':'G-00000000'"));
+        assert!(!Channels::end_for(None, "G-00000000").contains("view_post"));
     }
 }

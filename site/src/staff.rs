@@ -26,6 +26,16 @@ pub(crate) struct Actor {
     may_delete: bool,
 }
 impl Actor {
+    pub(crate) fn service(row: &tokio_postgres::Row) -> Self {
+        Self {
+            account: Some(row.get("account")),
+            epoch: row.get("epoch"),
+            byline: row.get("byline"),
+            role: row.get("role"),
+            own_only: row.get("own_only"),
+            may_delete: false,
+        }
+    }
     fn tunnel() -> Self {
         Self {
             account: None,
@@ -149,6 +159,9 @@ pub(crate) async fn identity(s: &Site, headers: &HeaderMap) -> Result<Actor> {
 // Login and registered public forms are the only exceptions under /api.
 // Never use a claimed identity from a browser or proxy header.
 pub(crate) async fn route(s: &Site, mut req: Request, next: Next) -> Result<Response> {
+    if crate::abilities::path(req.uri().path()) {
+        return crate::abilities::serve(s, req).await;
+    }
     if req.uri().path().starts_with("/wp-json/wp/v2/") {
         crate::automation::identify(s, &mut req).await?;
         return Ok(next.run(req).await);

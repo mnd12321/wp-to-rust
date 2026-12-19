@@ -179,7 +179,8 @@ def main():
             c.request("GET", p)
             response = c.getresponse()
             data = response.read()
-            elapsed = (monotonic() - tick) * 1000
+            finished = monotonic()
+            elapsed = (finished - tick) * 1000
             assert (
                 response.status == 200 and data and "no-store" in response.getheader("cache-control", "")
             )
@@ -192,6 +193,7 @@ def main():
                 samples["burst" if burst else "normal"].append(elapsed)
                 if kind != "media":
                     samples["dynamic"].append(elapsed)
+                    samples["dynamicElapsed"].append((finished - due) * 1000)
                     samples["dynamicBurst" if burst else "dynamicNormal"].append(elapsed)
                 flags[status] += 1
                 arrivals.append((tick - due) * 1000)
@@ -201,7 +203,8 @@ def main():
                 "Unexpected response",
                 kind,
                 n,
-                locals().get("response").status if "response" in locals() else "transport",
+                response.status if "response" in locals() else "transport",
+                "generation" if "data" in locals() and "최신 발행본".encode() in data else "other",
                 flush=True,
             )
             raise
@@ -269,6 +272,7 @@ def main():
     count = 0
     prior = cpu()
     pressure = []
+    dynamic_start = lag_start = pressure_start = 0
     with (
         ThreadPoolExecutor(max_workers=22) as reading,
         ThreadPoolExecutor(max_workers=2) as editing_pool,
@@ -303,8 +307,17 @@ def main():
                         len(samples["all"]),
                         "dynamic p95 ms",
                         percent(samples["dynamic"]),
+                        "interval p95 service/elapsed/arrival ms",
+                        percent(samples["dynamic"][dynamic_start:]),
+                        percent(samples["dynamicElapsed"][dynamic_start:]),
+                        percent(arrivals[lag_start:]),
+                        "peak steal %",
+                        max((v[2] for v in pressure[pressure_start:]), default=0),
                         flush=True,
                     )
+                    dynamic_start = len(samples["dynamic"])
+                    lag_start = len(arrivals)
+                    pressure_start = len(pressure)
             for i, s in enumerate(v for pair in edit_at for v in pair):
                 if s == sec:
                     tasks.append(editing_pool.submit(editing, i))
@@ -339,6 +352,10 @@ def main():
         percent(arrivals),
         "seconds",
         round(duration, 2),
+        "fenced",
+        info["cache"]["fenced"],
+        "publication max ms",
+        round(max(samples["publicationMs"]), 1),
         "responses",
         info["responses"],
         flush=True,

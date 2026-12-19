@@ -76,7 +76,7 @@ try {
           config:data.filter(e=>e[0]==="config"&&e[2]?.send_page_view!==false).length,
           page:data.filter(e=>e[1]==="page_view").length,
           gtm:data.filter(e=>e.event==="gtm.js").length,
-          author:views.length===1 && views[0][2].author_name===document.querySelector(".by b").textContent,
+          author:views.length===1 && views[0][2].send_to===data.find(item=>item[0]==="config")[1] && views[0][2].author_name===document.querySelector(".by b").textContent,
           views:views.length,ads:window.adsbygoogle?.length||0,
           placement:first?.nextElementSibling?.matches(".ad-slot")||false,
           tab:taboola.filter(e=>e.container).length,

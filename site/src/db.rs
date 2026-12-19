@@ -251,8 +251,19 @@ pub(crate) async fn check_refs(tx: &Transaction<'_>, id: i64, doc: &Document) ->
 pub(crate) async fn save(
     State(site): State<Site>,
     Extension(actor): Extension<Actor>,
-    Json(mut cmd): Json<Command>,
+    Json(cmd): Json<Command>,
 ) -> Result<Json<Value>> {
+    let mut db = site.pool.get().await?;
+    let tx = db.transaction().await?;
+    let result = save_tx(&tx, &actor, cmd).await?;
+    tx.commit().await?;
+    Ok(Json(result))
+}
+pub(crate) async fn save_tx(
+    tx: &Transaction<'_>,
+    actor: &Actor,
+    mut cmd: Command,
+) -> Result<Value> {
     actor.command(&cmd.action)?;
     if actor.scope().is_some() {
         if !cmd.doc.author.trim().is_empty() && cmd.doc.author.trim() != actor.byline {
@@ -264,10 +275,8 @@ pub(crate) async fn save(
         .map_err(|_| "요청 ID가 필요합니다.")?
         .to_string();
     let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&cmd)?));
-    let mut db = site.pool.get().await?;
-    let tx = db.transaction().await?;
-    actor.current(&tx).await?;
-    actor.images(&tx, &cmd.doc.media_ids()).await?;
+    actor.current(tx).await?;
+    actor.images(tx, &cmd.doc.media_ids()).await?;
     tx.execute(
         "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
         &[&request],
@@ -285,8 +294,8 @@ pub(crate) async fn save(
             return Err(Fault::conflict());
         }
         let prior:Value=old.get(1);
-        actor.article(&tx,prior["id"].as_i64().ok_or_else(Fault::conflict)?).await?;
-        return Ok(Json(desk_document(prior)));
+        actor.article(tx,prior["id"].as_i64().ok_or_else(Fault::conflict)?).await?;
+        return Ok(desk_document(prior));
     }
     let action = cmd.action.as_str();
     let release = matches!(action, "publish" | "schedule");
@@ -299,7 +308,7 @@ pub(crate) async fn save(
     let (id, base, trashed, planned, live) = match cmd.id {
         Some(id) => {
             let row=tx.query_opt("SELECT head,in_trash,planned IS NOT NULL,live IS NOT NULL FROM articles WHERE id=$1 FOR UPDATE",&[&id]).await?.ok_or_else(Fault::not_found)?;
-            actor.article(&tx, id).await?;
+            actor.article(tx, id).await?;
             (id, row.get::<_, i32>(0), row.get(1), row.get(2), row.get(3))
         }
         None => {
@@ -331,13 +340,13 @@ pub(crate) async fn save(
         cmd.doc.slug = format!("story-{id}");
     }
     cmd.doc.prepare(release)?;
-    check_refs(&tx, id, &cmd.doc).await?;
+    check_refs(tx, id, &cmd.doc).await?;
     if release {
         // The article lock serializes this decision with completion and editorial review.
         if tx.query_opt("SELECT 1 FROM automation_jobs WHERE article_id=$1 AND state IN ('waiting','proposal')",&[&id]).await?.is_some(){
             return Err(Fault(StatusCode::CONFLICT,"자동 초안에서 사진 작업을 먼저 확인해 주세요."));
         }
-        store::ready(&tx, &cmd.doc).await?;
+        store::ready(tx, &cmd.doc).await?;
     }
     let rev = base + 1;
     let payload = serde_json::to_value(&cmd.doc)?;
@@ -348,7 +357,7 @@ pub(crate) async fn save(
     .await?;
     if actor.account.is_some() {
         tx.execute("INSERT INTO version_actors(article_id,rev,account,epoch) VALUES($1,$2,$3::text::uuid,$4)",&[&id,&rev,&actor.account,&actor.epoch]).await?;
-        actor.log(&tx, action, id).await?;
+        actor.log(tx, action, id).await?;
     }
     tx.execute(
         "UPDATE articles SET head=$2,changed_at=now() WHERE id=$1",
@@ -363,10 +372,10 @@ pub(crate) async fn save(
         .await?;
     }
     match action {
-        "publish" => apply_live(&tx, id, rev, &cmd.doc.path()).await?,
+        "publish" => apply_live(tx, id, rev, &cmd.doc.path()).await?,
         "schedule" => {
             let due = schedule_time(&cmd.when, Utc::now())?;
-            claim(&tx, id, &cmd.doc.path(), false).await?;
+            claim(tx, id, &cmd.doc.path(), false).await?;
             tx.execute(
                 "UPDATE articles SET planned=$2,due=$3,retry_at=NULL,permission_hold=false WHERE id=$1",
                 &[&id, &rev, &due],
@@ -376,9 +385,9 @@ pub(crate) async fn save(
         "unpublish" | "trash" | "restore" => {
             if live {
                 let mut targets = crate::delivery::Targets::default();
-                targets.article(&tx, id, true).await?;
-                targets.maps(&tx).await?;
-                targets.store(&tx, "withdrawn", id, rev).await?;
+                targets.article(tx, id, true).await?;
+                targets.maps(tx).await?;
+                targets.store(tx, "withdrawn", id, rev).await?;
             }
             tx.execute("UPDATE articles SET live=NULL,planned=NULL,due=NULL,retry_at=NULL,permission_hold=false,in_trash=$2 WHERE id=$1",&[&id,&(action=="trash")]).await?;
         }
@@ -391,7 +400,7 @@ pub(crate) async fn save(
         }
         _ => {}
     }
-    event(&tx, id, rev, action).await?;
+    event(tx, id, rev, action).await?;
     let reply: Value = tx
         .query_one(ONE, &[&id, &actor.scope(), &actor.publish()])
         .await?
@@ -401,8 +410,7 @@ pub(crate) async fn save(
         &[&request, &hash, &reply,&actor.account,&actor.epoch],
     )
     .await?;
-    tx.commit().await?;
-    Ok(Json(desk_document(reply)))
+    Ok(desk_document(reply))
 }
 pub async fn publish_due(pool: &Pool) -> Result<bool> {
     let mut db = pool.get().await?;

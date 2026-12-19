@@ -136,7 +136,7 @@ pub fn shell(title: &str, meta: &str, body: &str, mode: Layout<'_>) -> String {
         .unwrap_or_default();
     let after = release
         .filter(|_| !amp)
-        .map(|_| Channels::end(mode.byline))
+        .map(|c| c.end(mode.byline))
         .unwrap_or_default();
     let private = if release.is_some() {
         String::new()

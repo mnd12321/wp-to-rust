@@ -87,14 +87,23 @@ fn sanitizer(legacy: bool) -> ammonia::Builder<'static> {
     }
     config
 }
+static PLAIN: LazyLock<ammonia::Builder<'static>> = LazyLock::new(ammonia::Builder::empty);
+// HTML fragments still go through the sanitizer. For ordinary text avoid
+// building a DOM unless parsing or serialization could change its bytes.
+fn cleaned(html: &str, sanitizer: &LazyLock<ammonia::Builder<'static>>) -> String {
+    if !html.contains(['<', '>', '&', '\0', '\r', '\u{00a0}']) {
+        return html.to_owned();
+    }
+    sanitizer.clean(html).to_string()
+}
 pub fn clean_preserved(html: &str) -> String {
-    PRESERVED.clean(html).to_string()
+    cleaned(html, &PRESERVED)
 }
 pub fn clean_html(html: &str) -> String {
-    INLINE.clean(html).to_string()
+    cleaned(html, &INLINE)
 }
 pub fn plain(html: &str) -> String {
-    ammonia::Builder::empty().clean(html).to_string()
+    cleaned(html, &PLAIN)
 }
 pub fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -167,6 +176,9 @@ pub fn article_path(category: &str, slug: &str) -> Check<String> {
     Ok(path)
 }
 pub fn retired(input: &str) -> bool {
+    if !input.contains(['-', '[']) {
+        return false;
+    }
     let x = input.to_ascii_lowercase();
     [
         "ai-faq-generator/",
@@ -313,7 +325,9 @@ impl Document {
                     }
                     b.html = clean_html(&b.html);
                     validate_text(&b.html, 120000)?;
-                    content |= !plain(&b.html).replace("&nbsp;", " ").trim().is_empty();
+                    if release && !content {
+                        content = !plain(&b.html).replace("&nbsp;", " ").trim().is_empty();
+                    }
                     if b.kind == "heading" && !matches!(b.level, 2..=6) {
                         b.level = 2;
                     }
@@ -348,7 +362,9 @@ impl Document {
                         return Err("원본이 없는 보존 블록입니다.");
                     }
                     b.html = clean_preserved(&b.html);
-                    content |= !plain(&b.html).trim().is_empty();
+                    if release && !content {
+                        content = !plain(&b.html).trim().is_empty();
+                    }
                 }
                 _ => return Err("지원하지 않는 블록이 있습니다."),
             }
@@ -357,5 +373,71 @@ impl Document {
             return Err("제목과 본문을 입력한 다음 발행해 주세요.");
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod text_paths {
+    use super::*;
+    #[test]
+    fn text_optimization_matches_serializers() {
+        let plain_text = ammonia::Builder::empty();
+        let mut samples = vec![
+            "한국어와 영어 “test”".to_owned(),
+            "'' &amp; \" \u{A0} 3 < 5 > 4".to_owned(),
+            "\r\n줄바꿈\n다시".to_owned(),
+            "<a href=\"/wp-admin/\">유지</a>".to_owned(),
+            "<table><tr><td colspan=\"2\">표</td></tr></table>".to_owned(),
+            "<!-- /wp:paragraph -->  <문자>".to_owned(),
+            "정책 👍🏻,\u{3000}숫자 1.34%".to_owned(),
+            String::new(),
+        ];
+        samples.extend((0..=255u8).map(|c| format!("앞{}뒤", char::from(c))));
+        for input in samples {
+            assert_eq!(
+                plain(&input),
+                plain_text.clean(&input).to_string(),
+                "{input:?}"
+            );
+            assert_eq!(
+                clean_html(&input),
+                INLINE.clean(&input).to_string(),
+                "{input:?}"
+            );
+            assert_eq!(
+                clean_preserved(&input),
+                PRESERVED.clean(&input).to_string(),
+                "{input:?}"
+            );
+            let baseline = input.to_ascii_lowercase();
+            assert_eq!(
+                retired(&input),
+                [
+                    "ai-faq-generator/",
+                    "ai-faq-box",
+                    "ai-chatbot-box",
+                    "ai-quiz-box",
+                    "ai-summary-box",
+                    "[aifaq_calculator",
+                    "summary-modal-panel"
+                ]
+                .iter()
+                .any(|v| baseline.contains(v))
+            );
+        }
+    }
+    #[test]
+    fn every_removed_feature_stays_out() {
+        for x in [
+            "AI-FAQ-Generator/",
+            "ai-faq-box",
+            "Ai-Chatbot-Box",
+            "ai-quiz-box",
+            "AI-SUMMARY-box",
+            "[AIFAQ_calculator]",
+            "summary-modal-panel",
+        ] {
+            assert!(retired(x));
+        }
     }
 }

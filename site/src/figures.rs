@@ -5,7 +5,7 @@ use crate::{
     domain::escape as e,
     render::{ORIGIN, Story},
 };
-use deadpool_postgres::Client;
+use deadpool_postgres::GenericClient;
 use serde::Deserialize;
 use std::{collections::BTreeMap, fmt::Write};
 
@@ -164,7 +164,7 @@ impl Figure {
     }
 }
 
-pub async fn load(db: &Client, stories: &[Story]) -> Result<Figures> {
+pub async fn load(db: &impl GenericClient, stories: &[Story]) -> Result<Figures> {
     let ids: Vec<_> = stories
         .iter()
         .filter(|s| {
