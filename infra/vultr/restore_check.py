@@ -42,11 +42,27 @@ TABLES = (
     "info_location",
     "channel_config",
 )
-FINGERPRINTS = "SET TIME ZONE 'UTC';\n" + "\n".join(
-    f"""SELECT '{name}',count(*),encode(sha256(convert_to(coalesce(string_agg(h,'' ORDER BY h COLLATE "C"),''),'UTF8')),'hex')
-      FROM (SELECT encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') AS h FROM {name} t) q;"""
-    for name in TABLES
+OPTIONAL = (
+    "reader_index",
+    "desk_heads",
+    "wp_reconciliation",
+    "wp_videos",
+    "video_files",
+    "reader_comments",
+    "comment_actions",
+    "attachment_discussions",
+    "discussion_settings",
 )
+
+
+def fingerprints(tables):
+    return "SET TIME ZONE 'UTC';\n" + "\n".join(
+        f"""SELECT '{name}',count(*),encode(sha256(convert_to(coalesce(string_agg(h,'' ORDER BY h COLLATE "C"),''),'UTF8')),'hex')
+      FROM (SELECT encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') AS h FROM {name} t) q;"""
+        for name in tables
+    )
+
+
 EDITOR = """SELECT object_key,sha256,byte_count FROM media_objects
  WHERE right(object_key,3)<>'-wp'"""
 READ = r"""set -euo pipefail
@@ -217,13 +233,16 @@ def main():
         DIR.stat().st_mode & 0o077 == 0 and OBJECTS.stat().st_mode & 0o077 == 0, "Unsafe permissions"
     )
     remote = Target("vultr")
-    has_video = remote.sql("SELECT to_regclass('public.video_files') IS NOT NULL") == "t"
+    found = set(remote.sql("SELECT tablename FROM pg_tables WHERE schemaname='public'").splitlines())
+    tables = TABLES + tuple(name for name in OPTIONAL if name in found)
+    has_video = "video_files" in tables
+    compare = fingerprints(tables)
     inventory = (
         EDITOR
         + (" OR object_key IN (SELECT object_key FROM video_files)" if has_video else "")
         + " ORDER BY object_key;"
     )
-    summary = remote.sql(FINGERPRINTS)
+    summary = remote.sql(compare)
     report = run(["infra/vultr/backup-dev.sh"]).decode().strip()
     label = report.split("/")[-1]
     require(re.fullmatch(r"\d{8}T\d{6}Z-[a-f0-9]{12}\.dump", label), "Unexpected archive name")
@@ -261,7 +280,7 @@ def main():
                 src=backup,
             )
         require(
-            summary == sql(FINGERPRINTS),
+            summary == sql(compare),
             "An edit occurred during the dump or the restored rows differ. Repeat the check.",
         )
         require(
@@ -270,6 +289,14 @@ def main():
             == "t",
             "ID sequence collision",
         )
+        if "reader_comments" in tables:
+            require(
+                sql(
+                    "SELECT last_value+is_called::int>coalesce((SELECT max(id) FROM reader_comments),0) AND last_value>=200000000 FROM comment_id"
+                )
+                == "t",
+                "Comment sequence collision",
+            )
         require(
             sql("SELECT count(*) FROM pg_constraint WHERE NOT convalidated") == "0",
             "Unvalidated constraint",
@@ -280,7 +307,7 @@ def main():
             "Restored articles / revisions / media / image routes",
             counts,
             "matched",
-            len(TABLES),
+            len(tables),
             "tables",
             flush=True,
         )

@@ -292,7 +292,15 @@ pub(crate) fn connected(
     let channels = channels.filter(|_| !preview);
     let d = &s.doc;
     let title = crate::search::title(d);
-    let mut meta = crate::search::article(s, photos, context.profile.as_ref(), amp);
+    let discussion = context.discussion.as_ref().filter(|_| !preview);
+    let replies = discussion.map(|d| d.html(s, amp)).unwrap_or_default();
+    let mut meta = crate::search::article_with_comments(
+        s,
+        photos,
+        context.profile.as_ref(),
+        amp,
+        discussion.map(|d| d.total),
+    );
     meta.push_str(&crate::video::metadata(&context.clips, s, amp && !preview));
     let posted = iso(s.published);
     let modified = iso(s.updated);
@@ -352,7 +360,7 @@ pub(crate) fn connected(
     let content = format!(
         r#"<div class="reading {width}"><article><div class="eyebrow">{trail}{action}</div><h1>{}</h1>
      <div class="line"><div class="by"><b>{author}</b><div class="dates"><span>입력 <time datetime="{posted}">{}</time></span>{changed}</div></div>{controls}</div>
-     <div class="copy">{article}</div>{tags}{recommendations}</article>{related}</div>"#,
+     <div class="copy">{article}</div>{tags}{recommendations}{replies}</article>{related}</div>"#,
         e(&d.title),
         date(s.published)
     );

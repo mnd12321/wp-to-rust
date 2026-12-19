@@ -2,6 +2,7 @@ mod channels;
 pub use channels::Channels;
 pub mod db;
 pub use pages::release_proof;
+mod discussion;
 pub mod domain;
 mod download;
 mod edition;
@@ -121,7 +122,9 @@ fn local_request(req: &Request<Body>) -> bool {
     if matches!(*req.method(), Method::GET | Method::HEAD) {
         return true;
     }
-    read("origin") == format!("http://{host}") && read("x-econ-editor") == "1"
+    read("origin") == format!("http://{host}")
+        && (read("x-econ-editor") == "1"
+            || (read("x-econ-reader") == "1" && req.uri().path() == "/api/reader/comments"))
 }
 async fn guard(req: Request, next: Next) -> Response {
     let mut res = if local_request(&req) {
@@ -187,6 +190,26 @@ pub fn app(pool: Pool) -> Router {
                 )
             }),
         )
+        .route(
+            "/api/reader/comments",
+            get(discussion::window)
+                .merge(post(discussion::submit).layer(DefaultBodyLimit::max(4096))),
+        )
+        .route(
+            "/comments/feed",
+            get(|| async {
+                (
+                    StatusCode::MOVED_PERMANENTLY,
+                    [("location", "/comments/feed/")],
+                )
+            }),
+        )
+        .route("/comments/{id}", get(discussion::jump))
+        .route("/api/comments", get(discussion::queue))
+        .route(
+            "/api/comments/{id}",
+            post(discussion::moderate).layer(DefaultBodyLimit::max(4096)),
+        )
         .route("/api/search-preview", post(search::preview))
         .route("/api/articles", get(db::index).post(db::save))
         .route("/api/articles/{id}", get(db::one))
@@ -208,7 +231,7 @@ pub fn app(pool: Pool) -> Router {
                         axum::http::header::CONTENT_TYPE,
                         "text/javascript; charset=utf-8",
                     )],
-                    include_str!("reader.js"),
+                    concat!(include_str!("reader.js"), "\n", include_str!("replies.js")),
                 )
             }),
         )

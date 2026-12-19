@@ -83,6 +83,15 @@ pub fn site() -> Value {
        "publisher":{"@type":["NewsMediaOrganization","Organization"],"@id":format!("{ORIGIN}/#organization"),"name":"이콘밍글","url":format!("{ORIGIN}/")}})
 }
 pub fn article(s: &Story, photos: &Photos, profile: Option<&Profile>, amp: bool) -> String {
+    article_with_comments(s, photos, profile, amp, None)
+}
+pub(crate) fn article_with_comments(
+    s: &Story,
+    photos: &Photos,
+    profile: Option<&Profile>,
+    amp: bool,
+    comments: Option<i64>,
+) -> String {
     let d = &s.doc;
     let category = section(&d.category).unwrap_or("뉴스");
     let url = format!("{ORIGIN}{}", s.path);
@@ -145,7 +154,7 @@ pub fn article(s: &Story, photos: &Photos, profile: Option<&Profile>, amp: bool)
     let page = json!({"@type":"WebPage","@id":format!("{url}#webpage"),"url":url,"name":d.title,"inLanguage":"ko-KR",
         "datePublished":posted,"dateModified":modified,"isPartOf":homepage,"primaryImageOfPage":{"@id":picture["@id"]},
         "breadcrumb":{"@id":format!("{url}#breadcrumb")}});
-    let schema = json!({"@context":"https://schema.org","@type":"NewsArticle","@id":format!("{url}#richSnippet"),
+    let mut schema = json!({"@context":"https://schema.org","@type":"NewsArticle","@id":format!("{url}#richSnippet"),
         "url":url,"headline":d.title,"name":d.title,"inLanguage":"ko-KR","description":text,"image":picture,
         "datePublished":posted,"dateModified":modified,"mainEntityOfPage":page,"publisher":homepage["publisher"],
         "author":author,"articleSection":category,"keywords":d.tags});
@@ -155,6 +164,9 @@ pub fn article(s: &Story, photos: &Photos, profile: Option<&Profile>, amp: bool)
       {"@type":"ListItem","position":2,"name":category,"item":format!("{ORIGIN}/category/{}/",d.category)},
       {"@type":"ListItem","position":3,"name":d.title,"item":url}
     ]});
+    if let Some(total) = comments {
+        schema["commentCount"] = json!(total);
+    }
     result.push_str(&json_ld(&schema));
     result.push_str(&json_ld(&crumbs));
     result

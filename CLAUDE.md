@@ -4,7 +4,7 @@
 
 - [실행과 테스트](docs/guide/development.md) · [Rust](site/src) · [편집기](site/ui)
 - [기사·발행·검색](docs/guide/editorial.md) · [이미지 이관](docs/guide/images.md) · [일괄 이관과 복원](docs/guide/import.md)
-- [사이트맵·피드·안내](docs/guide/discovery.md) · [공개 검색·분석·광고](docs/guide/channels.md)
+- [사이트맵·피드·안내](docs/guide/discovery.md) · [댓글](docs/guide/discussion.md) · [공개 검색·분석·광고](docs/guide/channels.md)
 - [전환 계획과 검수](docs/guide/plan.md) · 소유자 환경의 `docs/local-index.md`
 
 리뷰에는 합성 사례와 집계만 쓴다. 운영 호스트 접근, `.env` 열람, 비공개 데이터·접속 설정 전송을 하지 않는다.

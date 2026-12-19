@@ -234,3 +234,71 @@ pub async fn documents(
         },
     ))
 }
+
+// The channel includes the old approved attachment response. Article-specific
+// feeds use the same visibility rules and page numbers as the HTML thread.
+pub async fn comments(db: &Client, scope: Option<(i64, &str)>) -> Result<Response> {
+    let key = scope.map(|s| s.0);
+    let rows=db.query(r#"
+      WITH newest AS (
+        (SELECT c.id,c.article_id,c.posted,c.author,c.content,c.root_id,
+           NULL::text guid,NULL::text feed_url,NULL::text headline
+         FROM visible_comments c WHERE ($1::bigint IS NULL OR c.article_id=$1)
+         ORDER BY c.posted DESC,c.id DESC LIMIT 50)
+        UNION ALL
+        (SELECT c.id,c.article_id,c.posted,c.author,c.content,NULL::bigint,d.guid,d.feed_url,d.headline
+         FROM attachment_discussions d JOIN reader_comments c ON c.id=d.comment_id
+         JOIN articles a ON a.id=c.article_id
+         WHERE $1 IS NULL AND c.status='approved' AND a.live IS NOT NULL AND NOT a.in_trash
+         ORDER BY c.posted DESC,c.id DESC LIMIT 50)
+      )
+      SELECT n.id,n.posted,n.author,n.content,n.feed_url,n.headline,
+        coalesce(n.guid,i.guid) AS guid,p.path,p.doc->>'title' AS title,n.article_id,
+        (SELECT count(*) FROM visible_comments x WHERE x.article_id=n.article_id AND x.parent IS NULL
+           AND (x.posted,x.id)<(r.posted,r.id))/10+1 AS page
+      FROM newest n JOIN published p ON p.id=n.article_id
+        LEFT JOIN wp_imports i ON i.article_id=n.article_id
+        LEFT JOIN reader_comments r ON r.id=n.root_id
+      ORDER BY n.posted DESC,n.id DESC LIMIT 50
+    "#,&[&key]).await?;
+    let path = scope.map_or("/comments/".to_owned(), |(_, p)| e(p));
+    let root = scope.map_or("/".to_owned(), |(_, p)| e(p));
+    let mut out = format!(
+        r#"{XML}<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>이콘밍글의 댓글</title><atom:link href="{ORIGIN}{path}feed/" rel="self" type="application/rss+xml"/><link>{ORIGIN}{root}</link><description>이콘밍글 독자 의견</description>"#
+    );
+    for (index, r) in rows.into_iter().enumerate() {
+        let id = r.get::<_, i64>("id");
+        let date = r
+            .get::<_, chrono::DateTime<Utc>>("posted")
+            .format("%a, %d %b %Y %H:%M:%S +0000")
+            .to_string();
+        if index == 0 {
+            write!(out, "<lastBuildDate>{date}</lastBuildDate>").unwrap();
+        }
+        let raw = r.get::<_, &str>("author");
+        let name = if raw.trim().is_empty() {
+            "익명".to_string()
+        } else {
+            e(raw)
+        };
+        let title = match r.get::<_, Option<&str>>("headline") {
+            Some(label) => e(label),
+            None => format!("{}에 대한 {name}의 댓글", e(&headline(r.get("title")))),
+        };
+        let link = e(&r.get::<_, Option<String>>("feed_url").unwrap_or_else(|| {
+            format!(
+                "{ORIGIN}{}comment-page-{}/#comment-{id}",
+                r.get::<_, &str>("path"),
+                r.get::<_, i64>("page")
+            )
+        }));
+        let guid = e(&r
+            .get::<_, Option<String>>("guid")
+            .unwrap_or_else(|| format!("{ORIGIN}/?p={}", r.get::<_, i64>("article_id"))));
+        let text = e(r.get("content"));
+        let rich = safe_cdata(&format!("<p>{}</p>", text.replace('\n', "<br />")));
+        write!(out,r#"<item><title>{title}</title><link>{link}</link><dc:creator>{name}</dc:creator><pubDate>{date}</pubDate><guid isPermaLink="false">{guid}#comment-{id}</guid><description>{text}</description><content:encoded>{rich}</content:encoded></item>"#).unwrap();
+    }
+    out.push_str("</channel></rss>");
+    Ok(xml(out, "application/rss+xml"))
+}

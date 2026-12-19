@@ -94,11 +94,13 @@ fn profile(row: tokio_postgres::Row) -> Profile {
 async fn story(
     db: &Client,
     row: tokio_postgres::Row,
+    comment_page: Option<i64>,
     amp: bool,
     channels: Option<&Channels>,
 ) -> Result<Response> {
     let s = render::unpack(&row)?;
     let mut context = Context {
+        discussion: Some(crate::discussion::load(db, s.id, comment_page, None).await?),
         clips: crate::video::load(db, &s).await?,
         info: crate::info::ready(db).await?,
         profile: db
@@ -424,6 +426,29 @@ async fn read(s: Site, uri: Uri) -> Result<Response> {
         );
     }
     let db = s.pool.get().await?;
+    if plain == "/comments/feed" {
+        return syndication::comments(&db, None).await;
+    }
+    if let Some(prefix) = plain.strip_suffix("/feed")
+        && let Some((category, slug)) = prefix.strip_prefix('/').and_then(|p| p.split_once('/'))
+        && section(category).is_some()
+        && !slug.contains('/')
+        && let Ok(key) = article_path(category, slug)
+    {
+        let row=db.query_opt("SELECT p.id,p.path FROM paths a JOIN published p ON p.id=a.article_id WHERE a.path=$1 AND a.active",&[&key]).await?.ok_or_else(Fault::not_found)?;
+        let target = row.get::<_, &str>(1);
+        if path != format!("{target}feed/") {
+            return moved(&format!("{target}feed/"), &params);
+        }
+        return syndication::comments(&db, Some((row.get(0), target))).await;
+    }
+    if no_amp.contains("/attachment/") {
+        let base = no_amp.strip_suffix("/comment-page-1").unwrap_or(no_amp);
+        if let Some(r)=db.query_opt("SELECT p.path FROM attachment_discussions d JOIN reader_comments c ON c.id=d.comment_id
+           JOIN published p ON p.id=c.article_id WHERE d.path=$1",&[&format!("{base}/")]).await?{
+            return moved(&format!("{}{suffix}",r.get::<_,&str>(0)),&params);
+        }
+    }
     if matches!(path, "/" | "/index.php")
         && let Some(raw) = params.get("page_id")
     {
@@ -498,7 +523,13 @@ async fn read(s: Site, uri: Uri) -> Result<Response> {
     {
         return crate::sitemap::serve(&db, path).await;
     }
-    let stem = no_amp.strip_suffix("/comment-page-1").unwrap_or(no_amp);
+    let (stem, comment_page) = match no_amp.rsplit_once("/comment-page-") {
+        Some((raw, n)) if raw.matches('/').count() == 2 => match n.parse::<i64>() {
+            Ok(i) if (1..=1_000_000).contains(&i) && i.to_string() == n => (raw, Some(i)),
+            _ => return Ok(missing(false)),
+        },
+        _ => (no_amp, None),
+    };
     if let Some((cat, slug)) = stem.trim_start_matches('/').split_once('/')
         && section(cat).is_some()
     {
@@ -509,9 +540,12 @@ async fn read(s: Site, uri: Uri) -> Result<Response> {
         if let Some(row) = row {
             let live = row.get::<_, &str>("path");
             if key != live || no_amp != plain || !path.ends_with('/') {
-                return moved(&format!("{live}{suffix}"), &params);
+                let trail = comment_page
+                    .map(|n| format!("comment-page-{n}/"))
+                    .unwrap_or_default();
+                return moved(&format!("{live}{trail}{suffix}"), &params);
             }
-            return story(&db, row, amp, None).await;
+            return story(&db, row, comment_page, amp, None).await;
         }
         return Ok(missing(false));
     }
@@ -577,7 +611,7 @@ pub async fn release_proof(pool: &deadpool_postgres::Pool) -> Result<serde_json:
             .into();
     }
     for (name, amp) in [("article", false), ("amp", true)] {
-        result[name] = as_html(story(&db, row.clone(), amp, Some(&config)).await?)
+        result[name] = as_html(story(&db, row.clone(), None, amp, Some(&config)).await?)
             .await?
             .into();
     }
@@ -600,7 +634,7 @@ pub async fn release_proof(pool: &deadpool_postgres::Pool) -> Result<serde_json:
         let route:&str=posted.get("path");
         for amp in [false,true]{
             let key=if amp{format!("{route}?amp=1")}else{route.to_owned()};
-            result["videos"][key]=as_html(story(&db,posted.clone(),amp,Some(&config)).await?).await?.into();
+            result["videos"][key]=as_html(story(&db,posted.clone(),None,amp,Some(&config)).await?).await?.into();
         }
     }
     Ok(result)

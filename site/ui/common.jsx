@@ -1,5 +1,5 @@
 import React,{useState,useEffect,useRef} from "react";
-import {X, ChevronLeft, ChevronRight, LoaderCircle, Search, Image as Photo, Newspaper, ArrowUpRight} from "lucide-react";
+import {X, ChevronLeft, ChevronRight, LoaderCircle, Search, Image as Photo, Newspaper, MessageSquare, ArrowUpRight} from "lucide-react";
 import {statuses,sections} from "./model.mjs";
 export async function api(path,{method="GET",body,signal}={}){
  const headers={};
@@ -39,6 +39,7 @@ export function Header({section}){
  return <header className="nav"><div className="frame"><Brand/><nav>
   <a href="/desk" aria-current={section==="posts"?"page":undefined}><Newspaper/>글</a>
   <a href="/desk/media" aria-current={section==="media"?"page":undefined}><Photo/>미디어</a>
+  <a href="/desk/comments" aria-current={section==="comments"?"page":undefined}><MessageSquare/>댓글</a>
  </nav><span className="stretch"/><DevLabel/><a href="/" className="site-link" target="_blank" rel="noopener">사이트 보기<ArrowUpRight/></a></div></header>
 }
 export function DevLabel(){return <span className="dev"><i/>비공개 개발 서버</span>}
