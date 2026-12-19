@@ -28,7 +28,12 @@ services:
     read_only: true
     cap_drop: [ALL]
     cap_add: [CHOWN]
-    volumes: [dev_media:/media]
+    # Leave the owner in place when a second helper mounts an empty volume.
+    volumes:
+      - type: volume
+        source: dev_media
+        target: /media
+        volume: {nocopy: true}
   site:
     image: postgres:17-bookworm
     pull_policy: never

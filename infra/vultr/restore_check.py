@@ -1,11 +1,13 @@
 """Back up the pinned private destination, then restore in a new offline disposable project.
 
 Editor media and registered video are mirrored. --include-candidates adds a restore
-of the archive review subset. A full independent image backup is still required.
+of the archive review subset. --offline verifies a saved set without using SSH.
+A full independent image backup is still required.
 """
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import secrets
@@ -25,8 +27,8 @@ from target import Target, TransferError
 DIR = BASE / ".local/dev/db-backups"
 OBJECTS = DIR / "objects"
 COMPOSE = ["site/ops/compose.sh"]
-# The destination may still be receiving immutable WP image batches. Compare the
-# stable editorial tables separately, without locking out the copy or the editor.
+# Compare every application table. Decline new or unknown tables until the
+# recovery plan states whether to preserve their rows or require an empty table.
 TABLES = (
     "articles",
     "versions",
@@ -91,7 +93,157 @@ OPTIONAL = (
     "wp_image_owners",
     "wp_offloaded",
     "picture_sources",
+    "ability_receipts",
+    "stock_versions",
+    "stock_names",
 )
+
+
+INVENTORY_SQL = "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename"
+EMPTY = {"staff_invites", "automation_keys", "ability_keys"}
+
+
+def scope(found):
+    require(set(TABLES) <= found, "Missing required tables")
+    require(found <= set(TABLES + OPTIONAL) | EMPTY, "Unreviewed public table in recovery scope")
+    return TABLES + tuple(name for name in OPTIONAL if name in found)
+
+
+def db_digest(sql, found):
+    tables = scope(found)
+    # Sequence advancement is not transactional. Check all sequences, including
+    # setval(..., false), which pg_sequences.last_value alone cannot distinguish.
+    sequences = sql("""SELECT sequencename FROM pg_sequences WHERE schemaname='public'
+                         ORDER BY sequencename COLLATE "C" """).splitlines()
+    require(
+        "content_id" in sequences and all(re.fullmatch("[a-z][a-z0-9_]*", s) for s in sequences),
+        "Unexpected sequence inventory",
+    )
+    marks = "\n".join(
+        f"""SELECT 'seq-{name}',last_value,is_called,
+                   (SELECT increment_by FROM pg_sequences WHERE schemaname='public' AND sequencename='{name}')
+                   FROM public."{name}";"""
+        for name in sequences
+    )
+    result = sql(
+        "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n"
+        + fingerprints(tables)
+        + "\n"
+        + marks
+        + "\nCOMMIT;"
+    )
+    names = sorted(line.split("|", 1)[0] for line in result.splitlines())
+    require(
+        names == sorted([*tables, *("seq-" + s for s in sequences)]), "Incomplete database comparison"
+    )
+    return hashlib.sha256(("\n".join(sorted(found)) + "\n" + result).encode()).hexdigest()
+
+
+def boundaries(sql):
+    # These counts and irreversible comparisons are diagnostics. They never grant
+    # permission to unlock an old snapshot or to resend its queued work.
+    query = """BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL TIME ZONE 'UTC';
+    SELECT json_build_object(
+       'content',(SELECT last_value+is_called::int FROM content_id),
+       'comments',(SELECT last_value+is_called::int FROM comment_id),
+       'published',(SELECT count(*) FROM published),
+       'scheduled',(SELECT count(*) FROM articles WHERE planned IS NOT NULL),
+       'accounts',(SELECT count(*) FROM staff_accounts WHERE active),
+       'pending',(SELECT count(*) FROM delivery_jobs WHERE state<>'captured'),
+       'routes',(SELECT encode(sha256(convert_to(coalesce(json_agg(json_build_array(id,path,live)
+                   ORDER BY id)::text,'[]'),'UTF8')),'hex') FROM published),
+       'plans',(SELECT encode(sha256(convert_to(coalesce(json_agg(json_build_array(id,planned,due,permission_hold)
+                   ORDER BY id)::text,'[]'),'UTF8')),'hex') FROM articles WHERE planned IS NOT NULL),
+       'permissions',(SELECT encode(sha256(convert_to(coalesce(json_agg(json_build_array(id,role,epoch,active,own_only,may_delete)
+                   ORDER BY id)::text,'[]'),'UTF8')),'hex') FROM staff_accounts),
+       'dispatch',(SELECT encode(sha256(convert_to(coalesce(json_agg(json_build_array(id,generation,change_id,state,attempts)
+                   ORDER BY id)::text,'[]'),'UTF8')),'hex') FROM delivery_jobs)
+    ); COMMIT;"""
+    return json.loads(sql(query))
+
+
+def drift(restored, current):
+    return sorted(k for k in set(restored) | set(current) if restored.get(k) != current.get(k))
+
+
+def require_isolation(sql):
+    require(
+        sql("""SELECT NOT rolcanlogin AND NOT rolsuper AND NOT rolcreaterole
+            AND current_setting('listen_addresses')='' AND current_database()='econdev'
+            AND NOT EXISTS(SELECT FROM pg_stat_activity WHERE usename='newsroom')
+            FROM pg_roles WHERE rolname='newsroom'""")
+        == "t",
+        "Do not start the CMS or any workers during a restore",
+    )
+
+
+def validate_exclusions(sql, found):
+    for table in sorted(EMPTY & found):
+        require(sql(f"SELECT count(*) FROM {table}") == "0", "Credential or invite data restored")
+
+
+def verified_dump(label):
+    require(re.fullmatch(r"\d{8}T\d{6}Z-[a-f0-9]{12}\.dump", label), "Unexpected archive name")
+    dump = DIR / label
+    digest = sha(dump)
+    require(digest.startswith(dump.stem.split("-")[-1]), "Invalid archive")
+    return dump, digest
+
+
+def inventory_text(rows):
+    return "\n".join(f"{key}|{digest}|{size}" for key, _, digest, size in sorted(rows))
+
+
+def seal(dump, digest, summary, rows):
+    proof = dict(version=1, dump=digest, database=summary, objects=inventory_text(rows))
+    proof["inventoryDigest"] = hashlib.sha256(proof["objects"].encode()).hexdigest()
+    with tempfile.NamedTemporaryFile(dir=DIR, mode="w") as file:
+        json.dump(proof, file)
+        file.flush()
+        os.fsync(file.fileno())
+        os.link(file.name, dump.with_suffix(".verified.json"))
+    fd = os.open(DIR, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def offline_input(dump, digest):
+    path = dump.with_suffix(".verified.json")
+    require(
+        path.is_file() and not path.is_symlink() and path.stat().st_mode & 0o077 == 0,
+        "No private recovery receipt",
+    )
+    require(path.stat().st_size <= 16 * 1024 * 1024, "Oversized recovery receipt")
+    proof = json.loads(path.read_bytes())
+    require(
+        proof["version"] == 1
+        and proof["dump"] == digest
+        and re.fullmatch("[0-9a-f]{64}", proof["database"]),
+        "Unmatched recovery receipt",
+    )
+    require(
+        hashlib.sha256(proof["objects"].encode()).hexdigest() == proof["inventoryDigest"],
+        "Damaged media inventory",
+    )
+    rows = list(read_rows(proof["objects"]))
+    require(rows and len({r[0] for r in rows}) == len(rows), "Missing or repeated backup objects")
+    return proof["database"], rows
+
+
+def verify_registered(sql, rows, required):
+    # Keys have already been restricted to lowercase hex plus a fixed suffix.
+    require(set(required) <= set(rows), "Recovery receipt omits an editorial resource")
+    for pos in range(0, len(rows), 500):
+        block = rows[pos : pos + 500]
+        keys = ",".join("'" + r[0] + "'" for r in block)
+        actual = sql(
+            "SELECT object_key,sha256,byte_count FROM media_objects WHERE object_key IN (" + keys + ")"
+        )
+        require(
+            set(read_rows(actual)) == set(block), "Media receipt does not match the restored registry"
+        )
 
 
 def fingerprints(tables):
@@ -188,6 +340,12 @@ def read_rows(text):
         yield key, name, digest, int(size)
 
 
+def verify_files(rows):
+    for key, _, digest, n in rows:
+        path = OBJECTS / key
+        require(sha(path) == digest and path.stat().st_size == n, "Backup content changed")
+
+
 def archive_files(t, rows):
     needed = [r for r in rows if not (OBJECTS / r[0]).exists()]
     while needed:
@@ -210,9 +368,7 @@ def archive_files(t, rows):
                 f.flush()
                 os.fsync(f.fileno())
                 os.link(f.name, OBJECTS / key)
-    for key, _, digest, n in rows:
-        path = OBJECTS / key
-        require(sha(path) == digest and path.stat().st_size == n, "Backup content changed")
+    verify_files(rows)
 
 
 def restore_files(env, rows):
@@ -233,9 +389,11 @@ def restore_files(env, rows):
                 "-T",
                 "--rm",
                 "--no-deps",
+                "--user",
+                "65534:65534",
                 "--entrypoint",
                 "tar",
-                "site",
+                "prepare",
                 "-xf",
                 "-",
                 "-C",
@@ -251,18 +409,55 @@ def restore_files(env, rows):
         "-T",
         "--rm",
         "--no-deps",
+        "--user",
+        "65534:65534",
         "--entrypoint",
         "bash",
-        "site",
+        "prepare",
         "-ec",
         "set -o pipefail;cd /media;sha256sum --check --strict --status -",
     ]
     run(command, env, "".join(f"{digest}  {name}\n" for _, name, digest, _ in rows).encode())
 
 
+def restore_database(env, dump, sql):
+    require(
+        sql("SELECT current_database(),current_setting('listen_addresses')=''") == "econdev|t",
+        "Not an isolated database",
+    )
+    sql("CREATE ROLE newsroom NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;")
+    with dump.open("rb") as backup:
+        run(
+            [
+                *COMPOSE,
+                "exec",
+                "-T",
+                "--user",
+                "postgres",
+                "db",
+                "pg_restore",
+                "--exit-on-error",
+                "--single-transaction",
+                "-U",
+                "postgres",
+                "-d",
+                "econdev",
+            ],
+            env,
+            src=backup,
+        )
+    require_isolation(sql)
+
+
 def main():
     cli = argparse.ArgumentParser()
-    cli.add_argument("--include-candidates", action="store_true")
+    modes = cli.add_mutually_exclusive_group()
+    modes.add_argument("--include-candidates", action="store_true")
+    modes.add_argument(
+        "--offline",
+        metavar="VERIFIED_DUMP_NAME",
+        help="Recheck a verified local set without the original server",
+    )
     args = cli.parse_args()
     os.umask(0o077)
     require(
@@ -274,56 +469,56 @@ def main():
     require(
         DIR.stat().st_mode & 0o077 == 0 and OBJECTS.stat().st_mode & 0o077 == 0, "Unsafe permissions"
     )
-    remote = Target("vultr")
-    found = set(remote.sql("SELECT tablename FROM pg_tables WHERE schemaname='public'").splitlines())
-    tables = TABLES + tuple(name for name in OPTIONAL if name in found)
-    has_video = "video_files" in tables
-    compare = fingerprints(tables)
-    inventory = (
-        EDITOR
-        + (" OR object_key IN (SELECT object_key FROM video_files)" if has_video else "")
-        + " ORDER BY object_key;"
-    )
-    summary = remote.sql(compare)
-    report = run(["infra/vultr/backup-dev.sh"]).decode().strip()
-    label = report.split("/")[-1]
-    require(re.fullmatch(r"\d{8}T\d{6}Z-[a-f0-9]{12}\.dump", label), "Unexpected archive name")
-    dump = DIR / label
-    require(sha(dump).startswith(dump.stem.split("-")[-1]), "Invalid archive")
-    print("Private backup sealed", round(monotonic() - start), "s", flush=True)
+    offline = args.offline is not None
+    if offline:
+        dump, digest = verified_dump(args.offline)
+        summary, saved = offline_input(dump, digest)
+        print("Independent recovery from private disk", dump.name, flush=True)
+    else:
+        remote = Target("vultr")
+        found = set(remote.sql(INVENTORY_SQL).splitlines())
+        summary = db_digest(remote.sql, found)
+        report = run(["infra/vultr/backup-dev.sh"]).decode().strip()
+        dump, digest = verified_dump(report.split("/")[-1])
+        print("Private backup sealed", round(monotonic() - start), "s", flush=True)
+    restore_start = monotonic()
     with empty_database() as env:
 
         def sql(s):
             return run(["site/ops/psql.sh", "-qAt"], env, s.encode()).decode().strip()
 
+        restore_database(env, dump, sql)
+        restored = set(sql(INVENTORY_SQL).splitlines())
+        tables = scope(restored)
+        validate_exclusions(sql, restored)
         require(
-            sql("SELECT current_database(),current_setting('listen_addresses')=''") == "econdev|t",
-            "Not an isolated database",
-        )
-        sql("CREATE ROLE newsroom LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;")
-        with dump.open("rb") as backup:
-            run(
-                [
-                    *COMPOSE,
-                    "exec",
-                    "-T",
-                    "--user",
-                    "postgres",
-                    "db",
-                    "pg_restore",
-                    "--exit-on-error",
-                    "--single-transaction",
-                    "-U",
-                    "postgres",
-                    "-d",
-                    "econdev",
-                ],
-                env,
-                src=backup,
-            )
-        require(
-            summary == sql(compare),
+            summary == db_digest(sql, restored),
             "An edit occurred during the dump or the restored rows differ. Repeat the check.",
+        )
+        print(
+            "Compared all data tables and confirmed",
+            len(EMPTY & restored),
+            "empty credential tables in",
+            round(monotonic() - restore_start),
+            "s",
+            flush=True,
+        )
+        snapshot = boundaries(sql)
+        print(
+            "Snapshot held offline. Schedules / pending notices / active staff",
+            snapshot["scheduled"],
+            snapshot["pending"],
+            snapshot["accounts"],
+            flush=True,
+        )
+        inventory = (
+            EDITOR
+            + (
+                " OR object_key IN (SELECT object_key FROM video_files)"
+                if "video_files" in restored
+                else ""
+            )
+            + " ORDER BY object_key;"
         )
         require(
             sql("""SELECT last_value+is_called::integer>coalesce((SELECT max(id) FROM
@@ -331,23 +526,13 @@ def main():
             == "t",
             "ID sequence collision",
         )
-        if "ability_keys" in tables:
-            require(sql("SELECT count(*) FROM ability_keys") == "0", "Do not restore tool credentials")
-        if "automation_sources" in tables:
-            require(
-                sql("SELECT count(*) FROM automation_keys") == "0", "Do not restore machine credentials"
-            )
+        if "automation_terms" in tables:
             require(
                 sql(
                     "SELECT last_value+is_called::integer>coalesce((SELECT max(id) FROM automation_terms),0) FROM content_id"
                 )
                 == "t",
                 "Term ID sequence collision",
-            )
-        if "staff_control" in tables:
-            require(
-                sql("SELECT count(*) FROM staff_invites") == "0",
-                "Outstanding invites must not be restored",
             )
         if "reader_comments" in tables:
             require(
@@ -373,7 +558,10 @@ def main():
         )
         rows = list(read_rows(sql(inventory)))
         require(rows, "Expected editor assets")
-        if args.include_candidates:
+        if offline:
+            verify_registered(sql, saved, rows)
+            rows = saved
+        elif args.include_candidates:
             from storage_audit import candidate_files
 
             receipts = candidate_files(sql)
@@ -388,7 +576,15 @@ def main():
                 shutil.disk_usage(DIR).free > 4 * sum(row[3] for row in rows),
                 "Insufficient private restore space",
             )
-        archive_files(remote, rows)
+        if offline:
+            require(
+                shutil.disk_usage(DIR).free > 3 * sum(row[3] for row in rows),
+                "Insufficient private restore space",
+            )
+            verify_files(rows)
+        else:
+            archive_files(remote, rows)
+        print("Verified private media copies at", round(monotonic() - start), "s", flush=True)
         restore_files(env, rows)
         print(
             "Private media files restored and verified",
@@ -397,6 +593,14 @@ def main():
             "bytes",
             flush=True,
         )
+        require_isolation(sql)
+        require(boundaries(sql) == snapshot, "Recovery state changed while inspecting files")
+    if not offline:
+        changes = drift(snapshot, boundaries(remote.sql))
+        if changes:
+            print("Snapshot is historical. Reconcile before any restart", ", ".join(changes), flush=True)
+        seal(dump, digest, summary, rows)
+        print("Verified for offline recovery", dump.name, flush=True)
     print(
         "Restore drill OK",
         round(monotonic() - start),
