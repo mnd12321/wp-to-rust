@@ -14,6 +14,11 @@ const input=JSON.parse(Buffer.concat(chunks));
 const browser=await chromium.launch({headless:true,args:[
   "--disable-background-networking","--host-resolver-rules=MAP * ~NOTFOUND",
 ]});
+function onlyManager(html){
+  return html.replace(/<script[^>]*src="https:\/\/www\.googletagmanager\.com\/gtag\/js[^>]*><\/script>/g,"")
+    .replace(/gtag\('js',new Date\(\)\);gtag\('config','[^']+'\);/g,"");
+}
+const conditions=["no-gtm","no-google","denied","granted","pending","slow","restored"];
 async function inspect(name,order,mode){
   const context=await browser.newContext({serviceWorkers:"block",locale:"ko-KR"});
   try{
@@ -28,10 +33,22 @@ async function inspect(name,order,mode){
     const loaded={ads:0,taboola:0,push:0,js:0,author:0,location:0};
     let tags=input[name];
     if(mode==="legacy")tags=tags.replace("'send_to':'"+input.ga+"',","");
-    if(mode==="single"){
-      tags=tags.replace(/<script[^>]*src="https:\/\/www\.googletagmanager\.com\/gtag\/js[^>]*><\/script>/g,"")
-        .replace(/gtag\('config','[^']+'\);/g,"");
-
+    if(mode==="single")tags=onlyManager(tags);
+    const condition=conditions.includes(order);
+    const silent=order==="no-google"||(mode==="single"&&order==="no-gtm");
+    const denied=order==="denied"||order==="pending";
+    if(denied||order==="granted"){
+      // A separate simulated consent signal in a fresh, networkless context.
+      // Never assume that the publisher or a real visitor made this choice.
+      await context.addInitScript(({denied,pending})=>{
+        const value=denied?"denied":"granted";
+        window.dataLayer=[];
+        function signal(){window.dataLayer.push(arguments)}
+        signal("consent","default",{
+          ad_storage:value,analytics_storage:value,ad_user_data:value,ad_personalization:value,
+          ...(pending?{wait_for_update:15000}:{}),
+        });
+      },{denied,pending:order==="pending"});
     }
     // The article event runs at the end of the document, after the related links.
     const point=tags.lastIndexOf("<script>window._taboola.push({flush:true})");
@@ -44,7 +61,7 @@ async function inspect(name,order,mode){
       const u=new URL(req.url());
       if(req.isNavigationRequest()&&req.url()===origin&&!navigated){
         navigated=true;
-        if(full)return route.fulfill({contentType:"text/html; charset=utf-8",body:full[name]});
+        if(full)return route.fulfill({contentType:"text/html; charset=utf-8",body:mode==="single"?onlyManager(full[name]):full[name]});
         return route.fulfill({contentType:"text/html",body:
           '<!doctype html><meta charset="utf-8"><title>가상 방문</title><script>window._taboola=[]</script>'+tags+
           (interactions? `<style>${input.interaction.css}</style><script defer src="/static/reader.js"></script>
@@ -69,11 +86,15 @@ async function inspect(name,order,mode){
       if(u.hostname==="www.googletagmanager.com" && req.resourceType()==="script"){
         if(u.pathname==="/gtm.js"&&u.searchParams.get("id")===input.gtm){
           numbers[1]++;
+          if(order==="no-gtm"||order==="no-google")return route.abort("failed");
+          if(order==="slow")await delay(1100);
           if(order==="ga-first")await delay(220);
           return route.fulfill({contentType:"application/javascript",body:input.bootstrap});
         }
         if(u.pathname==="/gtag/js"&&u.searchParams.get("id")===input.ga){
           numbers[0]++;
+          if(order==="no-google")return route.abort("failed");
+          if(order==="slow")await delay(950);
           if(order==="manager-first")await delay(220);
           return route.fulfill({contentType:"application/javascript",body:input.analytics});
         }
@@ -130,14 +151,34 @@ async function inspect(name,order,mode){
       },{article:name==="article",client:full.client,slot:full.slot});
       if(!tagsOK)numbers[6]++;
     }
+    if(order==="restored"){
+      await page.evaluate(()=>{
+        window.dispatchEvent(new PageTransitionEvent("pagehide",{persisted:true}));
+        window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));
+      });
+      await delay(800);
+    }
     await page.evaluate(()=>window.dispatchEvent(new Event("pagehide")));
     await delay(400);
-    if(full&&Object.entries(loaded).some(([k,n])=>n!==(k==="author"?Number(name==="article"):1))){
+    const attributed=!silent && order!=="pending";
+    if(full&&Object.entries(loaded).some(([k,n])=>{
+      if(k==="author")return n!==Number(attributed&&name==="article");
+      if(k==="location")return n!==Number(attributed);
+      return n!==1;
+    })){
       numbers[6]++;
     }
     if(interactions){
       console.log(mode,order,...events,numbers[3],numbers[4],numbers[6]);
       return events[0]>0&&events[1]===0&&events[2]===0&&events[3]===Number(mode==="mobile")&&events[4]===Number(mode==="mobile")&&events[5]===1&&events[6]===1&&numbers[3]===1&&numbers[4]===1&&numbers[6]===0;
+    }
+    if(condition){
+      const stored=(await context.cookies(origin)).some(c=>/^_ga(_|$)/.test(c.name));
+      console.log(name,order,mode,...numbers,Number(stored));
+      return numbers[1]===1&&numbers[2]===0&&numbers[3]===Number(attributed)&&
+        numbers[4]===Number(attributed&&name==="article")&&numbers[6]===0&&
+        (!denied&&!silent||!stored)&&(!silent||numbers[5]===0)&&
+        (order!=="granted"||stored);
     }
     console.log(name,order,mode,...numbers);
     return numbers[1]===1&&numbers[2]===0&&numbers[3]===1&&numbers[4]===Number(name==="article")&&numbers[6]===0;
@@ -156,9 +197,15 @@ try{
       for(const order of ["normal","ga-first","manager-first","late-reader"]) tasks.push(["article",order,size]);
     }
   }
+  if(input.conditions){
+    for(const name of ["article","home"]){
+      for(const order of conditions)tasks.push([name,order,"candidate"]);
+      tasks.push([name,"no-gtm","single"]);
+    }
+  }
   for(let i=0;i<tasks.length;i+=2){
     const passing=await Promise.all(tasks.slice(i,i+2).map(t=>inspect(...t)));
-    if(passing.some((pass,j)=>!pass && ["candidate","mobile","wide"].includes(tasks[i+j][2])))ok=false;
+    if(passing.some((pass,j)=>!pass && (input.conditions||["candidate","mobile","wide"].includes(tasks[i+j][2]))))ok=false;
   }
 }finally{await browser.close()}
 if(!ok)process.exitCode=1;

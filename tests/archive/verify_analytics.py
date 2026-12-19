@@ -84,7 +84,13 @@ def main():
     p.add_argument("--compare", action="store_true")
     p.add_argument("--interactions", action="store_true")
     p.add_argument("--full-page", action="store_true")
+    p.add_argument(
+        "--conditions",
+        action="store_true",
+        help="Also simulate loader failures, consent and page restoration",
+    )
     args = p.parse_args()
+    require(not args.conditions or args.full_page)
     require(not args.full_page or (args.interactions and not args.compare))
     config = extract()
     proof = render(Target(args.target))
@@ -97,6 +103,7 @@ def main():
         "ga": ga,
         "gtm": gtm,
         "compare": args.compare,
+        "conditions": args.conditions,
     }
     require(all(gtm in payload[name] and ga in payload[name] for name in ("home", "article")))
     require(payload["article"].count("'send_to':'" + ga + "',") == 1)
@@ -177,10 +184,16 @@ def main():
         ],
         input=json.dumps(payload).encode(),
         capture_output=True,
-        timeout=135,
+        timeout=230 if args.conditions else 135,
         check=False,
     )
     for row in run.stdout.decode().splitlines():
+        if re.fullmatch(
+            r"(home|article) (no-gtm|no-google|denied|granted|pending|slow|restored) (candidate|single) [0-9 ]{13,80}",
+            row,
+        ):
+            print(row)
+            continue
         if re.fullmatch(r"(mobile|wide) (normal|ga-first|manager-first|late-reader) [0-9 ]{11,72}", row):
             print(row)
             continue
@@ -195,7 +208,11 @@ def main():
         )
     require(run.returncode == 0)
     if args.full_page:
-        require(len(run.stdout.decode().splitlines()) == 14)
+        require(len(run.stdout.decode().splitlines()) == (30 if args.conditions else 14))
+        if args.conditions:
+            print(
+                "Interrupted and consent simulations checked. Final condition column records GA cookie presence only."
+            )
         print(
             "Actual reader DOM, article author, GA destinations, AdSense and Taboola request URLs, slot and queue order OK"
         )
