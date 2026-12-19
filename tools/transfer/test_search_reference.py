@@ -139,6 +139,53 @@ class Reference(unittest.TestCase):
         self.assertFalse(retained(prefix.strip() + " 핵", long))
         self.assertFalse(retained(text, [dict(kind="legacy", html=text)]))
 
+    def test_paragraph_break_is_a_word_boundary_but_not_a_join(self):
+        sentence = "국회는 올해 국토교통위원회 심사 결과와 주민 의견을 공개하기로 했다. " * 4
+        for separator in ("<br><br>", "<br/>", "<BR />"):
+            block = [{"kind": "paragraph", "html": sentence.rstrip() + separator + "국회 소식이다."}]
+            self.assertTrue(retained(sentence.rstrip(), block))
+            self.assertFalse(retained(sentence.rstrip() + "국회", block))
+            self.assertFalse(retained("국회 소식이다.", block))
+        a = "시범 통행료의 상한은 100"
+        self.assertFalse(
+            retained(a + "000원이다.", [{"kind": "paragraph", "html": a + "<br>000원이다."}])
+        )
+
+    def test_only_a_proven_single_paragraph_inside_plain_legacy_containers(self):
+        p, h, now, images = sample()
+        from publication import digest
+
+        text = h["description"]
+        p["doc"]["blocks"] = [dict(kind="legacy", html=text)]
+        outer = '<!-- wp:generateblocks/container {"uniqueId":"xyz"} -->\n'
+        end = "\n<!-- /wp:generateblocks/container -->"
+        content = f"<!-- wp:paragraph -->\n<p>{text}</p>\n<!-- /wp:paragraph -->"
+        correct = 2 * outer + content + 2 * end
+
+        def probe(raw, valid=True):
+            p["source"] = [raw]
+            p["hash"] = digest(raw)
+            p["doc"]["blocks"][0]["sourceKey"] = digest(f"{p['id']}/0/{raw}") if valid else "b" * 64
+            row = projection(p, h, now, images)
+            self.assertEqual(row["review"], not row["defaults"])
+            return row["defaults"]
+
+        self.assertFalse(probe(content))
+        self.assertFalse(probe(correct, False))
+        self.assertFalse(probe(correct.replace('"xyz"', "false")))
+        self.assertFalse(probe(correct.replace("uniqueId", "hideOnDesktop")))
+        self.assertFalse(probe(correct.replace("uniqueId", "isDynamic")))
+        self.assertFalse(probe(outer + content + 2 * end))
+        self.assertFalse(probe(outer + content + content + end))
+        self.assertFalse(probe(correct.replace(text, text + " 바뀐 문구")))
+        self.assertFalse(probe(correct.replace("<p>", "<p hidden>")))
+        self.assertFalse(
+            probe(correct.replace("xyz", 'xyz"} --> <style>p{display:none}</style> <!-- {"a":"x'))
+        )
+        self.assertEqual(probe(correct), {"seoDescription": text})
+        p["doc"]["blocks"][0]["html"] = ""
+        self.assertFalse(probe(correct))
+
     def test_correct_only_verified_downscaled_dimensions(self):
         from share_images import header_size, intrinsic
 

@@ -20,7 +20,7 @@ from urllib.parse import unquote
 
 from catalog import MOUNT, CatalogError, encode_route
 from ingest import apply
-from publication import ARCHIVE, ORIGIN, media_rows, posts, require
+from publication import ARCHIVE, ORIGIN, digest, media_rows, posts, require
 from share_images import resolve_images, verify_images
 from target import Target, TransferError
 
@@ -62,6 +62,10 @@ class Text(HTMLParser):
         self.feed(source)
         self.close()
 
+    def handle_starttag(self, tag, attrs):
+        if tag == "br":
+            self.parts.append(" ")
+
     def handle_data(self, value):
         self.parts.append(value)
 
@@ -85,6 +89,51 @@ def retained(value, blocks):
             continue
         source = normalize("".join(Text(b.get("html", "")).parts))
         if source == needle or (len(needle) >= 120 and source.startswith(needle + " ")):
+            return True
+    return False
+
+
+def nested_paragraph(value, post):
+    """Admit a locked block only with the entire plain paragraph and source evidence."""
+    blocks = post["doc"]["blocks"]
+    raw = post.get("source", [])
+    if not 12 <= len(value) <= 1000 or UNSAFE.search(value) or len(blocks) != len(raw):
+        return False
+    start = re.compile(r"<!-- wp:generateblocks/container (\{[^<>\r\n]{0,512}\}) -->")
+    end = "<!-- /wp:generateblocks/container -->"
+    paragraph = f"<!-- wp:paragraph -->\n<p>{value}</p>\n<!-- /wp:paragraph -->"
+    for index, (block, source) in enumerate(zip(blocks, raw, strict=True)):
+        if block.get("kind") != "legacy" or block.get("html") != value:
+            continue
+        if block.get("sourceKey") != digest(f"{post['id']}/{index}/{source}"):
+            continue
+        if digest("".join(raw)) != post.get("hash"):
+            continue
+        lines = source.strip().splitlines()
+        count = (len(lines) - 3) // 2
+        if (
+            not 1 <= count <= 8
+            or lines[count:-count] != paragraph.splitlines()
+            or lines[-count:] != [end] * count
+        ):
+            continue
+        for opening in lines[:count]:
+            match = start.fullmatch(opening)
+            if not match:
+                break
+            try:
+                options = json.loads(match[1])
+            except ValueError:
+                break
+            if (
+                options.keys() - {"uniqueId", "isDynamic", "blockVersion"}
+                or not isinstance(options.get("uniqueId", "_"), str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", options.get("uniqueId", "_"))
+                or type(options.get("isDynamic", True)) is not bool
+                or type(options.get("blockVersion", 1)) is not int
+            ):
+                break
+        else:
             return True
     return False
 
@@ -171,7 +220,7 @@ def projection(post, head, current, images):
             # Never replace deliberately entered wording with the output of
             # a filter which might have interpreted percent signs as tokens.
             review = compact(text) != compact(current["description"])
-        elif retained(text, doc["blocks"]):
+        elif retained(text, doc["blocks"]) or nested_paragraph(text, post):
             defaults["seoDescription"] = text
         else:
             review = True
