@@ -391,7 +391,7 @@ pub async fn view(
     headers: HeaderMap,
     actor: Option<axum::Extension<crate::staff::Actor>>,
 ) -> Result<Response> {
-    let response = read(s, uri, actor.map(|a| a.0)).await?;
+    let response = crate::reader_cache::read(&s, uri, &headers, actor.map(|a| a.0)).await?;
     if response.status() == StatusCode::OK
         && let Some(tag) = response.headers().get(ETAG)
         && tag.to_str().is_ok_and(|t| unchanged(&headers, t))
@@ -401,7 +401,11 @@ pub async fn view(
     Ok(response)
 }
 
-async fn read(s: Site, uri: Uri, actor: Option<crate::staff::Actor>) -> Result<Response> {
+pub(crate) async fn read(
+    s: Site,
+    uri: Uri,
+    actor: Option<crate::staff::Actor>,
+) -> Result<Response> {
     let path = uri.path();
     let params: Params = form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
         .into_owned()

@@ -81,6 +81,7 @@ OPTIONAL = (
     "delivery_intents",
     "delivery_attempts",
     "delivery_retries",
+    "reader_freshness",
 )
 
 

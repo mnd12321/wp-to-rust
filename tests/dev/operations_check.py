@@ -1,0 +1,177 @@
+"""Public render exclusion, concurrent withdrawal and diagnostic privacy in a disposable DB."""
+
+import json
+import os
+import subprocess
+import sys
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPConnection
+from pathlib import Path
+
+from http_check import check, req
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/transfer"))
+from target import Target
+
+API = "/api/operations"
+
+
+def public(path, status=200, **headers):
+    c = HTTPConnection("127.0.0.1", 4281, timeout=12)
+    try:
+        c.request("GET", path, headers=headers)
+        res = c.getresponse()
+        data = res.read()
+        assert res.status == status, (path, res.status, status)
+        assert "no-store" in res.getheader("Cache-Control")
+        assert "noindex" in res.getheader("X-Robots-Tag")
+        rid = uuid.UUID(res.getheader("X-Request-Id"))
+        return data, res.getheader("X-Reader-Cache"), str(rid)
+    finally:
+        c.close()
+
+
+def main():
+    assert __debug__ and os.environ.get("ECON_LOOP_PORT") == "4281"
+    t = Target("disposable")
+
+    def report():
+        return check("GET", API)
+
+    def control(action, version, status=200):
+        return check("POST", API, dict(action=action, version=version), status)
+
+    def metrics():
+        return report()["cache"]
+
+    assert metrics()["enabled"]
+    suffix = uuid.uuid4().hex[:12]
+    title = "발행 확인 " + suffix
+    doc = dict(
+        title=title,
+        author="홍길동",
+        category="economy",
+        slug="sample-" + suffix,
+        tags=["실험"],
+        blocks=[dict(kind="paragraph", html="정상 기사")],
+    )
+    post = check("POST", "/api/articles", req(doc, "publish"))
+    path = post["livePath"]
+    preview = "/preview/" + str(post["id"]) + "/"
+    first = public(path)
+    again = public(path)
+    assert first[0] == again[0] and title.encode() in again[0]
+    assert first[1] == "miss" and again[1] == "hit" and first[2] != again[2]
+    amp = public(path + "?amp=1")
+    assert amp[1] == "miss" and amp[0] != first[0] and public(path + "?amp=1")[1] == "hit"
+    assert public("/")[1] == "miss" and public("/")[1] == "hit"
+    assert public(path, Cookie="desk=simulated")[1] == "bypass"
+    assert public(path + "?other=" + suffix)[1] == "bypass"
+    assert public("/?s=" + suffix)[1] == "bypass"
+    for addr in ["/feed/", "/news-sitemap.xml", preview]:
+        assert public(addr)[1] == "bypass"
+    assert public("/economy/missing-" + suffix + "/", 404)[1] != "hit"
+    assert public(path.rstrip("/"), 301)[1] != "hit"
+    assert public(path, 403, Host="invalid.test")[1] is None
+    assert suffix not in json.dumps(report(), ensure_ascii=False)
+    draft = check("POST", "/api/articles", req(dict(doc, title="미발행 " + suffix), "save", post))
+    assert public(path)[0] == first[0] and public(path)[1] == "hit"
+    assert "미발행".encode() in public(preview)[0]
+    assert "미발행".encode() not in public(path)[0]
+    renewed = dict(doc, title="새 제목 " + suffix)
+    revised = check("POST", "/api/articles", req(renewed, "publish", draft))
+    with ThreadPoolExecutor(12) as pool:
+        hits = list(pool.map(lambda _: public(path), range(24)))
+    assert all(renewed["title"].encode() in data for data, _, _ in hits)
+    assert sum(k == "miss" for _, k, _ in hits) == 1
+    assert public(path + "?amp=1")[1] == "miss"
+    v = metrics()["version"]
+    control("disable", v)
+    assert not metrics()["enabled"] and public(path)[1] == "bypass"
+    control("enable", v, 409)
+    control("enable", v + 1)
+    assert public(path)[1] == "miss" and public(path)[1] == "hit"
+    control("clear", v + 2)
+    assert metrics()["entries"] == 0 and public(path)[1] == "miss"
+    control("unknown", v + 3, 422)
+    # A lost DB connection must never allow a stale memory response.
+    t.sql("REVOKE SELECT ON reader_freshness FROM newsroom")
+    try:
+        assert renewed["title"].encode() not in public(path, 503)[0]
+    finally:
+        t.sql("GRANT SELECT ON reader_freshness TO newsroom")
+    control("clear", v + 3)
+
+    # Pause *after* the public story row has been read. A later request for the
+    # withdrawn address must finish before the old renderer is released.
+    with (
+        ThreadPoolExecutor(2) as pool,
+        subprocess.Popen(
+            t.command(["site/ops/psql.sh", "-qAt"]),
+            cwd=ROOT,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        ) as blocker,
+    ):
+        try:
+            blocker.stdin.write(
+                "BEGIN; SET LOCAL idle_in_transaction_session_timeout='15s'; LOCK TABLE publisher_identity IN ACCESS EXCLUSIVE MODE; SELECT 1;\n"
+            )
+            blocker.stdin.flush()
+            assert blocker.stdout.readline().strip() == "1"
+            old = pool.submit(public, path, 404)
+            for _ in range(18):
+                if (
+                    t.sql(
+                        "SELECT count(*) FROM pg_locks WHERE relation='publisher_identity'::regclass AND NOT granted"
+                    )
+                    != "0"
+                ):
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError("no suspended renderer")
+            hidden = check("POST", "/api/articles", req(renewed, "unpublish", revised))
+            later = pool.submit(public, path, 404)
+            assert renewed["title"].encode() not in later.result(timeout=4)[0]
+        finally:
+            blocker.communicate("ROLLBACK;\n", timeout=5)
+        assert renewed["title"].encode() not in old.result(timeout=5)[0]
+    assert public(path, 404)[1] != "hit" and public(path + "?amp=1", 404)[1] != "hit"
+    check("POST", "/api/articles", req(doc, "publish", hidden))
+    assert title.encode() in public(path)[0]
+    # No editor transaction occurs at this deadline. The old home must disappear
+    # from memory as soon as the next issue becomes eligible.
+    ident = int(post["id"])
+    t.sql(f"UPDATE articles SET published_at=now()+interval '2 seconds' WHERE id={ident}")
+    assert title.encode() not in public("/")[0]
+    assert public("/")[1] == "hit"
+    assert title.encode() not in public(path, 404)[0]
+    before = metrics()["epoch"]
+    for _ in range(32):
+        if title.encode() in public("/")[0]:
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("publication boundary served a stale home")
+    assert metrics()["epoch"] == before and title.encode() in public(path)[0]
+    assert public(path)[1] == "hit"
+    t.sql(f"BEGIN;UPDATE articles SET published_at=now()+interval '1 day' WHERE id={ident};ROLLBACK")
+    assert metrics()["epoch"] == before and public(path)[1] == "hit"
+    stats = report()
+    assert 0 < stats["cache"]["bytes"] <= stats["cache"]["limit"]
+    assert stats["cache"]["hits"] > 0 and stats["cache"]["misses"] > 0
+    assert stats["responses"]["notFound"] >= 3 and stats["responses"]["moved"] >= 1
+    assert any(issue["id"] and issue["status"] == 503 for issue in stats["recent"])
+    assert suffix not in json.dumps(stats, ensure_ascii=False)
+    print(
+        "Bounded public render cache, revision fence, in-flight withdrawal, failures, AMP and diagnostics privacy OK"
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -110,6 +110,8 @@ try{
   const editor=await user("desk","editor");
   const restricted=await user("limited","editor",true);
   for(const p of [writer,helper,restricted]){
+    await p.request("/api/operations",403);
+    await p.request("/api/operations",403,"POST",{action:"clear",version:1});
     await p.request("/api/delivery",403);
     await p.request("/api/delivery/1",403,"POST",{attempts:3,generation:1});
     await p.request("/api/distribution",403);
@@ -125,6 +127,9 @@ try{
     assert.equal((await p.request("/api/articles")).total,0);
   }
   await editor.request("/api/review");
+  await editor.request("/api/operations",403);
+  await editor.request("/api/operations",403,"POST",{action:"disable",version:1});
+  await admin.request("/api/operations");
   await editor.request("/api/delivery");
   await editor.request("/api/delivery/1",403,"POST",{attempts:3,generation:1});
   await editor.request("/api/distribution");

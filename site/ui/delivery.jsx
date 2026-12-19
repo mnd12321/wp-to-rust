@@ -45,7 +45,7 @@ export default function Delivery(){
  useEffect(()=>{if(data&&page>1&&!data.items.length)go(Math.max(1,Math.ceil(data.total/30)))},[data,page]);
  return <><Header section="posts"/><main className="frame job-list feed-list delivery">
    <a href="/desk/distribution" className="job-back"><ArrowLeft/>피드 관리</a>
-   <div className="page-title"><h1>발행 알림</h1><span className="stretch"/><Icon label="목록 새로고침" onClick={()=>refresh()}><RefreshCw/></Icon></div>
+   <div className="page-title"><h1>발행 알림</h1><span className="stretch"/>{member.admin&&<a className="link" href="/desk/operations">운영 상태</a>}<Icon label="목록 새로고침" onClick={()=>refresh()}><RefreshCw/></Icon></div>
    <p>비공개 시험용입니다. 같은 주소는 최근 변경만 표시합니다. 실제 캐시와 검색 색인에는 영향이 없습니다.</p>
    <div className="delivery-tools">
     <div className="delivery-filters" role="group" aria-label="작업 상태">{filters.map(([key,name,n])=>

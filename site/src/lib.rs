@@ -4,6 +4,8 @@ mod channels;
 mod draft_blocks;
 pub use channels::Channels;
 pub mod db;
+mod operations;
+mod reader_cache;
 pub use pages::{archive_proof, release_proof};
 mod delivery;
 pub use delivery::record_local;
@@ -47,6 +49,8 @@ use tower_http::services::ServeDir;
 #[derive(Clone)]
 pub struct Site {
     pub pool: Pool,
+    cache: Arc<reader_cache::Cache>,
+    monitor: Arc<operations::Monitor>,
     pub(crate) sessions: Arc<session::Memory>,
     pub images: Arc<tokio::sync::Semaphore>,
 }
@@ -162,6 +166,8 @@ fn local_request(req: &Request<Body>) -> bool {
                 )))
 }
 async fn guard(State(site): State<Site>, req: Request, next: Next) -> Response {
+    let started = std::time::Instant::now();
+    let group = operations::group(req.uri().path());
     let mut res = if local_request(&req) {
         staff::route(&site, req, next)
             .await
@@ -169,6 +175,10 @@ async fn guard(State(site): State<Site>, req: Request, next: Next) -> Response {
     } else {
         (StatusCode::FORBIDDEN, "접근이 제한된 개발 환경입니다.").into_response()
     };
+    let id = site.monitor.record(group, res.status(), started);
+    if let Ok(value) = HeaderValue::from_str(&id) {
+        res.headers_mut().insert("x-request-id", value);
+    }
     if res.status() == StatusCode::SERVICE_UNAVAILABLE {
         res.headers_mut()
             .insert("retry-after", HeaderValue::from_static("30"));
@@ -212,6 +222,8 @@ async fn editor() -> Html<&'static str> {
 pub fn app(pool: Pool) -> Router {
     let site = Site {
         pool,
+        cache: Arc::default(),
+        monitor: Arc::default(),
         images: Arc::new(tokio::sync::Semaphore::new(1)),
         sessions: Arc::default(),
     };
@@ -303,6 +315,11 @@ pub fn app(pool: Pool) -> Router {
             "/api/automation/{id}",
             get(automation_review::detail)
                 .merge(post(automation_review::resolve).layer(DefaultBodyLimit::max(1024))),
+        )
+        .route(
+            "/api/operations",
+            get(operations::report)
+                .merge(post(operations::control).layer(DefaultBodyLimit::max(512))),
         )
         .route("/api/delivery", get(delivery::list))
         .route(

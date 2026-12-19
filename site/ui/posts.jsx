@@ -29,7 +29,7 @@ export default function Posts(){
  };
  const filtered=filters.q||filters.author||filters.category||filters.month;
  return <><Header section="posts"/><main className="frame posts">
-  <div className="page-title"><h1>글 관리</h1><span className="stretch"/>{member.canModerate&&<a className="btn light job-jump" href="/desk/distribution"><Rss/>피드 관리</a>}{member.canModerate&&<a className="btn light job-jump" href="/desk/automation"><Workflow/>자동 초안</a>}<a className="btn primary" href="/desk/new"><Plus/>새 글 쓰기</a></div>
+  <div className="page-title"><h1>글 관리</h1>{member.admin&&<a className="link operations-link" href="/desk/operations">운영 상태</a>}<span className="stretch"/>{member.canModerate&&<a className="btn light job-jump" href="/desk/distribution"><Rss/>피드 관리</a>}{member.canModerate&&<a className="btn light job-jump" href="/desk/automation"><Workflow/>자동 초안</a>}<a className="btn primary" href="/desk/new"><Plus/>새 글 쓰기</a></div>
   <div className="tabs">{Object.entries(statuses).map(([k,v])=><button key={k} aria-current={k===filters.status?"page":undefined} onClick={()=>change("status",k)}>{v}<b>{k==="all"?all:counts[k]||0}</b></button>)}</div>
   <div className="filters">
     <select aria-label="카테고리 필터" value={filters.category} onChange={e=>change("category",e.target.value)}><option value="">모든 카테고리</option><Categories/></select>

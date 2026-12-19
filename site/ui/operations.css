@@ -1,0 +1,48 @@
+.ops{max-width:1060px;padding-bottom:72px}
+.ops .page-title{margin-bottom:7px}
+.ops p,.ops dt,.ops-links span,.ops-recent :not(strong){color:var(--sub)}
+.ops p{line-height:1.7;margin:8px 0}
+.ops h2{font-size:20px;margin:0;font-weight:750;letter-spacing:-.04em}
+.ops section{padding-top:24px;margin-top:32px;border-top:1px solid var(--line)}
+.ops-title{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+.ops-facts{margin:18px 0 8px;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:15px;padding:20px;background:var(--faint);border-radius:8px}
+.ops dt{font-size:13px;font-weight:550}
+.ops dd{margin:5px 0 0;font-size:19px;font-weight:700}
+.ops{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ops-links{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
+#editor .ops-links a{display:grid;gap:6px;align-content:start;padding:16px;border:1px solid var(--line);border-radius:8px}
+#editor .ops-links a:hover{background:var(--faint);border-color:var(--blue)}
+.ops-links strong{display:flex;align-items:center;justify-content:space-between;color:var(--blue);font-size:16px}
+.ops table{width:100%;border-collapse:collapse;text-align:right;margin-top:18px}
+.ops th,.ops td{padding:10px 6px;border-bottom:1px solid var(--line)}
+.ops th:first-child{text-align:left}
+.ops thead{color:var(--sub);background:var(--faint)}
+.ops caption{text-align:left;font-size:14px;font-weight:600;padding-bottom:10px}
+.ops-recent{list-style:none;margin:15px 0 0;padding:0}
+.ops-recent li{display:grid;grid-template-columns:145px 110px 1fr auto;gap:10px;align-items:center;padding:12px 4px;border-bottom:1px solid var(--line)}
+.ops-recent code{font-size:13px;user-select:all}
+@media(max-width:970px){
+ .ops-facts{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .ops-recent li{grid-template-columns:145px 1fr auto;gap:5px}
+ .ops-recent code{grid-column:1/-1}
+}
+@media(max-width:600px){
+ .ops-links{grid-template-columns:1fr}
+ .ops-facts{grid-template-columns:repeat(2,minmax(0,1fr));padding:14px}
+ .ops dd{font-size:17px}
+ .ops h2{font-size:18px}
+ .ops-title{gap:6px}
+ #editor .ops-title .btn{padding:0 10px}
+ .ops-recent li{grid-template-columns:1fr auto}
+ .ops-recent time{grid-column:1/-1;font-size:13px}
+ .ops th,.ops td{padding:10px 4px;font-size:13px}
+ .ops th{word-break:keep-all}
+ .ops th:first-child{max-width:80px}
+ .posts .page-title .operations-link{order:2}
+}
+@media(max-width:460px){
+ #editor .posts .page-title h1{flex-basis:auto}
+ #editor .posts .page-title .operations-link{order:0;margin-left:auto}
+ .posts .page-title .stretch{display:block;flex-basis:100%;height:0}
+ .ops dd{font-size:16px}
+}
