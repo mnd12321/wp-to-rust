@@ -15,6 +15,8 @@ from time import monotonic
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
 
 from channels import extract
+from compare_reference import expected_search
+from search import reading_time
 from verify_public import BASE, Target, article_links, inspect, posts, snapshot
 
 ATTRIBUTION = re.compile(
@@ -91,6 +93,7 @@ def main():
     settings = extract()
     assert json.loads(target.sql("SELECT profile FROM channel_config WHERE singleton")) == settings
     truth = snapshot()
+    truth["reference"], truth["heads"] = expected_search("vultr")
     sys.path.insert(0, str(BASE / "tests/dev"))
     from publisher import identity
 
@@ -98,6 +101,8 @@ def main():
     frozen = {}
     for p in posts():
         p["links"] = article_links(p)
+        # Capture the full-text estimate before compacting 10k articles to image blocks.
+        p["readingTime"] = reading_time(p["doc"])
         p.pop("source", None)
         p["doc"]["blocks"] = [b for b in p["doc"]["blocks"] if b["kind"] == "image"]
         frozen[p["id"]] = p

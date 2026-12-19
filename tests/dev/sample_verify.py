@@ -1,11 +1,17 @@
 """Compare local known-good payload to dev HTTP. Read-only. Never sends public assets elsewhere."""
 
+import argparse
+import gzip
+import hashlib
+import http.client
+import json
+import re
 from contextlib import closing
-import argparse, gzip, hashlib, http.client, json, re
-from xml.etree import ElementTree as XML
-from sample_spec import OUT
-from media_http import media_response
 from datetime import datetime
+from xml.etree import ElementTree as XML
+
+from media_http import media_response
+from sample_spec import OUT
 
 
 def read(path, method="GET", expected=200):
@@ -23,6 +29,7 @@ def read(path, method="GET", expected=200):
 def main(reconciled=False):
     payload = json.loads((OUT / "normalized.json").read_bytes())
     supplements = {}
+    defaults = {}
     if reconciled:
         selected = {p["id"] for p in payload["articles"]}
         with gzip.open(OUT.parent / "archive/posts.jsonl.gz", "rt") as src:
@@ -31,6 +38,15 @@ def main(reconciled=False):
                 if row["id"] in selected:
                     supplements[row["id"]] = row["doc"]
         assert supplements.keys() == selected
+        refs = (
+            OUT.parent
+            / "archive"
+            / ("search-reference-vultr.jsonl" if port == 4280 else "search-reference-disposable.jsonl")
+        )
+        if refs.is_file():
+            defaults = {
+                r["article"]: r["defaults"] for r in map(json.loads, refs.read_bytes().splitlines())
+            }
     forbidden = re.compile(
         "ai-faq-generator/|ai-(?:quiz|summary|faq|chatbot)-box|aifaq_calculator|summary-modal-panel",
         re.I,
@@ -61,6 +77,7 @@ def main(reconciled=False):
                 addition = supplements[p["id"]].get(key)
                 if not d.get(key) and addition:
                     expected[key] = addition
+            expected.update(defaults.get(p["id"], {}))
         assert a["doc"] == expected and a["livePath"] == p["path"]
         assert read("/?p=" + ident, expected=301)[0].getheader("Location") == p["path"]
         for suffix in ("", "?amp=1"):

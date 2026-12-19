@@ -49,6 +49,7 @@ pub struct Profile {
 }
 #[derive(Default)]
 pub struct Context {
+    pub sharing_card: Option<Value>,
     pub publisher: Option<Value>,
     pub discussion: Option<crate::discussion::Discussion>,
     pub clips: crate::video::Clips,

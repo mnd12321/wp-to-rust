@@ -50,6 +50,7 @@ OPTIONAL = (
     "reader_index",
     "desk_heads",
     "wp_reconciliation",
+    "wp_search_reference",
     "wp_videos",
     "video_files",
     "reader_comments",

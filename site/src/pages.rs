@@ -87,6 +87,30 @@ fn profile(row: tokio_postgres::Row) -> Profile {
     }
 }
 
+// A social override is verified against an existing public upload at import.
+// It follows the selected cover, not a different photo on a later revision.
+async fn sharing_card(db: &Client, story: &render::Story) -> Result<Option<serde_json::Value>> {
+    let Some(cover) = story.doc.featured else {
+        return Ok(None);
+    };
+    let Some(row) = db
+        .query_opt(
+            "SELECT s.picture_path,s.picture_width,s.picture_height,p.mime
+        FROM wp_search_reference s JOIN wp_image_routes p ON s.picture_hash=p.path_hash
+        WHERE s.article_id=$1 AND s.featured=$2 AND p.action='keep'",
+            &[&story.id, &cover],
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(serde_json::json!({
+        "url":format!("{}{}",render::ORIGIN,row.get::<_,String>(0)),
+        "width":row.get::<_,i32>(1),"height":row.get::<_,i32>(2),
+        "encodingFormat":row.get::<_,String>(3),"caption":story.doc.title,
+    })))
+}
+
 async fn story(
     db: &Client,
     row: tokio_postgres::Row,
@@ -98,6 +122,7 @@ async fn story(
     let (info, publisher) = crate::publisher::load(db).await?;
     let mut context = Context {
         publisher,
+        sharing_card: sharing_card(db, &s).await?,
         discussion: Some(crate::discussion::load(db, s.id, comment_page, None).await?),
         clips: crate::video::load(db, &s).await?,
         figures: crate::figures::load(db, std::slice::from_ref(&s)).await?,
@@ -540,6 +565,7 @@ pub(crate) async fn read(
         item.path = item.doc.path();
         let photos = render::photos(&db, std::slice::from_ref(&item)).await?;
         let context = Context {
+            sharing_card: sharing_card(&db, &item).await?,
             clips: crate::video::load(&db, &item).await?,
             figures: crate::figures::load(&db, std::slice::from_ref(&item)).await?,
             ..Default::default()

@@ -66,6 +66,28 @@ fn metadata_uses_retained_text_and_respects_explicit_values() {
     assert!(html.contains("<h1>자동차 &amp; 경제 &lt;현장&gt;</h1>"));
 }
 #[test]
+fn focus_snippet_uses_visible_text_and_preserves_explicit_metadata() {
+    let mut d: Document = serde_json::from_value(json!({
+        "title":"새 교통망","category":"car","slug":"infrastructure","focus":"  수도권 GTX, 서울",
+        "blocks":[{"kind":"paragraph","html":"<a href=\"https://example.org/GTX\">서울</a> 교통망이 바뀝니다."},
+                  {"kind":"heading","html":"수도권 GTX 승객"},
+                  {"kind":"paragraph","html":"<b>수도권</b> gtx가 &amp; 환승 구간을 발표했습니다."},
+                  {"kind":"paragraph","html":"수도권 GTX 추가 내용"}]
+    })).unwrap();
+    d.prepare(false).unwrap();
+    assert_eq!(description(&d), "수도권 gtx가 & 환승 구간을 발표했습니다.");
+    d.focus = ".* , 수도권 GTX".into();
+    assert_eq!(description(&d), "서울 교통망이 바뀝니다.");
+    d.focus = "GTX".into();
+    assert_eq!(description(&d), "수도권 gtx가 & 환승 구간을 발표했습니다.");
+    d.excerpt = "보존한\r\n\r\n발췌".into();
+    assert_eq!(description(&d), "보존한 발췌");
+    d.seo_description = "  직접\n\n쓴  2%~3.5% 설명  ".into();
+    assert_eq!(description(&d), "직접 쓴 2%~3.5% 설명");
+    assert!(d.seo_description.contains("\n\n"));
+}
+
+#[test]
 fn never_cut_an_ordinary_korean_word_in_half() {
     let mut d = example().doc;
     d.blocks[0].html = "가".repeat(157) + " 마지막 문장";

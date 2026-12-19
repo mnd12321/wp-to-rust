@@ -24,25 +24,59 @@ pub fn title(doc: &Document) -> &str {
         doc.seo_title.trim()
     }
 }
+// The first keyword is editorial text, never a search expression. Only a
+// visible paragraph can supply an automatic description, not a link target.
+pub(crate) fn preferred_paragraph(
+    blocks: &[crate::domain::Block],
+    focus: &str,
+) -> Option<(usize, String)> {
+    let keyword = focus
+        .split(',')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    let mut first = None;
+    for (i, block) in blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.kind == "paragraph")
+    {
+        let value = text_only(&block.html)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if value.is_empty() {
+            continue;
+        }
+        if keyword.is_empty() || value.to_lowercase().contains(&keyword) {
+            return Some((i, value));
+        }
+        if first.is_none() {
+            first = Some((i, value));
+        }
+    }
+    first
+}
+
+fn inline_text(value: &str) -> String {
+    value
+        .trim()
+        .split_ascii_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub fn description(doc: &Document) -> String {
     let seo = doc.seo_description.trim();
     if !seo.is_empty() && !seo.contains("%excerpt%") {
-        return seo.to_owned();
+        return inline_text(seo);
     }
     if !doc.excerpt.trim().is_empty() {
-        return doc.excerpt.trim().to_owned();
+        return inline_text(&doc.excerpt);
     }
-    let first = doc
-        .blocks
-        .iter()
-        .filter(|b| b.kind == "paragraph")
-        .map(|b| {
-            text_only(&b.html)
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .find(|s| !s.is_empty())
+    let first = preferred_paragraph(&doc.blocks, &doc.focus)
+        .map(|(_, text)| text)
         .unwrap_or_else(|| doc.title.clone());
     let mut chars = first.chars();
     let mut snippet: String = chars.by_ref().take(160).collect();
@@ -114,7 +148,7 @@ pub(crate) fn website(publisher: Option<&Value>) -> Value {
     site
 }
 pub fn article(s: &Story, photos: &Photos, profile: Option<&Profile>, amp: bool) -> String {
-    article_with_comments(s, photos, profile, amp, None, None)
+    article_with_comments(s, photos, profile, amp, None, None, None)
 }
 pub(crate) fn article_with_comments(
     s: &Story,
@@ -123,6 +157,7 @@ pub(crate) fn article_with_comments(
     amp: bool,
     comments: Option<i64>,
     publisher: Option<&Value>,
+    sharing_card: Option<&Value>,
 ) -> String {
     let d = &s.doc;
     let category = section(&d.category).unwrap_or("뉴스");
@@ -177,7 +212,8 @@ pub(crate) fn article_with_comments(
     } else {
         brand_image()
     };
-    result.push_str(&image_tags(&picture));
+    // NewsArticle keeps the full-sized cover even when the archived OG and Twitter image is smaller.
+    result.push_str(&image_tags(sharing_card.unwrap_or(&picture)));
     let mut author = if d.author.is_empty() {
         json!({"@type":"Organization","name":"이콘밍글 편집국"})
     } else {

@@ -17,6 +17,8 @@ from xml.etree import ElementTree as XML
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE / "tools/transfer"))
+from compare_reference import check_original, expected_search, projected
+from ingest import TYPES
 from publication import ARCHIVE, combined_directory, media_rows, posts, read_lines
 from search import ORIGIN, PRIOR, ROOT, Head, samples, verify
 from target import Target
@@ -110,6 +112,7 @@ def alternatives(body, amp, publisher):
 
 
 def inspect(post, amp, body, expected, *, release=False):
+    post = projected(post, expected.get("reference", {}))
     alternatives(body, amp, "publisher" in expected)
     assert ("<html amp" in body) == amp
     assert not RETIRED.search(body)
@@ -176,6 +179,7 @@ def inspect(post, amp, body, expected, *, release=False):
     assert "news.google.com/swg/" not in body
     featured = article["image"]
     tags = head.tags
+    check_original(post, tags, expected.get("heads", {}))
     if doc.get("featured"):
         path, width, height = expected["photos"][doc["featured"]]
         assert (featured["url"], featured["width"], featured["height"]) == (ORIGIN + path, width, height)
@@ -184,10 +188,15 @@ def inspect(post, amp, body, expected, *, release=False):
         original = expected["pages"][ORIGIN + post["path"]]
         for field in ["og:image", "og:image:width", "og:image:height", "og:image:type"]:
             assert tags[field] == original[field]
-    assert tags["og:image:secure_url"] == featured["url"] == featured["@id"]
-    assert tags["og:image:width"] == str(featured["width"])
-    assert tags["og:image:height"] == str(featured["height"])
-    assert tags["og:image:type"] == featured["encodingFormat"]
+    assert featured["url"] == featured["@id"]
+    assert tags["og:image:secure_url"] == tags["og:image"]
+    card = post.get("social") or featured
+    assert tags["og:image:width"] == str(card["width"])
+    assert tags["og:image:height"] == str(card["height"])
+    if post.get("social"):
+        assert tags["og:image:type"] == TYPES[card["wire"].rsplit(".", 1)[-1].lower()]
+    else:
+        assert tags["og:image:type"] == featured["encodingFormat"]
     assert article["mainEntityOfPage"]["primaryImageOfPage"]["@id"] == featured["url"]
     blocks = [b for b in doc["blocks"] if b["kind"] == "image"]
     images = IMAGE.findall(body)
@@ -230,6 +239,9 @@ def main():
     assert not args.without_video or args.port == 4281
     Target("disposable" if args.port == 4281 else "vultr")
     expected = snapshot(args.without_video)
+    expected["reference"], expected["heads"] = expected_search(
+        "vultr" if args.port == 4280 else "disposable"
+    )
     if args.port == 4280:
         sys.path.insert(0, str(BASE / "tests/dev"))
         from publisher import identity

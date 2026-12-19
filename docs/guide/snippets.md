@@ -1,0 +1,16 @@
+# 이전 검색 설명·공유 사진 대조
+
+## 적용 순서
+
+1. [최초 이관](import.md)과 기본 검사를 마친다. 원문, 공개 일시, 기사 번호와 대표 사진이 다른 판을 섞지 않는다.
+2. 비공개 `.local/dev/archive/`에 두 자료를 준비한다. `guest-meta.jsonl`은 공개 캐시, `public-guest-meta.jsonl`은 보충한 공개 화면이다. 행은 `[기사 번호, 출처 표시, head의 허용 항목 사전 또는 null]` 형식이다. [필드 목록](../../tools/transfer/search_reference.py)만 사용한다. 원 HTML, 스크립트, 인증 정보와 쿠키를 가져오지 않는다.
+3. `tests/archive/check.sh --heads --combined` 출력을 gzip으로 압축하여 같은 폴더의 `focused-heads.jsonl.gz`에 둔다. `python3 tools/transfer/search_reference.py`로 전체 대조한다. 기존 주소·공개 시각·식별자·제목·소셜 값 또는 수량이 다르면 중지한다.
+4. `--target disposable` 또는 비공개 개발 대상 `--target vultr`에 한 번에 적용하고 다시 실행해 추가 0건을 확인한다. [초기판](../../site/migrations/036_search_reference.sql)의 표시값만 보완한다. 수정판·기사 이력·발행일·송출은 바꾸지 않는다.
+5. [검수함](review.md)에서 보류 문구를 검토한다. `verify_public.py`, `verify_release.py`, `verify_review.py`로 원래 페이지와 발행 후보·개발판·검수 목록을 대조한다. 자료가 바뀌면 이전 증빙과 차이를 먼저 검토한다.
+
+## 복원 원칙
+
+- 직접 쓴 설명, 발췌, 첫 핵심 키워드를 담은 문단, 첫 문단 순으로 사용한다. `%excerpt%`만 있는 필드는 자동 생성으로 분류한다. HTML 속성이나 제목에서 키워드를 찾지 않는다.
+- 이전에 자동 생성된 검색 문구를 보존하려면 남은 본문 한 문단과 일치해야 한다. 긴 문단의 앞부분은 120자 이상이고 단어 경계에서 끝나는 경우만 허용한다. 공백, 엔티티, 한글 정규화를 고려한다. 숫자·부호가 바뀌거나 출처가 불분명하면 검수 대상으로 둔다. 폐기한 문구는 새 DB에 저장하지 않는다.
+- [사진 검증](../../tools/transfer/share_images.py)은 새 서버의 원본 경로·파일 크기·해시를 대조한다. 이전 표기가 1,024px인 축소 표시만 같은 첨부의 large 규격, 비율과 GIF·PNG 파일 내부의 실제 규격까지 맞을 때 보정한다. 기존 OG·Twitter 사진이 작은 경우에도 NewsArticle은 큰 원래 대표 사진을 가리킨다. 편집자가 대표 사진을 교체하면 새 발행 시점부터 공유 사진도 교체한다. 같은 원본을 공유하는 이미지의 URL은 변경하지 않는다.
+- 모의 검사는 `python3 tools/transfer/test_search_reference.py`와 [격리 HTTP 시험](../../tests/dev/reference_check.py)을 참조한다. 실서버 색인 결과는 공개 뒤 확인한다.

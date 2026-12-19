@@ -33,10 +33,10 @@ pub struct Story {
     pub published: Timestamp,
     pub updated: Timestamp,
 }
-// Home, archive and related cards need one image and at most the first
-// visible paragraph. Never feed this projection back into an editor or feed.
+// Home, archive and related cards need one image and at most the
+// paragraph selected for the description. Never feed this projection back into an editor or feed.
 fn card_document(mut doc: Document) -> Result<Document> {
-    let blocks = std::mem::take(&mut doc.blocks);
+    let mut blocks = std::mem::take(&mut doc.blocks);
     if doc.featured.is_none() {
         doc.featured = blocks
             .iter()
@@ -45,11 +45,9 @@ fn card_document(mut doc: Document) -> Result<Document> {
     }
     if doc.excerpt.trim().is_empty()
         && (doc.seo_description.trim().is_empty() || doc.seo_description.contains("%excerpt%"))
-        && let Some(first) = blocks
-            .into_iter()
-            .find(|b| b.kind == "paragraph" && !text_only(&clean_html(&b.html)).trim().is_empty())
+        && let Some((i, _)) = crate::search::preferred_paragraph(&blocks, &doc.focus)
     {
-        doc.blocks.push(first)
+        doc.blocks.push(blocks.swap_remove(i))
     }
     doc.prepare(false)?;
     Ok(doc)
@@ -466,6 +464,7 @@ pub(crate) fn connected(
         amp,
         discussion.map(|d| d.total),
         context.publisher.as_ref(),
+        context.sharing_card.as_ref(),
     );
     meta.push_str(&crate::video::metadata(
         &context.clips,
@@ -618,7 +617,7 @@ mod cards {
                 for featured in [None, Some(4)] {
                     let raw:Document=serde_json::from_value(json!({
            "title":"기사 <제목>","author":"기자","category":"car","featured":featured,"excerpt":excerpt,
-           "seoDescription":seo,"blocks":[{"kind":"paragraph","html":"<span>&nbsp;</span>"},
+           "seoDescription":seo,"focus":"마지막,기사","blocks":[{"kind":"paragraph","html":"<span>&nbsp;</span>"},
            {"kind":"heading","html":"제목"},{"kind":"image","asset":8},
            {"kind":"paragraph","html":"<script>없어짐</script>"},
            {"kind":"paragraph","html":"<em>기사 내용</em> &amp; 후속"},
@@ -628,6 +627,9 @@ mod cards {
                     full.prepare(false).unwrap();
                     let summary = card_document(raw).unwrap();
                     assert_eq!(description(&full), description(&summary));
+                    if seo != "직접 설명" && excerpt.is_empty() {
+                        assert_eq!(description(&summary), "마지막 문장");
+                    }
                     assert_eq!(summary.featured, featured.or(Some(8)));
                     assert_eq!(summary.media_ids(), vec![featured.unwrap_or(8)]);
                     assert!(summary.blocks.len() <= 1);

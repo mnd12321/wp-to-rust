@@ -17,7 +17,9 @@
 
 ## 대표 사진
 
-- 일반·AMP에서 대표 사진의 JSON-LD URL·식별자·규격과 Open Graph·Twitter 메타를 대조한다. 대표 사진이 없는 과거 글은 저장한 공유 카드를 기준으로 검사한다. 새로운 사진을 임의 배정하지 않는다.
+- [원래 검색 설명과 공유 사진](snippets.md)을 발행판과 대조한다. 소셜 미리보기에 별도 사진이 설정된 경우 기사 구조화 데이터의 대표 사진과 구분한다.
+
+- 일반·AMP에서 대표 사진의 JSON-LD URL·식별자·규격을 확인한다. 공유 메타는 기존 Open Graph·Twitter와 대조한다. 대표 사진이 없는 과거 글은 저장한 공유 카드를 기준으로 검사한다. 새로운 사진을 임의 배정하지 않는다.
 - 큰 미리보기 허용과 사진 규격은 [Discover](https://developers.google.com/search/docs/appearance/google-discover) 노출을 보장하지 않는다. 공개 전에는 [사진 구도](editorial.md), 본문 연관성, 너무 많은 글자·로고와 외부 접근을 확인한다.
 
 ## 기사·목록 공유

@@ -102,7 +102,9 @@ def verify(post, row, amp, old, prior, *, parsed=None, videos=0, release=False):
     )
     assert tags["twitter:site"] == tags["twitter:creator"] == "@econmingle"
     assert tags["twitter:label1"] == "작성자" and tags["twitter:data1"] == doc["author"].strip()
-    assert tags["twitter:label2"] == "읽을 시간" and tags["twitter:data2"] == reading_time(doc)
+    assert tags["twitter:label2"] == "읽을 시간" and tags["twitter:data2"] == (
+        post.get("readingTime") or reading_time(doc)
+    )
     assert tags.get("amphtml") == (None if amp else url + "?amp=1")
     assert tags["robots"] == (
         "follow, index, max-snippet:-1, max-video-preview:-1, max-image-preview:large"
@@ -116,7 +118,7 @@ def verify(post, row, amp, old, prior, *, parsed=None, videos=0, release=False):
     assert not re.search(r"%[a-z_]+%|AI로 자동 요약", title + description, re.I)
     explicit = doc["seoDescription"].strip() or doc["excerpt"].strip()
     if explicit:
-        assert explicit == description
+        assert re.sub(r"[ \t\r\n\f\v]+", " ", explicit) == description
     if url in old:
         source = old[url]
         assert title == source["title"] == source["og:title"] == source["twitter:title"]
@@ -128,7 +130,8 @@ def verify(post, row, amp, old, prior, *, parsed=None, videos=0, release=False):
     assert article["@type"] == "NewsArticle" and article["@id"] == url + "#richSnippet"
     assert article["headline"] == doc["title"].strip()
     assert article["description"] == description
-    assert article["image"]["url"] == tags["og:image"] == tags["twitter:image"]
+    surface = ORIGIN + post["social"]["path"] if post.get("social") else article["image"]["url"]
+    assert surface == tags["og:image"] == tags["twitter:image"]
     assert article["author"]["name"] == doc["author"].strip()
     assert article["mainEntityOfPage"]["url"] == url
     assert article["mainEntityOfPage"]["@id"] == url + "#webpage"

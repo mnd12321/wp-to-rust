@@ -10,6 +10,7 @@ from time import monotonic
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(BASE / "tools/transfer"), str(BASE / "tests/dev")]
+from compare_reference import expected_search, projected
 from media_http import get
 from publication import posts
 from review import manifest
@@ -32,7 +33,10 @@ def main(port):
     issues = defaultdict(list)
     for item in manifest():
         issues[item["article"]].append({k: v for k, v in item.items() if k not in ("article", "token")})
-    articles = {p["id"]: p for p in posts() if p["hold"] or p["searchReview"]}
+    reference, _ = expected_search("vultr" if port == 4280 else "disposable")
+    effective = (projected(p, reference) for p in posts())
+    articles = {p["id"]: p for p in effective if p["hold"] or p["searchReview"]}
+    print(sum(p["searchReview"] for p in articles.values()), "effective search reviews")
     found = set()
     recorded = recovered = external = 0
     for status in ["pending", "checked"]:

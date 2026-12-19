@@ -147,7 +147,7 @@ export function Settings({doc,post,patch,photo,openMedia,history,commit,close,bu
      <Field label="SEO 제목" multi rows={2} maxLength={300} value={doc.seoTitle} update={seoTitle=>patch({seoTitle})} placeholder="기본값은 글 제목" help={doc.seoTitle.length+"자"}/>
      <Field label="검색 설명" multi rows={5} maxLength={1000} value={doc.seoDescription} update={seoDescription=>patch({seoDescription})} help={doc.seoDescription.length+"자"}/>
      <Field label="핵심 키워드" maxLength={400} value={doc.focus} update={focus=>patch({focus})}/>
-     <p className="muted">검색 설명을 비워 두면 발췌나 첫 본문 문단을 사용합니다. 검색 서비스에서 보이는 문구는 달라질 수 있습니다.</p>
+     <p className="muted">검색 설명을 비워 두면 발췌를 사용합니다. 발췌가 없으면 첫 핵심 키워드가 나온 문단을 찾고, 일치하는 문단이 없으면 첫 문단을 사용합니다. 검색 서비스에서 보이는 문구는 달라질 수 있습니다.</p>
    </section>
    <DiscoverPicture key={doc.featured||0} photo={photo} selected={doc.featured} openMedia={openMedia}/></>}
  </aside>
