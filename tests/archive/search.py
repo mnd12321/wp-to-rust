@@ -25,11 +25,20 @@ class Head(HTMLParser):
     def __init__(self, text):
         super().__init__()
         self.tags = {}
+        self.repeated = set()
+        self.article_tags = []
+        self.keys = set()
         self.subscriptions = []
         self.values = []
         self.node = None
         self.feed(text.partition("</head>")[0])
         self.close()
+
+    def seen(self, key):
+        key = key.lower()
+        if key in self.keys:
+            self.repeated.add(key)
+        self.keys.add(key)
 
     def handle_starttag(self, tag, pairs):
         info = dict(pairs)
@@ -44,6 +53,10 @@ class Head(HTMLParser):
             self.subscriptions.append(info["href"])
         if tag in {"meta", "link"}:
             key = info.get("property") or info.get("name") or info.get("rel")
+            if key:
+                self.seen(key)
+                if key.lower() == "article:tag":
+                    self.article_tags.append(info.get("content"))
             if key and key not in {"article:tag", "alternate"}:
                 self.tags.setdefault(key, info.get("content") or info.get("href"))
 
@@ -51,6 +64,7 @@ class Head(HTMLParser):
         if tag == self.node:
             text = "".join(self.buffer)
             if tag == "title":
+                self.seen(tag)
                 self.tags[tag] = text
             else:
                 self.values.append(json.loads(text))
@@ -157,8 +171,8 @@ def report(queue, ledger):
         article{border-top:1px solid #ccd6e3;padding:25px 0;break-inside:avoid}h2{font-size:19px;margin:.3em 0}
         small{color:#416183}strong{color:#1454ae}code{display:block;overflow-wrap:anywhere;font-size:12px}
         p{margin:.3em 0 1em}header{margin-bottom:32px}h1{letter-spacing:-.03em;line-height:1.3}
-        </style><header><strong>이콘밍글 편집실</strong><h1>검색 설명 검토 · 83건</h1>
-        <p>삭제한 영역에서 설명을 가져오던 기사입니다. 보존한 첫 문단에서 추린 문구가 내용을 잘 요약하는지 확인해 주세요.
+        </style><header><strong>이콘밍글 편집실</strong><h1>초기 자료 검색 설명 · 83건</h1>
+        <p>최초 이관 당시 등록된 항목만 표시합니다. 추가 대조 결과를 포함한 전체 목록은 편집실 검수함에서 확인하세요.
         글에 맞는 설명을 편집실에서 입력하면 자동 문구보다 우선합니다.</p>
         <small>내부 검토용 · 발행 전 · 검색 유입 상위 기사를 먼저 표시합니다.</small></header>""")
         for i, row in enumerate(ledger, 1):

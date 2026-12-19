@@ -19,6 +19,7 @@ BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE / "tools/transfer"))
 from compare_reference import check_original, expected_search, projected
 from ingest import TYPES
+from parity import Evidence, core
 from publication import ARCHIVE, combined_directory, media_rows, posts, read_lines
 from search import ORIGIN, PRIOR, ROOT, Head, samples, verify
 from target import Target
@@ -204,7 +205,7 @@ def inspect(post, amp, body, expected, *, release=False):
         assert unescape(url) == block["variant"]
         assert [int(w), int(h)] == post["dimensions"][block["variant"]]
         assert unescape(alt) == block["alt"]
-    return result, len(images)
+    return result, len(images), core(head)
 
 
 def snapshot(without_video=False):
@@ -235,13 +236,19 @@ def main():
         action="store_true",
         help="Only for the disposable rehearsal without media bytes",
     )
+    cli.add_argument(
+        "--evidence", action="store_true", help="Write only the local cross-profile digests"
+    )
     args = cli.parse_args()
+    evidence = Evidence("http") if args.evidence else None
+    assert not args.evidence or args.port == 4280
     assert not args.without_video or args.port == 4281
     Target("disposable" if args.port == 4281 else "vultr")
     expected = snapshot(args.without_video)
     expected["reference"], expected["heads"] = expected_search(
         "vultr" if args.port == 4280 else "disposable"
     )
+    assert not args.evidence or len(expected["heads"]) == 10389
     if args.port == 4280:
         sys.path.insert(0, str(BASE / "tests/dev"))
         from publisher import identity
@@ -264,7 +271,13 @@ def main():
                 checks.append(inspect(post, amp, html, expected))
                 optimized += html.count("<picture>")
             assert checks[0] == checks[1]
-            return checks[0][1], optimized, json.dumps({"id": ident, "html": html}, ensure_ascii=False)
+            return (
+                ident,
+                checks[0][2],
+                checks[0][1],
+                optimized,
+                json.dumps({"id": ident, "html": html}, ensure_ascii=False),
+            )
         except Exception as exc:
             raise RuntimeError(f"HTTP comparison failed for post {ident}, AMP {amp}") from exc
 
@@ -274,7 +287,9 @@ def main():
     try:
         with ThreadPoolExecutor(4 if args.port == 4281 else 3, initializer=setup) as pool:
             while batch := list(islice(todo, 100)):
-                for n, optimized, line in pool.map(visit, batch):
+                for ident, proof, n, optimized, line in pool.map(visit, batch):
+                    if evidence:
+                        evidence.add(ident, proof)
                     choices += optimized
                     count += 1
                     images += n
@@ -293,6 +308,8 @@ def main():
         for client in clients:
             client.close()
     assert count == 10389
+    if evidence:
+        evidence.finish(count)
     print(
         count * 2,
         "HTTP documents, metadata, bylines and",

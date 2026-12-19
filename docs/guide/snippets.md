@@ -8,6 +8,21 @@
 4. `--target disposable` 또는 비공개 개발 대상 `--target vultr`에 한 번에 적용하고 다시 실행해 추가 0건을 확인한다. [초기판](../../site/migrations/036_search_reference.sql)의 표시값만 보완한다. 수정판·기사 이력·발행일·송출은 바꾸지 않는다.
 5. [검수함](review.md)에서 보류 문구를 검토한다. `verify_public.py`, `verify_release.py`, `verify_review.py`로 원래 페이지와 발행 후보·개발판·검수 목록을 대조한다. 자료가 바뀌면 이전 증빙과 차이를 먼저 검토한다.
 
+## 네 가지 출력의 일치
+
+전체 대조가 끝나면 아래 순서로 비공개 일반·AMP, 공개 후보 일반·AMP를 확인한다. 한 단계라도 실패하면 이전 결과를 쓰지 않는다. AMP는 로컬 검증기에만 전달한다.
+
+```bash
+set -euo pipefail
+umask 077
+python3 tests/archive/test_parity.py
+python3 tests/archive/verify_public.py 4280 --evidence | node tests/amp/archive.mjs --combined --private-http
+python3 tests/archive/verify_release.py --evidence | node tests/amp/archive.mjs --combined --release --server
+python3 tests/archive/parity.py
+```
+
+중복된 제목·canonical·설명·공유 태그는 실패다. 검색 정보와 구조화 데이터, 구독 경로의 해시를 비교한다. 환경별로 달라야 하는 robots, 광고·검증 태그와 일반판에만 있는 AMP 연결은 각 검사에서 따로 확인한다. 대조 파일은 비공개 폴더에 번호와 해시만 보관한다.
+
 ## 복원 원칙
 
 - 직접 쓴 설명, 발췌, 첫 핵심 키워드를 담은 문단, 첫 문단 순으로 사용한다. `%excerpt%`만 있는 필드는 자동 생성으로 분류한다. HTML 속성이나 제목에서 키워드를 찾지 않는다.

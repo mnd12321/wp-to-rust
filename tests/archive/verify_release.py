@@ -2,6 +2,7 @@
 Pipe directly into the local AMP validator. No public listener and no vendor calls.
 """
 
+import argparse
 import gzip
 import json
 import os
@@ -16,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
 
 from channels import extract
 from compare_reference import expected_search
+from parity import Evidence
 from search import reading_time
 from verify_public import BASE, Target, article_links, inspect, posts, snapshot
 
@@ -89,11 +91,18 @@ def verify_tags(html, amp, byline, c):
 def main():
     if not __debug__ or not stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode):
         raise SystemExit("Run without -O, piped to the local AMP validator")
+    cli = argparse.ArgumentParser()
+    cli.add_argument(
+        "--evidence", action="store_true", help="Write only the local cross-profile digests"
+    )
+    args = cli.parse_args()
+    evidence = Evidence("release") if args.evidence else None
     target = Target("vultr")
     settings = extract()
     assert json.loads(target.sql("SELECT profile FROM channel_config WHERE singleton")) == settings
     truth = snapshot()
     truth["reference"], truth["heads"] = expected_search("vultr")
+    assert not args.evidence or len(truth["heads"]) == 10389
     sys.path.insert(0, str(BASE / "tests/dev"))
     from publisher import identity
 
@@ -135,6 +144,8 @@ def main():
                             checks.append(inspect(post, amp, html, truth, release=True))
                             verify_tags(html, amp, post["doc"]["author"].strip(), settings)
                         assert checks[0] == checks[1]
+                        if evidence:
+                            evidence.add(ident, checks[0][2])
                     except Exception as exc:
                         raise RuntimeError(
                             f"Release comparison failed for post {ident}, AMP {amp}"
@@ -164,6 +175,8 @@ def main():
             if child.poll() is None:
                 child.kill()
     assert not frozen and count == 10389
+    if evidence:
+        evidence.finish(count)
     print(
         "Cover inventory. At least 1200px and over 300k pixels",
         adequate,
