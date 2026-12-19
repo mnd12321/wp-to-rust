@@ -1,6 +1,7 @@
 """Only the pinned private target or an explicitly disposable local Compose project."""
 
 from contextlib import contextmanager
+import gzip
 import hashlib
 import json
 import os
@@ -108,10 +109,17 @@ class Target:
         return args
 
     def sql(self, sql):
+        body = sql.encode()
+        argv = ["site/ops/psql.sh", "-qAt"]
+        if self.name == "vultr" and len(body) > 65536:
+            # A validated SQL template contains only hex-encoded JSON rows. Never
+            # interpolate this data into the command line or a remote script.
+            body = gzip.compress(body, compresslevel=3, mtime=0)
+            argv = ["bash", "-ec", "set -o pipefail; gzip -dc | site/ops/psql.sh -qAt"]
         p = subprocess.run(
-            self.command(["site/ops/psql.sh", "-qAt"]),
+            self.command(argv),
             cwd=BASE,
-            input=sql.encode(),
+            input=body,
             capture_output=True,
             timeout=180,
         )

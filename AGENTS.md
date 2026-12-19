@@ -6,6 +6,7 @@
 |---|---|
 | 실행·테스트·배포 | [개발 환경](docs/guide/development.md) |
 | 주소·썸네일·중복·보관 | [이미지 이관](docs/guide/images.md) |
+| 전체 기사·증분·복원 시험 | [일괄 이관](docs/guide/import.md) |
 | 원고·발행·편집·SEO | [기사 규칙](docs/guide/editorial.md) |
 | 사이트맵·피드·안내·문의 | [검색과 구독](docs/guide/discovery.md) |
 | 공개 검색·분석·광고·푸시 | [매체 설정](docs/guide/channels.md) |

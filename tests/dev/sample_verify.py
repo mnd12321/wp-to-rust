@@ -1,7 +1,7 @@
 """Compare local known-good payload to dev HTTP. Read-only. Never sends public assets elsewhere."""
 
 from contextlib import closing
-import argparse, hashlib, http.client, json, re
+import argparse, gzip, hashlib, http.client, json, re
 from xml.etree import ElementTree as XML
 from sample_spec import OUT
 from media_http import media_response
@@ -20,8 +20,17 @@ def read(path, method="GET", expected=200):
         return r, raw
 
 
-def main():
+def main(reconciled=False):
     payload = json.loads((OUT / "normalized.json").read_bytes())
+    supplements = {}
+    if reconciled:
+        selected = {p["id"] for p in payload["articles"]}
+        with gzip.open(OUT.parent / "archive/posts.jsonl.gz", "rt") as src:
+            for raw in src:
+                row = json.loads(raw)
+                if row["id"] in selected:
+                    supplements[row["id"]] = row["doc"]
+        assert supplements.keys() == selected
     forbidden = re.compile(
         "ai-faq-generator/|ai-(?:quiz|summary|faq|chatbot)-box|aifaq_calculator|summary-modal-panel",
         re.I,
@@ -46,7 +55,13 @@ def main():
         if a["version"] > 1:
             print("Editor has made changes, immutable initial revision checked:", ident)
             continue
-        assert a["doc"] == d and a["livePath"] == p["path"]
+        expected = dict(d)
+        if reconciled:
+            for key in ("focus", "seoDescription"):
+                addition = supplements[p["id"]].get(key)
+                if not d.get(key) and addition:
+                    expected[key] = addition
+        assert a["doc"] == expected and a["livePath"] == p["path"]
         assert read("/?p=" + ident, expected=301)[0].getheader("Location") == p["path"]
         for suffix in ("", "?amp=1"):
             page = read(p["path"] + suffix)[1].decode()
@@ -91,5 +106,7 @@ def main():
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("port", type=int, choices=(4280, 4281))
-    port = p.parse_args().port
-    main()
+    p.add_argument("--reconciled", action="store_true")
+    args = p.parse_args()
+    port = args.port
+    main(args.reconciled)

@@ -208,6 +208,12 @@ def main():
     assert check("GET", "/?p=" + str(key), status=301) == path
     assert check("GET", path[:-1], status=301) == path
     assert check("GET", path + "amp/", status=301) == path + "?amp=1"
+    attribution="utm_source=news&utm_medium=social&utm_campaign="+quote("신차")+"&gclid=Abcd-1_2"
+    short="/?p="+str(key)+"&"+attribution+"&url=https%3A%2F%2Fexample.org&preview_nonce=private"
+    assert check("GET",short,status=301) == path+"?"+attribution
+    assert check("GET",path+"amp/?"+attribution,status=301) == path+"?amp=1&"+attribution
+    assert check("GET",path[:-1]+"?utm_source=%0aBad%3A%20value",status=301) == path
+    assert 'rel="canonical" href="https://econmingle.com'+path+'"' in check("GET",path+"?"+attribution).decode()
     amp = check("GET", path + "?amp=1").decode()
     assert "<html amp" in amp and "<amp-img" in amp and 'rel="canonical"' in amp
     assert "첫 본문" in check("GET", "/economy/" + quote("서울-소식") + "/").decode()

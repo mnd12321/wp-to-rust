@@ -76,3 +76,4 @@ python3 tests/dev/gallery_check.py
 python3 tests/dev/news_check.py
 python3 tests/dev/info_check.py
 python3 tests/dev/video_check.py
+python3 tests/dev/import_check.py

@@ -1,19 +1,20 @@
-"""GET-only XML audit. The complete XML replay uses only the disposable loopback port."""
+"""GET-only checks of a protected snapshot and its loopback rehearsal."""
 
 import argparse
-from datetime import datetime
-from email.utils import parsedate_to_datetime
 import json
+import sys
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from statistics import median
-import sys
 from time import monotonic
 from xml.etree import ElementTree as XML
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(BASE / "tools/transfer"), str(BASE / "tests/dev")]
-from sitemaps import ORIGIN, SAVED, sample, snapshot
 from media_http import get
+from publication import combined_maps, posts
+from sitemaps import ARCHIVE, ORIGIN, SAVED, sample, snapshot
 from target import Target
 
 
@@ -58,17 +59,62 @@ def audit_news():
     print(len(nodes), "archived news publication dates, titles and canonical URLs OK")
 
 
+def current_news(rows, port):
+    source = {article["id"]: article["doc"]["title"] for article in posts()}
+
+    def compare(nodes, at):
+        expected = sorted(
+            (p for p in rows if at - timedelta(hours=48) < date(p["published"]) <= at),
+            key=lambda p: (date(p["published"]), p["id"]),
+            reverse=True,
+        )
+        for node, row in zip(nodes, expected, strict=True):
+            assert node.findtext("{*}loc") == ORIGIN + row["path"]
+            news = node.find("{*}news")
+            assert date(news.findtext("{*}publication_date")) == date(row["published"])
+            assert news.findtext("{*}title") == source[row["id"]]
+            assert news.findtext("{*}publication/{*}name") == "이콘밍글"
+            assert news.findtext("{*}publication/{*}language") == "ko"
+
+    file = ARCHIVE / "public/feed-news-sitemap.xml.xml"
+    evidence = XML.parse(file).getroot()
+    # The capture date is preserved separately from the clock used by the running server.
+    at = datetime.fromtimestamp(file.stat().st_mtime, timezone.utc)
+    compare(evidence, at)
+    index = fetch("/sitemap_index.xml", port)
+    names = [
+        i.findtext("{*}loc").removeprefix(ORIGIN)
+        for i in index
+        if i.findtext("{*}loc").startswith(ORIGIN + "/news-sitemap")
+    ]
+    assert names and names[0] == "/news-sitemap.xml"
+    nodes = []
+    for n, name in enumerate(names, 1):
+        assert n == 1 or name == f"/news-sitemap{n}.xml"
+        body, headers = get(name, port=port)
+        shard = XML.fromstring(body)
+        assert len(shard) <= 1000
+        nodes.extend(shard)
+    compare(nodes, parsedate_to_datetime(headers["date"]))
+    print(
+        len(evidence),
+        "saved news and",
+        len(nodes),
+        "current 48h news URLs, titles, timestamps and publisher OK",
+    )
+
+
 def main():
     if not __debug__:
         raise SystemExit("Run without -O")
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["sample", "archive"])
+    parser.add_argument("mode", choices=["sample", "archive", "combined"])
     parser.add_argument("port", type=int, choices=[4280, 4281])
     args = parser.parse_args()
     port = args.port
-    full = args.mode == "archive"
-    assert not full or port == 4281
-    rows = snapshot()
+    full = args.mode != "sample"
+    assert args.mode != "archive" or port == 4281
+    rows = combined_maps() if args.mode == "combined" else snapshot()
     if not full:
         rows = sample(rows)
     index = fetch("/sitemap_index.xml", port)
@@ -119,7 +165,9 @@ def main():
     assert {item.findtext("{*}loc") for item in authors} <= published
     assert max(item.findtext("{*}lastmod") for item in authors) == links[ORIGIN + "/author-sitemap.xml"]
     print(len(authors), "verified author addresses OK")
-    if full:
+    if args.mode == "combined":
+        current_news(rows, port)
+    elif full:
         audit_news()
 
 

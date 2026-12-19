@@ -1,15 +1,16 @@
 """Every WordPress post-ID redirect on loopback. Do not request the production URLs."""
 
+import argparse
+import gzip
+import json
+import re
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
-import gzip
-import json
 from pathlib import Path
-import subprocess
-import sys
 from time import monotonic
-import re
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/transfer"))
@@ -46,6 +47,9 @@ def redirects(group):
 def main():
     if not __debug__:
         raise SystemExit("Run without -O")
+    cli = argparse.ArgumentParser()
+    cli.add_argument("--combined", action="store_true")
+    args = cli.parse_args()
     Target("disposable")
     assert (
         subprocess.check_output(["site/ops/compose.sh", "port", "gateway", "4280"], cwd=ROOT).strip()
@@ -54,6 +58,10 @@ def main():
     with gzip.open(ROOT / ".local/dev/archive/posts.jsonl.gz") as fp:
         rows = [(p["id"], p["path"]) for p in map(json.loads, fp)]
     assert len(rows) == 10388
+    if args.combined:
+        with gzip.open(ROOT / ".local/dev/archive/delta/posts.jsonl.gz") as fp:
+            rows.extend((p["id"], p["path"]) for p in map(json.loads, fp))
+        assert len(rows) == len(set(rows)) > 10388
     start = monotonic()
     with ThreadPoolExecutor(4) as pool:
         total = sum(pool.map(redirects, [rows[i::4] for i in range(4)]))

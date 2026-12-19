@@ -1,14 +1,15 @@
 """Compare saved public feed identity, timestamps and ordering at the frozen snapshot."""
 
+import argparse
+import sys
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-import sys
 from xml.etree import ElementTree as XML
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE / "tests/dev"))
-from media_http import get
+from media_http import get as request
 
 
 def extract(doc, kind):
@@ -36,6 +37,23 @@ def extract(doc, kind):
 
 
 def main():
+    cli = argparse.ArgumentParser()
+    cli.add_argument("--combined", action="store_true")
+    cli.add_argument("--port", type=int, choices=[4280, 4281], default=4281)
+    args = cli.parse_args()
+
+    def get(path, **opts):
+        return request(path, port=args.port, **opts)
+
+    def reference_file(name):
+        if args.combined:
+            return (
+                BASE
+                / ".local/dev/archive/public"
+                / ("rss--feed-.xml" if name == "feed" else f"feed-feed-{name}-.xml")
+            )
+        return BASE / ".local/http" / (name + ".body")
+
     assert get("/feed", status=301)[1]["location"] == "/feed/"
     for name, path in [
         ("feed", "/feed/"),
@@ -43,7 +61,7 @@ def main():
         ("csfeed", "/feed/csfeed/"),
         ("mdfeed", "/feed/mdfeed/"),
     ]:
-        expected = extract(XML.parse(BASE / ".local/http" / (name + ".body")).getroot(), name)
+        expected = extract(XML.parse(reference_file(name)).getroot(), name)
         body, headers = get(path)
         assert headers["content-type"].startswith(
             "application/atom+xml" if name == "atom" else "application/rss+xml"
@@ -65,6 +83,11 @@ def main():
         result = XML.fromstring(get(path)[0])
         posts = extract(result, "atom" if "atom" in path else "feed")
         assert len(posts) == 50
+        if args.combined and path == "/category/car/feed/":
+            assert posts == extract(
+                XML.parse(BASE / ".local/dev/archive/public/rss--category-car-feed-.xml").getroot(),
+                "feed",
+            )
     print("Category feed counts OK")
 
 

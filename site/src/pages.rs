@@ -34,7 +34,7 @@ fn missing(gone: bool) -> Response {
     )
         .into_response()
 }
-fn moved(to: &str) -> Result<Response> {
+fn moved(to: &str, params: &Params) -> Result<Response> {
     if !to.starts_with('/')
         || to.starts_with("//")
         || to.contains('\\')
@@ -42,7 +42,43 @@ fn moved(to: &str) -> Result<Response> {
     {
         return Err(Fault::not_found());
     }
-    Ok((StatusCode::MOVED_PERMANENTLY, [(LOCATION, to.to_owned())]).into_response())
+    // Forward attribution only to the selected local destination. Never pass
+    // preview keys, action fields, sessions or a user-controlled target.
+    let mut location = to.to_owned();
+    let mut separator = if to.contains('?') { '&' } else { '?' };
+    for key in [
+        "utm_source",
+        "utm_medium",
+        "utm_campaign",
+        "utm_id",
+        "utm_source_platform",
+        "utm_term",
+        "utm_content",
+        "utm_creative_format",
+        "utm_marketing_tactic",
+        "gclid",
+        "gbraid",
+        "wbraid",
+        "fbclid",
+        "msclkid",
+        "tblci",
+    ] {
+        if let Some(value) = params.get(key)
+            && !value.is_empty()
+            && value.len() <= 512
+            && !value.chars().any(char::is_control)
+        {
+            let pair = form_urlencoded::Serializer::new(String::new())
+                .append_pair(key, value)
+                .finish();
+            if location.len() + 1 + pair.len() <= 4096 {
+                location.push(separator);
+                location.push_str(&pair);
+                separator = '&';
+            }
+        }
+    }
+    Ok((StatusCode::MOVED_PERMANENTLY, [(LOCATION, location)]).into_response())
 }
 fn profile(row: tokio_postgres::Row) -> Profile {
     Profile {
@@ -259,14 +295,14 @@ async fn listing(
         format!("/{}/", parts.join("/"))
     };
     if feed.is_some() && !path.ends_with('/') {
-        return moved(&format!("{path}/"));
+        return moved(&format!("{path}/"), params);
     }
     if !path.ends_with('/') {
         let mut location = link(&base, page, q);
         if amp {
             location.push_str(if q.is_empty() { "?amp=1" } else { "&amp=1" });
         }
-        return moved(&location);
+        return moved(&location, params);
     }
     let byline = writer.as_ref().map_or("", |p| p.byline.as_str());
     let limit: i64 = if feed.is_some() { 50 } else { 11 };
@@ -376,10 +412,16 @@ async fn read(s: Site, uri: Uri) -> Result<Response> {
         return Ok(missing(true));
     }
     if path.starts_with("/realestate/lotto-apartment-in-dontan") {
-        return moved("/economy/lotto-apartment-in-dontan/");
+        return moved(
+            &format!("/economy/lotto-apartment-in-dontan/{suffix}"),
+            &params,
+        );
     }
     if path.starts_with("/uncategorized/highest-number-of-recalls-ever-this-year/") {
-        return moved("/car/highest-number-of-recalls-ever-this-year/");
+        return moved(
+            &format!("/car/highest-number-of-recalls-ever-this-year/{suffix}"),
+            &params,
+        );
     }
     let db = s.pool.get().await?;
     if matches!(path, "/" | "/index.php")
@@ -390,7 +432,7 @@ async fn read(s: Site, uri: Uri) -> Result<Response> {
             .query_opt("SELECT path FROM info_pages WHERE id=$1", &[&id])
             .await?
         {
-            Some(r) => moved(&format!("{}{suffix}", r.get::<_, &str>(0))),
+            Some(r) => moved(&format!("{}{suffix}", r.get::<_, &str>(0)), &params),
             None => Ok(missing(false)),
         };
     }
@@ -399,7 +441,7 @@ async fn read(s: Site, uri: Uri) -> Result<Response> {
             .query_opt("SELECT path FROM published WHERE id=$1", &[&id])
             .await?
         {
-            Some(r) => moved(&format!("{}{suffix}", r.get::<_, &str>(0))),
+            Some(r) => moved(&format!("{}{suffix}", r.get::<_, &str>(0)), &params),
             None => Ok(missing(false)),
         };
     }
@@ -427,7 +469,7 @@ async fn read(s: Site, uri: Uri) -> Result<Response> {
         "/feed" | "/feed/rss2" | "/feed/atom" | "/feed/csfeed" | "/feed/mdfeed"
     ) {
         if !path.ends_with('/') {
-            return moved(&format!("{plain}/"));
+            return moved(&format!("{plain}/"), &params);
         }
         return syndication::feed(&db, plain.rsplit('/').next().unwrap()).await;
     }
@@ -436,7 +478,7 @@ async fn read(s: Site, uri: Uri) -> Result<Response> {
         .find(|s| s.trim_end_matches('/') == no_amp)
     {
         if path != base {
-            return moved(&format!("{base}{suffix}"));
+            return moved(&format!("{base}{suffix}"), &params);
         }
         return crate::info::page(&db, base, amp, None).await;
     }
@@ -467,7 +509,7 @@ async fn read(s: Site, uri: Uri) -> Result<Response> {
         if let Some(row) = row {
             let live = row.get::<_, &str>("path");
             if key != live || no_amp != plain || !path.ends_with('/') {
-                return moved(&format!("{live}{suffix}"));
+                return moved(&format!("{live}{suffix}"), &params);
             }
             return story(&db, row, amp, None).await;
         }
@@ -477,7 +519,7 @@ async fn read(s: Site, uri: Uri) -> Result<Response> {
         let base = format!("{no_amp}/");
         let original = link(&base, 1, params.get("s").map_or("", String::as_str));
         let sep = if original.contains('?') { "&" } else { "?" };
-        return moved(&format!("{original}{sep}amp=1"));
+        return moved(&format!("{original}{sep}amp=1"), &params);
     }
     listing(&db, path, &params, amp, None).await
 }

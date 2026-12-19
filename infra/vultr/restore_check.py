@@ -1,0 +1,311 @@
+"""Back up the pinned private destination, then restore in a new offline disposable project.
+
+Only editor media and registered video are mirrored. The imported WordPress image
+objects have a separate inventory and require an independent backup before cutover.
+"""
+
+import hashlib
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tarfile
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+from time import monotonic
+
+BASE = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(BASE / "tools/transfer"))
+from target import Target, TransferError
+
+DIR = BASE / ".local/dev/db-backups"
+OBJECTS = DIR / "objects"
+COMPOSE = ["site/ops/compose.sh"]
+# The destination may still be receiving immutable WP image batches. Compare the
+# stable editorial tables separately, without locking out the copy or the editor.
+TABLES = (
+    "articles",
+    "versions",
+    "paths",
+    "events",
+    "requests",
+    "media",
+    "media_variants",
+    "wp_imports",
+    "wp_blocks",
+    "wp_sitemap_images",
+    "reader_authors",
+    "reader_tags",
+    "info_pages",
+    "info_location",
+    "channel_config",
+)
+FINGERPRINTS = "SET TIME ZONE 'UTC';\n" + "\n".join(
+    f"""SELECT '{name}',count(*),encode(sha256(convert_to(coalesce(string_agg(h,'' ORDER BY h COLLATE "C"),''),'UTF8')),'hex')
+      FROM (SELECT encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') AS h FROM {name} t) q;"""
+    for name in TABLES
+)
+EDITOR = """SELECT object_key,sha256,byte_count FROM media_objects
+ WHERE right(object_key,3)<>'-wp'"""
+READ = r"""set -euo pipefail
+cd /media
+while read -r f; do
+ [[ $f =~ ^[0-9a-f]{64}-(full|thumb)$ || $f =~ ^wp/[0-9a-f]{2}/[0-9a-f]{64}-wp$ ]] || exit 6
+ [[ -f $f && ! -L $f && $(realpath -- "$f") = "/media/$f" ]] || exit 7
+ cat -- "$f"
+done
+"""
+
+
+def require(ok, why):
+    if not ok:
+        raise TransferError(why)
+
+
+def run(args, env=None, data=None, src=None, timeout=600):
+    p = subprocess.run(
+        args,
+        cwd=BASE,
+        env=env,
+        input=data,
+        stdin=src,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=timeout,
+    )
+    require(
+        p.returncode == 0,
+        "Restore step failed: "
+        + Path(args[0]).name
+        + " "
+        + (args[1] if len(args) > 1 and len(args[1]) < 30 else ""),
+    )
+    return p.stdout
+
+
+def sha(path):
+    require(
+        path.is_file() and not path.is_symlink() and path.stat().st_mode & 0o077 == 0,
+        "Private regular files required",
+    )
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+@contextmanager
+def empty_database():
+    ident = str(10**10 + secrets.randbelow(10**10))
+    env = dict(
+        os.environ, ECON_TEST_RUN=ident, ECON_LOOP_PORT="4281", ECON_INTEGRATION_TEST="disposable"
+    )
+    name = "econmingle-check-" + ident
+    for noun in ["volume", "container", "network"]:
+        cmd = ["docker", noun, "ls", "-q"]
+        if noun == "container":
+            cmd.append("-a")
+        require(
+            not run([*cmd, "--filter", "label=com.docker.compose.project=" + name]).strip(),
+            "Test name in use",
+        )
+    try:
+        run([*COMPOSE, "up", "-d", "--wait", "db"], env)
+        yield env
+    finally:
+        require(env["ECON_TEST_RUN"] == ident and len(ident) == 11, "Test project guard failed")
+        run([*COMPOSE, "down", "-v"], env)
+        vault = BASE / ".local/dev/test-vault" / ident
+        if vault.is_dir() and not vault.is_symlink() and not any(vault.iterdir()):
+            vault.rmdir()
+
+
+def read_rows(text):
+    for row in text.splitlines():
+        key, digest, size = row.split("|")
+        require(
+            re.fullmatch("[0-9a-f]{64}-(full|thumb|wp)", key)
+            and re.fullmatch("[0-9a-f]{64}", digest)
+            and 0 < int(size) <= 67108864,
+            "Bad receipt",
+        )
+        name = f"wp/{key[:2]}/{key}" if key.endswith("-wp") else key
+        yield key, name, digest, int(size)
+
+
+def archive_files(t, rows):
+    needed = [r for r in rows if not (OBJECTS / r[0]).exists()]
+    while needed:
+        chunk = []
+        size = 0
+        while needed and size < 32 * 1024 * 1024 and len(chunk) < 256:
+            item = needed.pop()
+            size += item[3]
+            chunk.append(item)
+        source = t.command([*COMPOSE, "exec", "-T", "site", "bash", "-ec", READ])
+        data = run(source, data="".join(r[1] + "\n" for r in chunk).encode())
+        require(len(data) == size, "Bad media size")
+        cursor = 0
+        for key, _, digest, n in chunk:
+            b = data[cursor : cursor + n]
+            cursor += n
+            require(hashlib.sha256(b).hexdigest() == digest, "Bad media checksum")
+            with tempfile.NamedTemporaryFile(dir=OBJECTS) as f:
+                f.write(b)
+                f.flush()
+                os.fsync(f.fileno())
+                os.link(f.name, OBJECTS / key)
+    for key, _, digest, n in rows:
+        path = OBJECTS / key
+        require(sha(path) == digest and path.stat().st_size == n, "Backup content changed")
+
+
+def restore_files(env, rows):
+    run([*COMPOSE, "run", "-T", "--rm", "--no-deps", "prepare"], env)
+    with tempfile.TemporaryFile(dir=DIR) as buf:
+        with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            for key, name, _, n in rows:
+                member = tarfile.TarInfo(name)
+                member.size = n
+                member.mode = 0o600
+                with (OBJECTS / key).open("rb") as src:
+                    tar.addfile(member, src)
+        buf.seek(0)
+        run(
+            [
+                *COMPOSE,
+                "run",
+                "-T",
+                "--rm",
+                "--no-deps",
+                "--entrypoint",
+                "tar",
+                "site",
+                "-xf",
+                "-",
+                "-C",
+                "/media",
+                "--no-same-owner",
+            ],
+            env,
+            src=buf,
+        )
+    command = [
+        *COMPOSE,
+        "run",
+        "-T",
+        "--rm",
+        "--no-deps",
+        "--entrypoint",
+        "bash",
+        "site",
+        "-ec",
+        "set -o pipefail;cd /media;sha256sum --check --strict --status -",
+    ]
+    run(command, env, "".join(f"{digest}  {name}\n" for _, name, digest, _ in rows).encode())
+
+
+def main():
+    os.umask(0o077)
+    require(
+        not os.environ.get("ECON_TEST_RUN") and DIR.resolve() == DIR and OBJECTS.resolve() == OBJECTS,
+        "Run from the private workstation",
+    )
+    start = monotonic()
+    OBJECTS.mkdir(parents=True, exist_ok=True)
+    require(
+        DIR.stat().st_mode & 0o077 == 0 and OBJECTS.stat().st_mode & 0o077 == 0, "Unsafe permissions"
+    )
+    remote = Target("vultr")
+    has_video = remote.sql("SELECT to_regclass('public.video_files') IS NOT NULL") == "t"
+    inventory = (
+        EDITOR
+        + (" OR object_key IN (SELECT object_key FROM video_files)" if has_video else "")
+        + " ORDER BY object_key;"
+    )
+    summary = remote.sql(FINGERPRINTS)
+    report = run(["infra/vultr/backup-dev.sh"]).decode().strip()
+    label = report.split("/")[-1]
+    require(re.fullmatch(r"\d{8}T\d{6}Z-[a-f0-9]{12}\.dump", label), "Unexpected archive name")
+    dump = DIR / label
+    require(sha(dump).startswith(dump.stem.split("-")[-1]), "Invalid archive")
+    print("Private backup sealed", round(monotonic() - start), "s", flush=True)
+    with empty_database() as env:
+
+        def sql(s):
+            return run(["site/ops/psql.sh", "-qAt"], env, s.encode()).decode().strip()
+
+        require(
+            sql("SELECT current_database(),current_setting('listen_addresses')=''") == "econdev|t",
+            "Not an isolated database",
+        )
+        sql("CREATE ROLE newsroom LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;")
+        with dump.open("rb") as backup:
+            run(
+                [
+                    *COMPOSE,
+                    "exec",
+                    "-T",
+                    "--user",
+                    "postgres",
+                    "db",
+                    "pg_restore",
+                    "--exit-on-error",
+                    "--single-transaction",
+                    "-U",
+                    "postgres",
+                    "-d",
+                    "econdev",
+                ],
+                env,
+                src=backup,
+            )
+        require(
+            summary == sql(FINGERPRINTS),
+            "An edit occurred during the dump or the restored rows differ. Repeat the check.",
+        )
+        require(
+            sql("""SELECT last_value+is_called::integer>coalesce((SELECT max(id) FROM
+            (SELECT id FROM media UNION ALL SELECT id FROM articles) t),0) AND last_value>=200000000 FROM content_id""")
+            == "t",
+            "ID sequence collision",
+        )
+        require(
+            sql("SELECT count(*) FROM pg_constraint WHERE NOT convalidated") == "0",
+            "Unvalidated constraint",
+        )
+        counts = sql("""SELECT (SELECT count(*) FROM articles),(SELECT count(*) FROM versions),
+            (SELECT count(*) FROM media),(SELECT count(*) FROM wp_image_routes)""")
+        print(
+            "Restored articles / revisions / media / image routes",
+            counts,
+            "matched",
+            len(TABLES),
+            "tables",
+            flush=True,
+        )
+        rows = list(read_rows(sql(inventory)))
+        require(rows, "Expected editor assets")
+        archive_files(remote, rows)
+        restore_files(env, rows)
+        print(
+            "Private media files restored and verified",
+            len(rows),
+            sum(r[3] for r in rows),
+            "bytes",
+            flush=True,
+        )
+    print(
+        "Restore drill OK",
+        round(monotonic() - start),
+        "s. Imported WordPress image storage is separate.",
+    )
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except TransferError as exc:
+        sys.exit(str(exc))
+    except Exception as exc:
+        sys.exit("Recovery interrupted: " + type(exc).__name__)

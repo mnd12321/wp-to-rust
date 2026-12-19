@@ -1,5 +1,6 @@
 """Synthetic asset collisions and exact historical addresses on an isolated DB only."""
 
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import quote
 import hashlib
@@ -59,7 +60,19 @@ def run():
         pass
     else:
         raise AssertionError("A URL was reassigned")
-    get(stray.path, 404)
+    for invalid in [
+        replace(old, size=old.size + 1),
+        replace(old, action="review"),
+        replace(old, owners=[[782, "full", 3, 1]]),
+        replace(old, path=copy.path),
+    ]:
+        try:
+            commit(target, [stray, invalid])
+        except TransferError:
+            pass
+        else:
+            raise AssertionError("Conflicting bytes, policy, dimensions or path accepted")
+        get(stray.path, 404)
     assert get(old.path)[0] == a
     try:
         stage(target, [record("2025/01/corrupt.png", png(127), 786)], lambda _: a)

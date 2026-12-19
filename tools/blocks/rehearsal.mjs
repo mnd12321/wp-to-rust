@@ -1,5 +1,5 @@
 import {createReadStream,createWriteStream} from "node:fs";
-import {readFile,writeFile,rename} from "node:fs/promises";
+import {mkdir,readFile,writeFile,rename} from "node:fs/promises";
 import {createInterface} from "node:readline";
 import {once} from "node:events";
 import {createGunzip,createGzip} from "node:zlib";
@@ -10,8 +10,12 @@ import {transform} from "./transform.mjs";
 import {cleanDescription,earlierDescriptions} from "./metadata.mjs";
 process.umask(0o077);
 const base=fileURLToPath(new URL("../../.local/",import.meta.url));
-const dir=base+"dev/archive/";
-const previous=await earlierDescriptions(base);
+const delta=process.argv[2]==="--delta";
+if(process.argv.length!==(delta?3:2))throw Error("Expected an optional --delta flag");
+const snapshot=base+"dev/archive/";
+const dir=delta?snapshot+"delta/":snapshot;
+if(delta)await mkdir(dir,{mode:0o700,recursive:true});
+const previous=delta?{review:new Set(),description:()=>""}:await earlierDescriptions(base);
 const src=base+"analysis/";
 const lines=path=>createInterface({input:createReadStream(path).pipe(createGunzip()),crlfDelay:Infinity});
 const plain=node=>node.nodeName==="#text"?node.value:(node.childNodes||[]).map(plain).join("");
@@ -24,17 +28,38 @@ for await(const line of createInterface({input:createReadStream(src+"refs.tsv")}
  const [id,key,kind,width,height]=line.split("\t");index.dimensions.set(key,[Number(width),Number(height)]);const ids=index.refs.get(key)||[];
  if(!ids.includes(Number(id)))ids.push(Number(id));index.refs.set(key,ids);
 }
-for await(const line of lines(dir+"metadata.jsonl.gz")){
+for await(const line of lines(snapshot+"metadata.jsonl.gz")){
  const row=JSON.parse(line);meta.set(String(row.id),row);
 }
 for(const row of (await readFile(src+"published.tsv","utf8")).trim().split("\n")){
  const [id,path]=row.split("\t");urls.set(id,path);
 }
+let source;
+if(delta){
+ const rows=JSON.parse(await readFile(snapshot+"published-delta.json","utf8"));
+ if(!Array.isArray(rows)||!rows.length)throw Error("A published increment is required");
+ const existing=new Set(urls.values());
+ urls.clear();
+ source=[];
+ for(const {body,...row} of rows){
+   const id=String(row.id);
+   if(!Number.isSafeInteger(row.id)||row.id<1||row.id>=200000000||meta.has(id))throw Error("Increment is not insert-only");
+   const category=row.terms.find(t=>t.kind==="category"&&Number(t.id)===Number(row.meta.rank_math_primary_category))?.slug;
+   const path="/"+category+"/"+row.slug+"/";
+   if(!category||!row.slug||existing.has(path)||row.guid!=="https://econmingle.com/?p="+id)throw Error("Increment URL needs review");
+   existing.add(path);
+   urls.set(id,path);
+   meta.set(id,row);
+   source.push(id+"\t"+Buffer.from(body,"utf8").toString("hex"));
+ }
+}else{
+ source=lines(src+"public-blocks.tsv.gz");
+}
 const log={articles:0,reviewSnippets:0,preservedSnippets:0,blocks:0,images:0,emptyAds:0,protected:0,changed:0,missingFeature:0,hold:0,reviews:{},failures:{}};
 const archive=createWriteStream(dir+"posts.tmp");
 const compressed=createGzip({level:3});compressed.pipe(archive);
 const review=[];
-for await(const line of lines(src+"public-blocks.tsv.gz")){
+for await(const line of source){
  const [id,hex]=line.split("\t");
  try{
    const raw=Buffer.from(hex,"hex").toString("utf8"),item=meta.get(id),path=urls.get(id);
@@ -92,5 +117,5 @@ log.uniqueLocal=index.used.size;
 await writeFile(dir+"review.json",JSON.stringify(review));
 await writeFile(dir+"result.json",JSON.stringify(log,null,2));
 console.log(JSON.stringify(log,(k,v)=>Array.isArray(v)?[v.length,...v.slice(0,4)]:v).slice(0,1300));
-if(Object.keys(log.failures).length||log.reviewSnippets!==previous.review.size||log.articles!==urls.size||log.images!==45173)process.exitCode=1;
+if(Object.keys(log.failures).length||log.reviewSnippets!==previous.review.size||log.articles!==urls.size||(!delta&&log.images!==45173))process.exitCode=1;
 else await rename(dir+"posts.tmp",dir+"posts.jsonl.gz");
