@@ -332,10 +332,12 @@ pub async fn view(State(s): State<Site>, uri: Uri) -> Result<Response> {
     ) {
         return syndication::feed(&db, plain.rsplit('/').next().unwrap()).await;
     }
-    if matches!(path, "/sitemap_index.xml" | "/news-sitemap.xml")
-        || (path.starts_with("/post-sitemap") && path.ends_with(".xml"))
+    if matches!(
+        path,
+        "/sitemap_index.xml" | "/news-sitemap.xml" | "/author-sitemap.xml"
+    ) || (path.starts_with("/post-sitemap") && path.ends_with(".xml"))
     {
-        return syndication::sitemap(&db, path).await;
+        return crate::sitemap::serve(&db, path).await;
     }
     let stem = no_amp.strip_suffix("/comment-page-1").unwrap_or(no_amp);
     if let Some((cat, slug)) = stem.trim_start_matches('/').split_once('/')

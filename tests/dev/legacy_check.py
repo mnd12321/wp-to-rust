@@ -5,13 +5,14 @@ from urllib.parse import quote
 import hashlib
 import sys
 import unicodedata
+from xml.etree import ElementTree as XML
 from http_check import png, check, req
 from media_http import get, media_response
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE / "tools/transfer"))
 from target import Target, TransferError
-from ingest import Record, commit, stage, load_media
+from ingest import Record, commit, stage, load_media, apply
 
 
 def run():
@@ -109,6 +110,52 @@ def run():
     for suffix in ("", "?amp=1"):
         html = check("GET", post["livePath"] + suffix).decode()
         assert 'src="' + web.path + '"' in html and 'src="' + old.path + '"' in html
+    # Import evidence for an independent test article, without a corresponding announcement.
+    target.sql("""
+        BEGIN;
+        INSERT INTO articles(id,live_path,published_at)
+          VALUES (840,'/car/evidence/',now()-interval '1 day');
+        INSERT INTO versions(article_id,rev,doc,saved_at,action)
+          VALUES (840,1,'{"category":"car","slug":"evidence","title":"기존 기사","author":"검수팀",
+              "featured":782,"blocks":[{"kind":"image","asset":783}]}','2024-08-12T04:00:00Z','import');
+        INSERT INTO paths(path,article_id,active) VALUES('/car/evidence/',840,true);
+        INSERT INTO wp_imports(article_id,guid,source_digest) VALUES(840,'sample',repeat('c',64));
+        UPDATE articles SET live=1,head=1 WHERE id=840;
+        COMMIT;
+    """)
+    original = dict(
+        id=840,
+        path="/car/evidence/",
+        modified="2024-08-12T04:00:00Z",
+        digest="c" * 64,
+        images=[copy.path, old.path, copy.path],
+        keys=[copy.fingerprint, old.fingerprint, copy.fingerprint],
+    )
+    for invalid in [dict(original, keys=["b" * 64] * 3), dict(original, digest="a" * 64)]:
+        try:
+            apply(target, "sitemaps.sql", [invalid])
+        except TransferError:
+            pass
+        else:
+            raise AssertionError("Unverified XML import")
+    assert apply(target, "sitemaps.sql", [original]) == 1
+    assert apply(target, "sitemaps.sql", [original]) == 0
+
+    def current():
+        root = XML.fromstring(check("GET", "/post-sitemap1.xml"))
+        origin = "https://econmingle.com"
+        node = next(n for n in root if n.findtext("{*}loc") == origin + original["path"])
+        return [img.findtext("{*}loc").removeprefix(origin) for img in node.findall("{*}image")]
+
+    assert current() == original["images"]
+    initial = check("GET", "/api/articles/840")
+    revised = dict(initial["doc"], title="편집한 제목")
+    saved = check("POST", "/api/articles", req(revised, "publish", initial))
+    assert current() == original["images"]
+    revised["blocks"] = [dict(kind="paragraph", html="교체한 문단")]
+    check("POST", "/api/articles", req(revised, "publish", saved))
+    assert current() == [old.path]
+    print("Sitemap import rejects mismatches and preserves original order until media changes OK")
     print(
         "Verified historical URLs, NFC/NFD, immutable bytes, separate owners, reimport and rollback OK"
     )

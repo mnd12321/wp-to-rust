@@ -7,6 +7,7 @@ pub mod media;
 mod pages;
 pub mod render;
 pub mod search;
+mod sitemap;
 mod store;
 mod syndication;
 pub mod transfer;

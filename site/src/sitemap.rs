@@ -1,0 +1,154 @@
+//! Search discovery for public revisions, including original WordPress image paths.
+use crate::{Fault, Result, domain::escape as e, render::ORIGIN};
+use axum::{
+    http::header::CONTENT_TYPE,
+    response::{IntoResponse, Response},
+};
+use chrono::{DateTime, SecondsFormat, Utc};
+use deadpool_postgres::Client;
+use std::fmt::Write;
+
+const XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
+const SM: &str = "http://www.sitemaps.org/schemas/sitemap/0.9";
+// The captured site includes 201 articles per shard. The homepage is an extra row on shard one.
+const PER_PAGE: i64 = 201;
+fn utc(t: DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(SecondsFormat::Secs, false)
+}
+fn entry(out: &mut String, tag: &str, path: &str, at: Option<DateTime<Utc>>) {
+    write!(out, "<{tag}><loc>{ORIGIN}{}</loc>", e(path)).unwrap();
+    if let Some(t) = at {
+        write!(out, "<lastmod>{}</lastmod>", utc(t)).unwrap()
+    }
+    write!(out, "</{tag}>").unwrap()
+}
+async fn index(db: &Client) -> Result<String> {
+    let mut out = format!(r#"{XML}<sitemapindex xmlns="{SM}">"#);
+    let rows=db.query(r#"WITH ordered AS (
+    SELECT (row_number() OVER(ORDER BY sort_time DESC,id DESC)-1)/$1::bigint+1 AS batch,updated
+    FROM sitemap_entries
+   ) SELECT batch,max(updated),max(max(updated)) OVER () FROM ordered GROUP BY batch ORDER BY batch"#,&[&PER_PAGE]).await?;
+    if rows.is_empty() {
+        entry(&mut out, "sitemap", "/post-sitemap1.xml", None);
+    }
+    for row in rows {
+        let n: i64 = row.get(0);
+        entry(
+            &mut out,
+            "sitemap",
+            &format!("/post-sitemap{n}.xml"),
+            row.get(if n == 1 { 2 } else { 1 }),
+        );
+    }
+    let author_date: Option<DateTime<Utc>> = db
+        .query_one("SELECT max(updated) FROM sitemap_byline", &[])
+        .await?
+        .get(0);
+    if author_date.is_some() {
+        entry(&mut out, "sitemap", "/author-sitemap.xml", author_date);
+    }
+    let newest=db.query_one("SELECT max(updated) FROM sitemap_entries WHERE published_at BETWEEN now()-interval '2 days' AND now()",&[]).await?.get(0);
+    entry(&mut out, "sitemap", "/news-sitemap.xml", newest);
+    out.push_str("</sitemapindex>");
+    Ok(out)
+}
+async fn news(db: &Client, out: &mut String) -> Result<()> {
+    for row in db
+        .query(
+            r#"SELECT s.path,s.published_at,v.doc->>'title'
+   FROM sitemap_entries s JOIN versions v ON (v.article_id,v.rev)=(s.id,s.live)
+   WHERE s.published_at BETWEEN now()-interval '2 days' AND now()
+   ORDER BY s.published_at DESC,s.id DESC LIMIT 1000"#,
+            &[],
+        )
+        .await?
+    {
+        let path = e(row.get(0));
+        let t = utc(row.get(1));
+        let title = e(row.get(2));
+        write!(out,r#"<url><loc>{ORIGIN}{path}</loc><news:news><news:publication><news:name>이콘밍글</news:name><news:language>ko</news:language></news:publication><news:publication_date>{t}</news:publication_date><news:title>{title}</news:title></news:news></url>"#).unwrap();
+    }
+    Ok(())
+}
+async fn articles(db: &Client, path: &str, out: &mut String) -> Result<()> {
+    let n = path
+        .strip_prefix("/post-sitemap")
+        .and_then(|s| s.strip_suffix(".xml"))
+        .filter(|s| !s.starts_with('0') && s.bytes().all(|x| x.is_ascii_digit()))
+        .and_then(|s| s.parse::<u32>().ok())
+        .ok_or_else(Fault::not_found)?;
+    if n == 1 {
+        let last = db
+            .query_one("SELECT max(updated) FROM sitemap_entries", &[])
+            .await?
+            .get(0);
+        entry(out, "url", "/", last);
+    }
+    let offset = (i64::from(n) - 1) * PER_PAGE;
+    // Slice before loading JSON. Never replace a missing media URL with a guessed filename.
+    let rows = db
+        .query(
+            r#"WITH page AS MATERIALIZED (
+      SELECT * FROM sitemap_entries ORDER BY sort_time DESC,id DESC LIMIT $1 OFFSET $2
+   ) SELECT p.path,p.updated,
+     CASE WHEN w.article_id IS NOT NULL AND (p.live=1 OR w.signature=sitemap_assets(v.doc))
+       THEN w.images
+       ELSE ARRAY(SELECT m.path FROM unnest(sitemap_assets(v.doc)) WITH ORDINALITY AS ids(asset,ord)
+                  JOIN media m ON m.id=ids.asset GROUP BY m.path ORDER BY min(ord))
+     END AS images
+   FROM page p JOIN versions v ON (v.article_id,v.rev)=(p.id,p.live)
+   LEFT JOIN wp_sitemap_images w ON w.article_id=p.id
+   ORDER BY p.sort_time DESC,p.id DESC"#,
+            &[&PER_PAGE, &offset],
+        )
+        .await?;
+    if n > 1 && rows.is_empty() {
+        return Err(Fault::not_found());
+    }
+    for row in rows {
+        let path = e(row.get(0));
+        let last = utc(row.get(1));
+        write!(
+            out,
+            "<url><loc>{ORIGIN}{path}</loc><lastmod>{last}</lastmod>"
+        )
+        .unwrap();
+        for image in row.get::<_, Vec<String>>(2) {
+            write!(
+                out,
+                "<image:image><image:loc>{ORIGIN}{}</image:loc></image:image>",
+                e(&image)
+            )
+            .unwrap();
+        }
+        out.push_str("</url>");
+    }
+    Ok(())
+}
+pub async fn serve(db: &Client, path: &str) -> Result<Response> {
+    let body = if path == "/sitemap_index.xml" {
+        index(db).await?
+    } else {
+        let mut out = format!(
+            r#"{XML}<urlset xmlns="{SM}" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">"#
+        );
+        match path {
+            "/news-sitemap.xml" => news(db, &mut out).await?,
+            "/author-sitemap.xml" => {
+                for row in db
+                    .query(
+                        "SELECT path,updated FROM sitemap_byline ORDER BY updated DESC,path",
+                        &[],
+                    )
+                    .await?
+                {
+                    entry(&mut out, "url", row.get(0), row.get(1));
+                }
+            }
+            _ => articles(db, path, &mut out).await?,
+        }
+        out.push_str("</urlset>");
+        out
+    };
+    Ok(([(CONTENT_TYPE, "application/xml; charset=utf-8")], body).into_response())
+}

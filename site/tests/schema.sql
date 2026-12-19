@@ -6,6 +6,7 @@ DO $$BEGIN
  IF has_column_privilege('newsroom','media','digest','UPDATE') OR has_column_privilege('newsroom','media','path','UPDATE') OR has_table_privilege('newsroom','media_objects','UPDATE') THEN RAISE EXCEPTION 'media bytes are mutable';END IF;
  IF has_column_privilege('newsroom','media','wp_source','INSERT') OR has_table_privilege('newsroom','wp_image_routes','INSERT') OR has_table_privilege('newsroom','wp_offloaded','UPDATE') THEN RAISE EXCEPTION 'import authority granted to web worker'; END IF;
  IF has_table_privilege('newsroom','reader_index','UPDATE') OR has_table_privilege('newsroom','reader_authors','INSERT') THEN RAISE EXCEPTION 'web worker may not edit directory or discovery directly'; END IF;
+ IF has_table_privilege('newsroom','wp_sitemap_images','INSERT') THEN RAISE EXCEPTION 'image sitemap is immutable'; END IF;
  IF has_table_privilege('newsroom','wp_blocks','INSERT') THEN RAISE EXCEPTION 'source blocks must be read only';END IF;
 END$$;
 INSERT INTO articles(id) VALUES (20);

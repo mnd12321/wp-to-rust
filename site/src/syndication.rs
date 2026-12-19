@@ -1,5 +1,5 @@
 use crate::{
-    Fault, Result,
+    Result,
     domain::{escape as e, section, time_kst},
     render::{self, ORIGIN, Photo, Photos, Story, body, description, iso, main_image},
 };
@@ -7,12 +7,11 @@ use axum::{
     http::header::CONTENT_TYPE,
     response::{IntoResponse, Response},
 };
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use deadpool_postgres::Client;
 use std::{collections::HashSet, fmt::Write};
 
 const XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
-const SM: &str = "http://www.sitemaps.org/schemas/sitemap/0.9";
 fn xml(out: String, kind: &str) -> Response {
     (
         [(
@@ -188,74 +187,4 @@ pub async fn feed(db: &Client, mode: &str) -> Result<Response> {
     }
     out.push_str(if atom { "</feed>" } else { "</channel></rss>" });
     Ok(xml(out, if atom { "atom" } else { "rss" }))
-}
-
-pub async fn sitemap(db: &Client, path: &str) -> Result<Response> {
-    let row = db
-        .query_one("SELECT count(*)+1,max(updated) FROM published", &[])
-        .await?;
-    let count: i64 = row.get(0);
-    let last: Option<DateTime<Utc>> = row.get(1);
-    let max = (count + 199) / 200;
-    if path == "/sitemap_index.xml" {
-        let mut out = format!(r#"{XML}<sitemapindex xmlns="{SM}">"#);
-        for name in (1..=max)
-            .map(|num| format!("post-sitemap{num}.xml"))
-            .chain(["news-sitemap.xml".into()])
-        {
-            write!(out, "<sitemap><loc>{ORIGIN}/{name}</loc></sitemap>").unwrap()
-        }
-        out.push_str("</sitemapindex>");
-        return Ok(([(CONTENT_TYPE, "application/xml; charset=utf-8")], out).into_response());
-    }
-    let news = path == "/news-sitemap.xml";
-    let mut out = format!(
-        r#"{XML}<urlset xmlns="{SM}" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">"#
-    );
-    let rows = if news {
-        db.query("SELECT * FROM published WHERE published_at>=now()-interval '2 days' AND published_at<=now() ORDER BY published_at DESC,id DESC LIMIT 1000",&[]).await?
-    } else {
-        let num = path
-            .strip_prefix("/post-sitemap")
-            .and_then(|s| s.strip_suffix(".xml"))
-            .and_then(|s| s.parse::<i64>().ok())
-            .filter(|n| *n > 0 && *n <= max)
-            .ok_or_else(Fault::not_found)?;
-        if num == 1 {
-            let d = last
-                .map(|at| format!("<lastmod>{}</lastmod>", at.to_rfc3339()))
-                .unwrap_or_default();
-            write!(out, "<url><loc>{ORIGIN}/</loc>{d}</url>").unwrap();
-        }
-        let limit: i64 = if num == 1 { 199 } else { 200 };
-        db.query(
-            "SELECT * FROM published ORDER BY published_at DESC,id DESC LIMIT $1 OFFSET $2",
-            &[&limit, &((num * 200 - 201).max(0))],
-        )
-        .await?
-    };
-    let stories = rows
-        .iter()
-        .map(render::unpack)
-        .collect::<Result<Vec<_>>>()?;
-    let pics = render::photos(db, &stories).await?;
-    for s in &stories {
-        write!(out, "<url><loc>{ORIGIN}{}</loc>", e(&s.path)).unwrap();
-        if news {
-            write!(out,"<news:news><news:publication><news:name>이콘밍글</news:name><news:language>ko</news:language></news:publication><news:publication_date>{}</news:publication_date><news:title>{}</news:title></news:news>",iso(s.published),e(&s.doc.title)).unwrap();
-        } else {
-            write!(out, "<lastmod>{}</lastmod>", s.updated.to_rfc3339()).unwrap();
-            for p in s.doc.media_ids().iter().filter_map(|id| pics.get(id)) {
-                write!(
-                    out,
-                    "<image:image><image:loc>{ORIGIN}{}</image:loc></image:image>",
-                    e(&p.path)
-                )
-                .unwrap()
-            }
-        }
-        out.push_str("</url>");
-    }
-    out.push_str("</urlset>");
-    Ok(([(CONTENT_TYPE, "application/xml; charset=utf-8")], out).into_response())
 }
