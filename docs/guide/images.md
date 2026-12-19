@@ -40,6 +40,8 @@ python3 tools/transfer/import_images.py snapshot --snapshot "$SNAPSHOT_ID"
 - `python3 tests/archive/verify_media.py --phase all`로 비공개 터널의 모든 일반 이미지에 조건부 GET을 요청하고 일부는 HEAD와 범위 응답도 비교한다. 정적 예외는 위의 `verify_artifacts.py`에서 확인한다. `essential`은 필수 경로, `staged`는 현재까지 전송된 경로만 검사한다.
 - `--resume`은 같은 배포에서 주소·해시·크기가 같은 성공 기록만 재사용한다. 변경 직후에는 새로 검사한다. 검사 결과와 재개 파일은 저장소에서 제외한다.
 
+- `python3 tests/archive/verify_origin_xml.py`는 발행본의 신규 첨부·생성 썸네일을 접근 목록과 양방향으로 비교한다. 운영용 읽기 라우터에서 GET·HEAD·조건부·부분·WebP 선호 요청을 재생한다. 주소에 `uploads/preview/`가 포함된 생성 사진도 발행 중에만 보인다. `/preview/` 원고는 공개하지 않는다.
+
 ## 더 작은 WebP 선택
 
 - 전체 전송 후 `python3 tools/transfer/pictures.py --target vultr`로 위의 파일 전수 검사와 짝 대조를 함께 한다. `--apply`를 붙이면 검사를 마친 뒤 한 트랜잭션으로 짝을 추가하고, 재등록 시 추가 행이 없는지 확인한다. 대상은 새 서버뿐이다.

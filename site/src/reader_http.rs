@@ -149,6 +149,10 @@ struct Input {
     validator: Option<String>,
     #[serde(default)]
     head: bool,
+    #[serde(default)]
+    first_bytes: bool,
+    #[serde(default)]
+    accept_webp: bool,
 }
 const BAD: Fault = Fault(
     StatusCode::BAD_REQUEST,
@@ -186,6 +190,12 @@ pub async fn check(pool: Pool) -> Result<()> {
                 data.host.as_deref().unwrap_or("econmingle.com"),
             )
             .uri(&data.path);
+        if data.first_bytes {
+            request = request.header(header::RANGE, "bytes=0-3");
+        }
+        if data.accept_webp {
+            request = request.header(header::ACCEPT, "image/webp,image/*");
+        }
         if let Some(tag) = data.validator {
             request = request.header(header::IF_NONE_MATCH, tag);
         }

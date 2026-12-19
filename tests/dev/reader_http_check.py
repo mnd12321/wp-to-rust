@@ -139,6 +139,125 @@ def verify(target, path, asset, draft=None):
     )
 
 
+def media_requests(path, etag="*"):
+    return [
+        dict(path=path),
+        dict(path=path, head=True),
+        dict(path=path, validator=etag),
+        dict(path=path, first_bytes=True),
+        dict(path=path, accept_webp=True),
+    ]
+
+
+def public_media(target, path, visible, etag="*"):
+    return validate_media(render(target, media_requests(path, etag)), visible)
+
+
+def validate_media(rows, visible):
+    statuses = [r["status"] for r in rows]
+    if not visible:
+        assert statuses == [404] * 5
+        for r in rows:
+            h = r["headers"]
+            assert "no-store" in h["cache-control"] and "noindex" in h["x-robots-tag"]
+            assert "etag" not in h and "content-range" not in h and "location" not in h
+        return
+    assert statuses == [200, 200, 304, 206, 200], statuses
+    full, head, match, partial, webp = rows
+    headers = full["headers"]
+    assert full["size"] == int(headers["content-length"]) > 4
+    assert head["size"] == match["size"] == 0
+    assert partial["size"] == 4 and partial["headers"]["content-range"] == f"bytes 0-3/{full['size']}"
+    assert webp["sha256"] == full["sha256"]
+    for r in rows:
+        h = r["headers"]
+        assert h["etag"] == headers["etag"] and "noindex" not in h.get("x-robots-tag", "")
+        assert "must-revalidate" in h["cache-control"] and "max-age=0" in h["cache-control"]
+        if r["status"] != 304:
+            assert h["content-type"] == headers["content-type"]
+    return headers["etag"]
+
+
+def shared_access(target, photo):
+    import datetime as dt
+
+    from http_check import check, req
+
+    assert target.name == "disposable"
+
+    def post(doc, action, item=None, when=""):
+        return check("POST", "/api/articles", req(doc, action, item, when))
+
+    paths = [photo["url"], photo["thumb"]]
+    first = dict(
+        title="표지 확인",
+        slug="cover-check",
+        category="car",
+        author="편집팀",
+        featured=photo["id"],
+        blocks=[dict(kind="paragraph", html="첫 사진")],
+    )
+    second = dict(first, title="재사용 확인", slug="repeated-picture")
+    later = (dt.datetime.now(dt.timezone(dt.timedelta(hours=9))) + dt.timedelta(days=2)).strftime(
+        "%Y-%m-%dT%H:%M"
+    )
+    pending = post(first, "schedule", when=later)
+    for p in paths:
+        assert check("GET", p)
+        public_media(target, p, False)
+    canceled = post(first, "cancel", pending)
+    live1 = post(first, "publish", canceled)
+    tags = [public_media(target, p, True) for p in paths]
+    live2 = post(second, "publish")
+    post(first, "unpublish", live1)
+    for p, tag in zip(paths, tags, strict=True):
+        assert public_media(target, p, True, tag) == tag
+    post(second, "unpublish", live2)
+    for p, tag in zip(paths, tags, strict=True):
+        public_media(target, p, False, tag)
+    print("Shared originals and thumbnails, scheduled, public and withdrawn GET, HEAD, 304 and Range OK")
+
+
+def imported_visibility(target):
+    """Rebuild thumbnail links for pilot imports without exposing a later edit."""
+    assert target.name == "disposable"
+    migration = (BASE / "site/migrations/017_staff.sql").read_text().strip()
+    assert migration.startswith("BEGIN;") and migration.endswith("COMMIT;")
+    replay = migration.removeprefix("BEGIN;").removesuffix("COMMIT;")
+    assert "COMMIT;" not in replay
+    setup = """
+    BEGIN;
+    INSERT INTO media(id,filename,digest,path,thumb,mime,width,height)
+      SELECT n,'sample.png',repeat('a',56)||n, '/wp-content/uploads/test/'||n||'.png',
+        '/wp-content/uploads/preview/'||n||'-480.webp','image/png',600,420
+        FROM generate_series(91000001,91000004) n;
+    INSERT INTO articles(id,live_path,published_at) VALUES
+      (92000001,'/car/first-test/',now()-interval '1 hour'),
+      (92000002,'/car/next-test/',now()+interval '1 hour');
+    INSERT INTO versions(article_id,rev,doc,action) VALUES
+      (92000001,1,'{"title":"현재","featured":91000001,"blocks":[{"kind":"image","asset":91000002}]}','import'),
+      (92000001,2,'{"title":"수정본","featured":91000003,"blocks":[]}','save'),
+      (92000002,1,'{"title":"나중","featured":91000004,"blocks":[]}','import');
+    INSERT INTO wp_imports(article_id,guid,source_digest)
+      SELECT id,'fixture-'||id,repeat('d',64) FROM articles WHERE id IN (92000001,92000002);
+    UPDATE articles SET live=1,head=CASE id WHEN 92000001 THEN 2 ELSE 1 END
+      WHERE id IN (92000001,92000002);
+    DELETE FROM live_assets WHERE article_id IN (92000001,92000002);
+    """
+    probe = """
+    SELECT array_agg(media_id ORDER BY media_id) FROM public_assets
+      WHERE article_id IN (92000001,92000002);
+    UPDATE articles SET published_at=now() WHERE id=92000002;
+    SELECT array_agg(media_id ORDER BY media_id) FROM public_assets WHERE article_id=92000002;
+    UPDATE articles SET live=NULL WHERE id=92000001;
+    SELECT count(*) FROM public_assets WHERE article_id=92000001;
+    ROLLBACK;
+    """
+    state = target.sql(setup + replay * 2 + probe)
+    assert state.splitlines() == ["{91000001,91000002}", "{91000004}", "0"], state
+    print("Rebuilt imported thumbnail access twice, excluding drafts, future and withdrawn stories OK")
+
+
 def run():
     from http_check import check, png, upload
 
@@ -148,6 +267,8 @@ def run():
     ).split("|")
     hidden = upload(png(204), name="unpublished-probe.png")
     verify(target, path, asset, hidden["url"])
+    imported_visibility(target)
+    shared_access(target, hidden)
     assert b"Disallow: /\n" in check("GET", "/robots.txt")
     assert b"googletagmanager.com" not in check("GET", path).split(b"</head>", 1)[0]
     check("GET", "/sw.js", status=404)

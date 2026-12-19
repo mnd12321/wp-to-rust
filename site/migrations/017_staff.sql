@@ -102,12 +102,13 @@ BEGIN
 END$$;
 CREATE OR REPLACE TRIGGER staff_pictures AFTER INSERT OR UPDATE OF live ON articles
  FOR EACH ROW EXECUTE FUNCTION staff_live_assets();
+-- A pilot article can reference a generated thumbnail even when the source
+-- is an imported post. Match the trigger's live revision rule for every post.
 INSERT INTO live_assets
  SELECT v.article_id,m.id FROM articles a JOIN versions v ON (v.article_id,v.rev)=(a.id,a.live)
  CROSS JOIN LATERAL (SELECT v.doc->>'featured' AS image
   UNION SELECT b->>'asset' FROM jsonb_array_elements(v.doc->'blocks') b) x
  JOIN media m ON m.id=x.image::bigint AND NOT m.wp_source
- WHERE NOT EXISTS (SELECT FROM wp_imports w WHERE w.article_id=a.id)
  ON CONFLICT DO NOTHING;
 
 CREATE OR REPLACE FUNCTION staff_changed() RETURNS trigger
