@@ -45,4 +45,5 @@ python3 tools/transfer/import_images.py snapshot --snapshot "$SNAPSHOT_ID"
 - 전체 전송 후 `python3 tools/transfer/pictures.py --target vultr`로 위의 파일 전수 검사와 짝 대조를 함께 한다. `--apply`를 붙이면 검사를 마친 뒤 한 트랜잭션으로 짝을 추가하고, 재등록 시 추가 행이 없는지 확인한다. 대상은 새 서버뿐이다.
 - 같은 첨부 번호와 크기 이름, 정확한 원본 경로에 `.webp`를 붙인 파일, 양쪽 모두 보존 대상인 로컬 파일만 쓴다. 실제 JPEG·PNG와 WebP를 각각 디코딩해 치수, 회전, 정지 화면 여부, 용량을 비교한다. 최대 16×16으로 축소한 색·투명도 비교는 다른 사진을 거르는 보조 검사다. 원본과 완전히 같다는 의미는 아니다.
 - 대응하는 모든 폭이 작을 때만 일반 HTML의 `picture`에 추가한다. 원래 `img`, 캡션, 대체문구, AMP, 피드, 검색 메타, 사이트맵과 기존 URL은 그대로 둔다. 지원하지 않는 브라우저에서는 기본 사진을 사용하고 WebP 전송 실패 시 스크립트가 한 번 복구한다.
+- `python3 tests/archive/verify_pictures.py --target vultr`로 등록된 모든 대체 주소를 서버 내부에서 GET하고 형식·길이·해시를 대조한다. `--sample`은 사전 검사다. 일반·공개 후보 기사 전수 검사는 각 `picture`의 폭과 `sizes`가 기본 사진과 일치하는지 검사한다.
 - `ECON_TEST_BROWSER=1 tests/dev/check.sh`로 잘못된 파일, 다른 사진, 중복 등록, 이중 요청, 세 가지 화면 폭, 대체 사진 복구를 시험한다. 전송량 절감은 실사용자 측정과 구분한다.

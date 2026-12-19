@@ -28,7 +28,9 @@ FORBIDDEN = re.compile(
     r"<(?:script|iframe)[^>]+(?:googletagmanager|googlesyndication|taboola|youtube)|<amp-(?:analytics|ad |embed |youtube)",
     re.I,
 )
-IMAGE = re.compile(r'<figure>(?:<picture><source type="image/webp" srcset="[^"]+"(?: sizes="[^"]+")?>)?<(?:amp-)?img src="([^"]+)" width="(\d+)" height="(\d+)" alt="([^"]*)"')
+IMAGE = re.compile(
+    r'<figure>(?:<picture><source type="image/webp" srcset="[^"]+"(?: sizes="[^"]+")?>)?<(?:amp-)?img src="([^"]+)" width="(\d+)" height="(\d+)" alt="([^"]*)"'
+)
 BYLINE = re.compile(r'<a href="([^"]+)" rel="author">([^<]*)</a>')
 
 
@@ -76,7 +78,35 @@ def article_links(post):
     return urls
 
 
+PICTURE = re.compile(
+    r'<picture><source type="image/webp" srcset="([^"]+)"(?: sizes="([^"]+)")?>'
+    r'<img src="([^"]+)" ([^>]+)></picture>'
+)
+
+
+def alternatives(body, amp):
+    matches = PICTURE.findall(body)
+    assert len(matches) == body.count("<picture>") == body.count("</picture>")
+    assert not (amp and matches)
+    for choices, sizes, src, attrs in matches:
+        assert src.startswith("/wp-content/uploads/")
+        group = re.findall(r' srcset="([^"]+)" sizes="([^"]+)"', attrs)
+        if not group:
+            assert not sizes and "srcset=" not in attrs and choices == src + ".webp"
+            continue
+        [(sources, spec)] = group
+        assert sizes == spec
+        expected = []
+        for item in sources.split(", "):
+            path, w = item.rsplit(" ", 1)
+            assert path.startswith("/wp-content/uploads/") and re.fullmatch(r"[1-9][0-9]*w", w)
+            expected.append(path + ".webp " + w)
+        assert choices == ", ".join(expected)
+    return len(matches)
+
+
 def inspect(post, amp, body, expected, *, release=False):
+    alternatives(body, amp)
     assert ("<html amp" in body) == amp
     assert not RETIRED.search(body)
     assert not re.search(r"/wp-admin/|_wpnonce=|clear-breeze-cache", body, re.I)
@@ -181,21 +211,24 @@ def main():
         ident = post["id"]
         checks = []
         try:
+            optimized = 0
             for amp in (False, True):
                 html = fetch(sessions.http, post["path"] + ("?amp=1" if amp else ""))
                 checks.append(inspect(post, amp, html, expected))
+                optimized += html.count("<picture>")
             assert checks[0] == checks[1]
-            return checks[0][1], json.dumps({"id": ident, "html": html}, ensure_ascii=False)
+            return checks[0][1], optimized, json.dumps({"id": ident, "html": html}, ensure_ascii=False)
         except Exception as exc:
             raise RuntimeError(f"HTTP comparison failed for post {ident}, AMP {amp}") from exc
 
-    count = images = 0
+    count = images = choices = 0
     start = monotonic()
     todo = posts()
     try:
         with ThreadPoolExecutor(4 if args.port == 4281 else 3, initializer=setup) as pool:
             while batch := list(islice(todo, 100)):
-                for n, line in pool.map(visit, batch):
+                for n, optimized, line in pool.map(visit, batch):
+                    choices += optimized
                     count += 1
                     images += n
                     print(line)
@@ -217,7 +250,8 @@ def main():
         count * 2,
         "HTTP documents, metadata, bylines and",
         images,
-        "inline images per format OK",
+        "inline images per format OK, verified picture elements including cards",
+        choices,
         file=sys.stderr,
     )
 

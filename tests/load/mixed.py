@@ -96,10 +96,38 @@ def cpu():
     return list(map(int, path.read_text().splitlines()[0].split()[1:9]))
 
 
+def address(n, stories, photo):
+    k = (n * 37) % 100
+    ident = ((n * 3) % 12) + 1 if n % 5 else ((n * 211) % stories) + 1
+    addr = "/car/fixture-" + str(ident) + "/"
+    if k < 30:
+        kind, p = "media", photo["thumb"] if n % 3 else photo["url"]
+    elif k < 52:
+        kind, p = "tag", f"/tag/market{(n // 5) % 100}/"
+    elif k < 69:
+        kind, p = "article", addr
+    elif k < 77:
+        kind, p = "amp", addr + "?amp=1"
+    elif k < 82:
+        kind, p = "comment", addr + "comment-page-1/"
+    elif k < 90:
+        kind, p = "index", "/category/car/" if n % 2 else "/"
+    elif k < 94:
+        kind, p = "search", f"/?s=market{n % 100}"
+    elif k < 97:
+        kind, p = "feed", ("/feed/", "/feed/atom/", "/feed/csfeed/")[n % 3]
+    elif k < 99:
+        kind, p = "sitemap", ("/news-sitemap.xml" if n % 2 else "/post-sitemap1.xml")
+    else:
+        kind, p = "desk", "/api/articles?status=published&page=1"
+    return kind, p
+
+
 def main():
-    assert __debug__ and sys.argv[1:] in (["full"], ["sample"], ["probe"])
-    full = sys.argv[1] in ("full", "probe")
-    probe = sys.argv[1] == "probe"
+    assert __debug__ and sys.argv[1:] in (["full"], ["sample"], ["probe"], ["paired"])
+    peer = sys.argv[1] == "paired"
+    probe = sys.argv[1] == "probe" or peer
+    full = sys.argv[1] == "full" or probe
     assert os.environ["ECON_LOOP_PORT"] == "4281" and os.environ["ECON_INTEGRATION_TEST"] == "disposable"
     t = Target("disposable")
     assert (
@@ -149,29 +177,7 @@ def main():
 
     def load(n, burst, due):
         tick = monotonic()
-        k = (n * 37) % 100
-        ident = ((n * 3) % 12) + 1 if n % 5 else ((n * 211) % stories) + 1
-        addr = "/car/fixture-" + str(ident) + "/"
-        if k < 30:
-            kind, p = "media", photo["thumb"] if n % 3 else photo["url"]
-        elif k < 52:
-            kind, p = "tag", f"/tag/market{(n // 5) % 100}/"
-        elif k < 69:
-            kind, p = "article", addr
-        elif k < 77:
-            kind, p = "amp", addr + "?amp=1"
-        elif k < 82:
-            kind, p = "comment", addr + "comment-page-1/"
-        elif k < 90:
-            kind, p = "index", "/category/car/" if n % 2 else "/"
-        elif k < 94:
-            kind, p = "search", f"/?s=market{n % 100}"
-        elif k < 97:
-            kind, p = "feed", ("/feed/", "/feed/atom/", "/feed/csfeed/")[n % 3]
-        elif k < 99:
-            kind, p = "sitemap", ("/news-sitemap.xml" if n % 2 else "/post-sitemap1.xml")
-        else:
-            kind, p = "desk", "/api/articles?status=published&page=1"
+        kind, p = address(n, stories, photo)
         try:
             if not hasattr(workers, "socket"):
                 workers.socket = HTTPConnection("127.0.0.1", 4281, timeout=8)
@@ -266,6 +272,9 @@ def main():
                     flush=True,
                 )
 
+    if peer:
+        print("Synthetic reader ready", json.dumps({k: photo[k] for k in ("url", "thumb")}), flush=True)
+        assert sys.stdin.readline() == "start\n"
     begin = monotonic()
     if probe:
         threading.Thread(target=trace, daemon=True).start()
@@ -321,6 +330,9 @@ def main():
             for i, s in enumerate(v for pair in edit_at for v in pair):
                 if s == sec:
                     tasks.append(editing_pool.submit(editing, i))
+            if peer:
+                time.sleep(max(0, begin + sec + 1 - monotonic()))
+                continue
             burst = any(a <= sec < b for a, b in intervals)
             rate = (190 if full else 70) if burst else 35
             for j in range(rate):
@@ -337,6 +349,8 @@ def main():
         for task in tasks:
             task.result()
     stop.set()
+    if peer:
+        assert sys.stdin.readline() == "done\n"
     duration = monotonic() - begin
     assert len(samples["all"]) == count and len(samples["publicationMs"]) == len(edit_at) * 2
     info = check("GET", "/api/operations")
@@ -367,9 +381,16 @@ def main():
             flush=True,
         )
     assert info["responses"]["errors"] == 0 and info["failedJobs"] == 0, "response or publication error"
-    assert percent(samples["dynamic"]) <= 300, "dynamic read p95 above 300ms"
+    if peer:
+        print("Internal groups", json.dumps(info["groups"], sort_keys=True), flush=True)
+        assert info["responses"]["total"] >= 2195, "remote reads incomplete"
+    else:
+        assert percent(samples["dynamic"]) <= 300, "dynamic read p95 above 300ms"
     assert max(samples["publicationMs"]) < 60000, "new article not visible in 60s"
     assert not full or min(reserve) >= 25, "memory or disk below 25%"
+    if peer:
+        print("Private server diagnostic complete")
+        return
     assert duration < seconds + 5, "total runtime exceeded budget"
     assert not full or percent(arrivals) < 100, "arrival lag p95 above 100ms"
     print("Private mixed request and editing rehearsal OK", flush=True)

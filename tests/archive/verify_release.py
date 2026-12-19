@@ -17,7 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
 from channels import extract
 from verify_public import BASE, Target, article_links, inspect, posts, snapshot
 
-ATTRIBUTION = re.compile(r"""gtag\('event','view_post',\{'send_to':'(G-[0-9A-Z]{8,16})','author_name':(".*?")\}\);""")
+ATTRIBUTION = re.compile(
+    r"""gtag\('event','view_post',\{'send_to':'(G-[0-9A-Z]{8,16})','author_name':(".*?")\}\);"""
+)
 
 
 def verify_tags(html, amp, byline, c):
@@ -103,7 +105,7 @@ def main():
         ]
     )
     start = monotonic()
-    count = images = 0
+    count = images = choices = 0
     with subprocess.Popen(
         cmd, cwd=BASE, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
     ) as child:
@@ -127,6 +129,7 @@ def main():
                         ) from exc
                     count += 1
                     images += checks[0][1]
+                    choices += row["html"].count("<picture>")
                     print(json.dumps({"id": ident, "html": row["amp"]}, ensure_ascii=False))
                     if count % 1000 == 0:
                         print(
@@ -147,7 +150,8 @@ def main():
         count * 2,
         "complete release documents with metadata, publisher tags, ad slots and",
         images,
-        "inline images per format OK",
+        "inline images per format OK, verified picture elements including cards",
+        choices,
         file=sys.stderr,
     )
 
