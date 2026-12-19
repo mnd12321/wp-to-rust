@@ -83,6 +83,7 @@ fn run(
                 description: String::new(),
                 filename: String::new(),
                 mime: String::new(),
+                webp: HashMap::new(),
                 variants: HashMap::new(),
             })
             .variants

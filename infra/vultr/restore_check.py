@@ -82,6 +82,13 @@ OPTIONAL = (
     "delivery_attempts",
     "delivery_retries",
     "reader_freshness",
+    "reader_redirects",
+    "redirect_history",
+    "media_objects",
+    "wp_image_routes",
+    "wp_image_owners",
+    "wp_offloaded",
+    "picture_sources",
 )
 
 

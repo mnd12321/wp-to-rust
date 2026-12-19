@@ -12,6 +12,7 @@ use tokio_postgres::Row;
 pub const ORIGIN: &str = "https://econmingle.com";
 pub type Photos = HashMap<i64, Photo>;
 pub struct Photo {
+    pub webp: HashMap<String, (String, i32, i32)>,
     pub variants: HashMap<String, (i32, i32)>,
     pub id: i64,
     pub path: String,
@@ -86,18 +87,27 @@ pub async fn photos(
         return Ok(map);
     }
     for r in db.query("SELECT id,path,thumb,width,height,alt,caption,credit,description,filename,mime FROM media WHERE id=ANY($1)",&[&ids]).await?{
-  let p=Photo{variants:HashMap::new(),id:r.get(0),path:r.get(1),thumb:r.get(2),width:r.get(3),height:r.get(4),alt:r.get(5),caption:r.get(6),credit:r.get(7),description:r.get(8),filename:r.get(9),mime:r.get(10)};
+  let p=Photo{webp:HashMap::new(),variants:HashMap::new(),id:r.get(0),path:r.get(1),thumb:r.get(2),width:r.get(3),height:r.get(4),alt:r.get(5),caption:r.get(6),credit:r.get(7),description:r.get(8),filename:r.get(9),mime:r.get(10)};
   map.insert(p.id,p);
  }
     for row in db
         .query(
-            "SELECT media_id,path,width,height FROM resolved_variants WHERE media_id=ANY($1)",
+            "SELECT media_id,path,width,height,NULL::text FROM resolved_variants WHERE media_id=ANY($1)
+             UNION ALL
+             SELECT t.media_id,b.path,t.width,t.height,w.path FROM picture_sources t
+             JOIN wp_image_routes b ON b.path_hash=t.original_hash
+             JOIN wp_image_routes w ON w.path_hash=t.choice_hash AND w.path=b.path||'.webp'
+             WHERE t.media_id=ANY($1)",
             &[&ids],
         )
         .await?
     {
         if let Some(photo) = map.get_mut(&row.get::<_, i64>(0)) {
-            photo.variants.insert(row.get(1), (row.get(2), row.get(3)));
+            if let Some(path)=row.get::<_,Option<String>>(4) {
+                photo.webp.insert(row.get(1),(path,row.get(2),row.get(3)));
+            }else{
+                photo.variants.insert(row.get(1), (row.get(2), row.get(3)));
+            }
         }
     }
     Ok(map)
@@ -152,7 +162,7 @@ pub(crate) fn img(
     } else {
         r#"loading="lazy""#
     };
-    let sources = responsive(
+    let (sources, choice) = responsive(
         f,
         selected.unwrap_or(&f.path),
         width,
@@ -160,9 +170,19 @@ pub(crate) fn img(
         root,
         "(max-width: 800px) 92vw, 758px",
     );
-    format!(r#"<img {attr}{sources} {extra} decoding="async">"#)
+    picture(
+        format!(r#"<img {attr}{sources} {extra} decoding="async">"#),
+        choice,
+    )
 }
-fn responsive(f: &Photo, main: &str, width: i32, height: i32, root: &str, sizes: &str) -> String {
+fn responsive(
+    f: &Photo,
+    main: &str,
+    width: i32,
+    height: i32,
+    root: &str,
+    sizes: &str,
+) -> (String, String) {
     use std::collections::BTreeMap;
     let mut group = BTreeMap::new();
     let same_ratio = |w: i32, h: i32| {
@@ -196,15 +216,60 @@ fn responsive(f: &Photo, main: &str, width: i32, height: i32, root: &str, sizes:
         group.insert(480, &f.thumb);
     }
     group.insert(width, main);
-    if group.len() < 2 || main.contains([',', ' ']) {
-        return String::new();
+    if main.contains([',', ' ']) {
+        return (String::new(), String::new());
+    }
+    // A partial set could make a phone request a much larger file. Keep all
+    // widths intact and only advertise an alternative when every slot has one.
+    let multiple = group.len() > 1;
+    let mut alternate = Vec::new();
+    if root.is_empty() && !f.webp.is_empty() {
+        for (&w, &path) in &group {
+            let Some((webp, x, y)) = f.webp.get(path) else {
+                break;
+            };
+            let expected = if path == main {
+                Some((width, height))
+            } else {
+                f.variants.get(path).copied()
+            };
+            if expected != Some((*x, *y)) || *x != w || webp.contains([',', ' ']) {
+                break;
+            }
+            alternate.push(if multiple {
+                format!("{} {w}w", e(webp))
+            } else {
+                e(webp)
+            });
+        }
+    }
+    let choice = if alternate.len() == group.len() {
+        let set = alternate.join(", ");
+        let attr = if multiple {
+            format!(r#" sizes="{sizes}""#)
+        } else {
+            String::new()
+        };
+        format!(r#"<source type="image/webp" srcset="{set}"{attr}>"#)
+    } else {
+        String::new()
+    };
+    if !multiple {
+        return (String::new(), choice);
     }
     let set = group
         .into_iter()
         .map(|(w, path)| format!("{root}{} {w}w", e(path)))
         .collect::<Vec<_>>()
         .join(", ");
-    format!(r#" srcset="{set}" sizes="{sizes}""#)
+    (format!(r#" srcset="{set}" sizes="{sizes}""#), choice)
+}
+fn picture(img: String, source: String) -> String {
+    if source.is_empty() {
+        img
+    } else {
+        format!("<picture>{source}{img}</picture>")
+    }
 }
 pub(crate) fn card_image(f: &Photo, kind: &str, amp: bool, priority: bool) -> String {
     let large = kind == "lead";
@@ -221,7 +286,7 @@ pub(crate) fn card_image(f: &Photo, kind: &str, amp: bool, priority: bool) -> St
         "row" => "(max-width: 660px) 32vw, 260px",
         _ => "(max-width: 660px) 31vw, 144px",
     };
-    let sources = responsive(f, &f.path, width, height, "", sizes);
+    let (sources, choice) = responsive(f, &f.path, width, height, "", sizes);
     let extra = if priority {
         r#"fetchpriority="high""#
     } else if large {
@@ -230,8 +295,11 @@ pub(crate) fn card_image(f: &Photo, kind: &str, amp: bool, priority: bool) -> St
         r#"loading="lazy""#
     };
     // The linked headline already describes these decorative thumbnails.
-    format!(
-        r#"<img src="{src}" width="{width}" height="{height}" alt=""{sources} {extra} decoding="async">"#
+    picture(
+        format!(
+            r#"<img src="{src}" width="{width}" height="{height}" alt=""{sources} {extra} decoding="async">"#
+        ),
+        choice,
     )
 }
 // Generate anchors only for articles that opt into a table of contents.
@@ -493,6 +561,47 @@ pub(crate) fn connected(
 mod cards {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn picture_never_drops_mobile_widths_or_changes_syndication() {
+        let src = "/path/full.jpg";
+        let small = "/path/small.jpg";
+        let mut f = Photo {
+            id: 1,
+            path: src.into(),
+            width: 1200,
+            height: 600,
+            thumb: small.into(),
+            alt: String::new(),
+            caption: String::new(),
+            credit: String::new(),
+            description: String::new(),
+            filename: "full.jpg".into(),
+            mime: "image/jpeg".into(),
+            variants: HashMap::from([(small.into(), (480, 240)), (src.into(), (1200, 600))]),
+            webp: HashMap::from([(src.into(), (format!("{src}.webp"), 1200, 600))]),
+        };
+        let tag = |f: &Photo| img(f, "원본", None, false, false, true);
+        let original = tag(&f);
+        assert!(original.contains(r#"srcset="/path/small.jpg 480w, /path/full.jpg 1200w""#));
+        assert!(!original.contains("<picture>"));
+        f.webp
+            .insert(small.into(), (format!("{small}.webp"), 480, 239));
+        assert_eq!(tag(&f), original);
+        f.webp
+            .insert(small.into(), (format!("{small}.webp"), 480, 240));
+        let html = tag(&f);
+        assert!(html.contains(r#"srcset="/path/small.jpg.webp 480w, /path/full.jpg.webp 1200w""#));
+        assert!(html.contains(&original));
+        assert_eq!(html.matches(" sizes=").count(), 2);
+        for (amp, absolute) in [(false, true), (true, false), (true, true)] {
+            let other = img(&f, "원본", None, amp, absolute, true);
+            assert!(!other.contains(".webp") && other.contains(src));
+        }
+        let selected = img(&f, "선택", Some(small), false, false, true);
+        assert!(!selected.contains(src));
+        assert!(selected.contains(r#"srcset="/path/small.jpg.webp""#));
+    }
+
     #[test]
     fn compact_cards_keep_the_public_text_and_picture() {
         for seo in ["직접 설명", "%excerpt%", ""] {

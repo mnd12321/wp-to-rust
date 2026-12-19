@@ -8,7 +8,8 @@ a:hover,.card:hover h2,.card:hover h3{color:var(--blue)}
 button,input{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none;line-height:1}
 button,svg{flex-shrink:0}
-svg,img{display:block}
+svg,img,picture{display:block}
+.pic picture{width:100%;height:100%}
 a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #4284dc;outline-offset:3px}
 .skip{position:absolute;left:-10000px;color:#fff;background:var(--ink);padding:10px}
 .skip:focus{z-index:5;left:5px;color:white}

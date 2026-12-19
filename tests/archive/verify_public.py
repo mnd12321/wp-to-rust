@@ -28,7 +28,7 @@ FORBIDDEN = re.compile(
     r"<(?:script|iframe)[^>]+(?:googletagmanager|googlesyndication|taboola|youtube)|<amp-(?:analytics|ad |embed |youtube)",
     re.I,
 )
-IMAGE = re.compile(r'<figure><(?:amp-)?img src="([^"]+)" width="(\d+)" height="(\d+)" alt="([^"]*)"')
+IMAGE = re.compile(r'<figure>(?:<picture><source type="image/webp" srcset="[^"]+"(?: sizes="[^"]+")?>)?<(?:amp-)?img src="([^"]+)" width="(\d+)" height="(\d+)" alt="([^"]*)"')
 BYLINE = re.compile(r'<a href="([^"]+)" rel="author">([^<]*)</a>')
 
 

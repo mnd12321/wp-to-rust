@@ -113,7 +113,7 @@ pub fn shell(title: &str, meta: &str, body: &str, mode: Layout<'_>) -> String {
     let day =
         ["월", "화", "수", "목", "금", "토", "일"][now.weekday().num_days_from_monday() as usize];
     let date = now.format("%Y.%m.%d");
-    let script = if mode.tools && !amp && !mode.preview {
+    let script = if (mode.tools || body.contains("<picture>")) && !amp && !mode.preview {
         r#"<script src="/static/reader.js" defer></script>"#
     } else {
         ""

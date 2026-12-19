@@ -107,7 +107,7 @@ def static(target):
     return total
 
 
-def verify(target, db, physical):
+def verify(target, db, physical, readback=None):
     begin = monotonic()
     status = target.sql("SELECT count(*),(SELECT count(*) FROM wp_offloaded) FROM wp_image_routes")
     wanted = db.execute("SELECT count(*) FROM src.files WHERE bytes>0 AND ext<>'svg'").fetchone()[0]
@@ -155,10 +155,12 @@ def verify(target, db, physical):
         flush=True,
     )
     if physical:
-        iterator = iter(objects.items())
+        checked = readback(target, objects) if readback else set()
+        require(checked <= objects.keys(), "Unexpected comparison receipt")
+        iterator = ((k, v) for k, v in objects.items() if k not in checked)
         from itertools import islice
 
-        offset = 0
+        offset = len(checked)
         while chunk := dict(islice(iterator, 20000)):
             verify_objects(target, chunk)
             offset += len(chunk)
@@ -183,12 +185,16 @@ def main():
     cli.add_argument("--target", choices=["vultr"], required=True)
     cli.add_argument("--verify-bytes", action="store_true")
     args = cli.parse_args()
+    audit(Target(args.target), args.verify_bytes)
+
+
+def audit(target, physical, readback=None):
     index = ARCHIVE / "image-plan.sqlite"
     require(index.is_file() and index.resolve() == index, "Missing protected index")
     with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True, timeout=45)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("ATTACH DATABASE ? AS src", (checked_catalog()[0].as_uri() + "?mode=ro&immutable=1",))
-        verify(Target(args.target), db, args.verify_bytes)
+        verify(target, db, physical, readback)
 
 
 if __name__ == "__main__":

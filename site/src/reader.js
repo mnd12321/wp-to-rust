@@ -1,5 +1,16 @@
 // Enhancements only. Editorial content and navigation come from the server.
 (() => {
+  // Browsers choose the first supported type, even if that URL later fails.
+  // Remove this one optional source exactly once, preserving the original srcset.
+  const original = image => {
+    if (!(image instanceof HTMLImageElement) || image.parentElement?.tagName !== "PICTURE") return;
+    const source = image.previousElementSibling;
+    if (source?.matches('source[type="image/webp"]') && image.currentSrc.endsWith(".webp")) source.remove();
+  };
+  document.addEventListener("error", event => original(event.target), true);
+  for (const image of document.querySelectorAll("picture > img")) {
+    if (image.complete && !image.naturalWidth) original(image);
+  }
   // Use one SSR list and keep WordPress's mobile-only GTM target.
   // A link on a desktop screen must never count as a mobile recommendation.
   const related = document.querySelector('aside[data-related]');
