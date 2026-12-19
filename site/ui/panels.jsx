@@ -2,7 +2,7 @@ import {member} from "./common.jsx";
 import React,{useEffect,useState} from "react";
 import {CalendarDays,ChevronDown,Monitor,Smartphone,ExternalLink,History,ImagePlus,Undo2,Trash2,Check,FileText,Clock,X} from "lucide-react";
 import {api,Field,Categories,ErrorBox,Modal,Spinner,Status,useResource,Icon} from "./common.jsx";
-import {dateTime,renderLocalTime,sections,splitTags} from "./model.mjs";
+import {coverAdvice,dateTime,renderLocalTime,sections,splitTags} from "./model.mjs";
 const viewText=doc=>doc.blocks.map(b=>b.kind==="image"?"[사진] "+[b.caption,b.credit].filter(Boolean).join(" / "):b.html?.replace(/<[^>]+>/g,"")).filter(Boolean).join("\n\n");
 const actionTitle={save:"임시 저장",publish:"발행",schedule:"예약",cancel:"예약 취소",trash:"휴지통",restore:"복구",unpublish:"비공개 전환",import:"이관"};
 export function Preview({id,onClose}){
@@ -51,12 +51,39 @@ export function Release({post,doc,onClose,commit,busy,error,photo}){
     {scheduled&&<Field label="예약 일시 (한국 시간)" required type="datetime-local" value={when} update={select} min={renderLocalTime(Date.now()+60000)}/>}
     {!!post?.scheduledAt&&!scheduled&&<p className="notice">기존 예약을 취소하고 지금 발행합니다.</p>}
     {slugChanged&&<p className="notice">기존 주소는 발행 후 새 주소로 301 이동합니다.</p>}
-    {!doc.featured?<p className="notice">대표 이미지가 없습니다. 사진을 지정하면 검색 공유에 사용됩니다.</p>:photo?.width<1200?<p className="notice">대표 이미지 너비가 1,200px보다 작습니다.</p>:null}
+    {!doc.featured?<p className="notice">대표 이미지가 없습니다. 사진을 지정하면 검색 공유에 사용됩니다.</p>:photo?.width<1200?<p className="notice">대표 이미지 너비가 1,200px보다 작습니다.</p>:coverAdvice(photo)?.detailed===false?<p className="notice">큰 이미지 미리보기에는 30만 화소 초과인 사진을 권장합니다.</p>:null}
     <p className="private-hint">비공개 개발 서버에만 발행합니다. 운영 사이트와 제휴사에는 전송되지 않습니다.</p>
     <ErrorBox error={error}/>
     <div className="right"><button type="button" className="btn light" onClick={onClose} disabled={busy}>취소</button><button className="btn primary" disabled={busy}>{scheduled?(post?.scheduledAt?"예약 변경":"예약하기"):post?.liveVersion?"변경 발행":"지금 발행"}</button></div>
    </form>
  </Modal>
+}
+function DiscoverPicture({photo,selected,openMedia}){
+ const [landscape,showLandscape]=useState(true);
+ const [unavailable,fail]=useState(false);
+ const advice=coverAdvice(photo);
+ if(!selected)return <section>
+   <h2>Google Discover 대표 이미지</h2>
+   <p className="muted">공통 이미지가 사용됩니다. 기사 내용을 보여 주는 가로 사진을 권장합니다.</p>
+   <button type="button" className="btn light" onClick={openMedia}><ImagePlus/>대표 이미지 설정</button>
+ </section>
+ if(!advice)return <section><h2>Google Discover 대표 이미지</h2><p className="muted">사진 정보를 확인하고 있습니다.</p></section>
+ const crop=landscape&&!advice.ratio;
+ return <section className="discover-preview">
+   <h2>Google Discover 대표 이미지</h2>
+   <div className="image-size">
+     <span>{photo.width} × {photo.height} px</span>
+     <button type="button" className="link" onClick={openMedia}>사진 교체</button>
+   </div>
+   {!advice.ratio&&<div role="group" aria-label="대표 이미지 비율" className="image-ratios">
+     <button type="button" aria-pressed={!crop} onClick={()=>showLandscape(false)}>원본 비율</button>
+     <button type="button" aria-pressed={crop} onClick={()=>showLandscape(true)}>16:9 미리보기</button>
+   </div>}
+   {unavailable?<p role="status" className="notice">대표 이미지를 불러오지 못했습니다. 사진을 확인해 주세요.</p>:
+      <img className={crop?"landscape":""} loading="lazy" onError={()=>fail(true)} src={photo.url} alt={photo.alt||"기사 대표 사진"}/>}
+   <p className="muted" aria-live="polite">{crop?"중앙을 기준으로 자른 예시입니다. 인물과 글자가 잘리지 않는지 확인하세요.":advice.ratio?"16:9 가로 사진입니다. 실제 노출 화면은 달라질 수 있습니다.":"원본 비율입니다. 16:9 가로 화면에서 보이는 범위도 확인해 보세요."}</p>
+   {(!advice.wide||!advice.detailed)&&<p className="notice">큰 이미지에는 가로 1,200px 이상, 30만 화소 초과의 사진을 권장합니다.</p>}
+ </section>
 }
 function Tags({doc,update}){
  const [text,set]=useState(doc.tags.join(", "));
@@ -114,13 +141,14 @@ export function Settings({doc,post,patch,photo,openMedia,history,commit,close,bu
      <Field label="발췌" multi rows={3} maxLength={2000} value={doc.excerpt} update={excerpt=>patch({excerpt})} placeholder="목록에 표시할 글 소개"/>
     </section>
     {post?.id&&member.canDelete&&<section>{live&&<button className="link" onClick={()=>commit("unpublish")} disabled={busy}>비공개로 전환</button>}<button className="link danger" disabled={busy} onClick={()=>commit("trash")}><Trash2/>휴지통으로 이동</button></section>}
-   </>:<section>
+   </>:<><section>
      <h2>검색 결과 미리보기</h2>
      <SearchPreview doc={doc}/>
      <Field label="SEO 제목" multi rows={2} maxLength={300} value={doc.seoTitle} update={seoTitle=>patch({seoTitle})} placeholder="기본값은 글 제목" help={doc.seoTitle.length+"자"}/>
      <Field label="검색 설명" multi rows={5} maxLength={1000} value={doc.seoDescription} update={seoDescription=>patch({seoDescription})} help={doc.seoDescription.length+"자"}/>
      <Field label="핵심 키워드" maxLength={400} value={doc.focus} update={focus=>patch({focus})}/>
      <p className="muted">검색 설명을 비워 두면 발췌나 첫 본문 문단을 사용합니다. 검색 서비스에서 보이는 문구는 달라질 수 있습니다.</p>
-   </section>}
+   </section>
+   <DiscoverPicture key={doc.featured||0} photo={photo} selected={doc.featured} openMedia={openMedia}/></>}
  </aside>
 }

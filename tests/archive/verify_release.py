@@ -106,6 +106,7 @@ def main():
     )
     start = monotonic()
     count = images = choices = 0
+    adequate = exact_wide = common = 0
     with subprocess.Popen(
         cmd, cwd=BASE, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
     ) as child:
@@ -127,6 +128,12 @@ def main():
                         raise RuntimeError(
                             f"Release comparison failed for post {ident}, AMP {amp}"
                         ) from exc
+                    if featured := post["doc"].get("featured"):
+                        _, w, h = truth["photos"][featured]
+                        adequate += int(w >= 1200 and w * h > 300_000)
+                        exact_wide += int(w * 9 == h * 16)
+                    else:
+                        common += 1
                     count += 1
                     images += checks[0][1]
                     choices += row["html"].count("<picture>")
@@ -146,6 +153,15 @@ def main():
             if child.poll() is None:
                 child.kill()
     assert not frozen and count == 10389
+    print(
+        "Cover inventory. At least 1200px and over 300k pixels",
+        adequate,
+        "exact 16x9",
+        exact_wide,
+        "WP fallback cards",
+        common,
+        file=sys.stderr,
+    )
     print(
         count * 2,
         "complete release documents with metadata, publisher tags, ad slots and",

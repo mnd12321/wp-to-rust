@@ -15,6 +15,11 @@
 - 현재 발행된 판에서 제목·작성자·요약·태그·문단·사진 설명을 찾는다. 하나 또는 두 글자는 NFC로 정규화한 낱글자와 이웃 글자 색인을 쓴다. 그보다 길면 기존 부분 문자열 검색을 쓴다. `%`와 `_`도 문자 그대로 찾는다.
 - `python3 tests/archive/verify_search.py 4280`으로 직접 찾은 결과와 일반·AMP의 첫 페이지·마지막 페이지·순서·내비게이션·색인 제외를 대조한다. 임시 DB에는 `4281`을 지정한다. 실제 방문자의 검색어를 쓰지 않는다.
 
+## 대표 사진
+
+- 일반·AMP에서 대표 사진의 JSON-LD URL·식별자·규격과 Open Graph·Twitter 메타를 대조한다. 대표 사진이 없는 과거 글은 저장한 공유 카드를 기준으로 검사한다. 새로운 사진을 임의 배정하지 않는다.
+- 큰 미리보기 허용과 사진 규격은 [Discover](https://developers.google.com/search/docs/appearance/google-discover) 노출을 보장하지 않는다. 공개 전에는 [사진 구도](editorial.md), 본문 연관성, 너무 많은 글자·로고와 외부 접근을 확인한다.
+
 ## 검증
 
 - `python3 tools/transfer/publisher.py`로 보관한 33개 페이지의 발행사·대표 연락처·소재지·공식 계정과 로고를 비교한다. 512×512 로고 이관 후 `--target vultr`로 적용한다. `python3 tests/archive/verify_publisher.py`로 실제 파일, 홈, 안내와 기자 연결을 검사한다. 기자 개인 연락처·로그인 정보는 포함하지 않는다.

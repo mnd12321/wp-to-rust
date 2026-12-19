@@ -150,10 +150,21 @@ def inspect(post, amp, body, expected, *, release=False):
     assert article["author"]["@id"] == article["author"]["url"] == ORIGIN + address
     [(href, name)] = BYLINE.findall(body)
     assert href == address and unescape(name) == author
+    featured = article["image"]
+    tags = head.tags
     if doc.get("featured"):
         path, width, height = expected["photos"][doc["featured"]]
-        featured = article["image"]
         assert (featured["url"], featured["width"], featured["height"]) == (ORIGIN + path, width, height)
+    else:
+        # Both historical articles without an assigned cover were captured on WP.
+        original = expected["pages"][ORIGIN + post["path"]]
+        for field in ["og:image", "og:image:width", "og:image:height", "og:image:type"]:
+            assert tags[field] == original[field]
+    assert tags["og:image:secure_url"] == featured["url"] == featured["@id"]
+    assert tags["og:image:width"] == str(featured["width"])
+    assert tags["og:image:height"] == str(featured["height"])
+    assert tags["og:image:type"] == featured["encodingFormat"]
+    assert article["mainEntityOfPage"]["primaryImageOfPage"]["@id"] == featured["url"]
     blocks = [b for b in doc["blocks"] if b["kind"] == "image"]
     images = IMAGE.findall(body)
     for block, (url, w, h, alt) in zip(blocks, images, strict=True):

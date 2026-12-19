@@ -14,6 +14,11 @@ export function apiBlock({name,attributes}){
  }
  return result;
 }
+export function coverAdvice(photo){
+ if(!Number.isSafeInteger(photo?.width)||!Number.isSafeInteger(photo?.height)||photo.width<1||photo.height<1)return null;
+ const {width,height}=photo;
+ return {wide:width>=1200,detailed:width*height>300000,ratio:width*9===height*16};
+}
 export function blank(){
  return {title:"",slug:"",author:"편집국",category:"economy",categories:["economy"],tags:[],excerpt:"",seoTitle:"",seoDescription:"",focus:"",featured:null,blocks:[{kind:"paragraph",html:""}]};
 }

@@ -73,6 +73,13 @@
 #editor .set-cover svg{width:19px;height:19px}
 #editor .cover img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:5px;display:block}
 .cover+.inline{margin-top:-9px}
+.settings-pane>section.discover-preview{gap:12px;word-break:keep-all;text-wrap:pretty}
+.discover-preview .image-size{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:13px;color:var(--sub)}
+.discover-preview img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;object-position:center;background:#eef1f6;border-radius:5px}
+.discover-preview img.landscape{object-fit:cover}
+.image-ratios{display:flex;border-radius:7px;background:#eef1f6;padding:3px}
+#editor .image-ratios button{flex:1;color:var(--sub);font-size:12px;font-weight:600;min-height:34px;border-radius:5px}
+#editor .image-ratios button[aria-pressed=true]{background:white;color:var(--blue-dark);box-shadow:0 1px 3px #14243b25}
 .settings-pane summary{cursor:pointer;gap:5px;font-weight:550;font-size:12px;color:var(--muted)}
 .settings-pane summary::-webkit-details-marker{display:none}
 .settings-pane details{margin-top:-9px}
