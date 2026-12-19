@@ -1,7 +1,7 @@
 import React,{useState,useRef,useEffect,useImperativeHandle} from "react";
 import {Upload, ImagePlus, Check, RefreshCw, Images, X, LoaderCircle, SearchX, CloudUpload} from "lucide-react";
 import {api,Modal,Field,SearchBox,ErrorBox,Spinner,Pagination,Icon,Header} from "./common.jsx";
-import {queueFiles,dateTime,saveBeforeInsert} from "./model.mjs";
+import {queueFiles,dateTime,saveBeforeInsert,maxCaption} from "./model.mjs";
 export async function uploadFile(file){
  if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>12*1024*1024)throw Error("JPG·PNG·WebP, 최대 12MB");
  const form=new FormData();form.append("file",file);
@@ -33,7 +33,7 @@ function Metadata({photo,updated,busy,control,saving}){
  return <form className="metadata" onSubmit={e=>{e.preventDefault();if(!busy)save()}}>
   <h3>첨부 상세 정보</h3>
   <div className="media-detail"><img src={photo.thumb} alt={photo.alt}/><div><strong>{photo.filename}</strong><small>{photo.width} × {photo.height}px</small><small>{dateTime(photo.createdAt).slice(0,10)}</small></div></div>
-  {fields.map(([k,title])=><Field label={title} disabled={working||busy} key={k} value={values[k]} update={v=>{set(prev=>({...prev,[k]:v}));success(false)}} maxLength={2000} multi={k==="description"} rows={k==="description"?4:undefined} help={k==="description"?"제휴용 설명 · "+(values[k]||"").length+"자":undefined}/>)}
+  {fields.map(([k,title])=><Field label={title} disabled={working||busy} key={k} value={values[k]} update={v=>{set(prev=>({...prev,[k]:v}));success(false)}} maxLength={k==="caption"?maxCaption:2000} multi={k==="description"||k==="caption"} rows={k==="description"?4:k==="caption"?2:undefined} help={k==="description"?"제휴용 설명 · "+(values[k]||"").length+"자":undefined}/>)}
   <ErrorBox error={error}/>
   <button type="submit" className="btn light" disabled={!dirty||working||busy}>{working?"저장 중":done?"정보 저장됨":"정보 저장"}</button>
   {dirty&&<p className="notice">사진을 바꾸거나 삽입할 때 수정한 정보가 저장됩니다.</p>}

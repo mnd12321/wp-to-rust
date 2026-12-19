@@ -1,3 +1,4 @@
+export const maxCaption=12000;
 export const sections={economy:"경제",car:"자동차",realestate:"부동산",society:"사회",military:"밀리터리",news:"뉴스",finance:"금융",international:"국제",entertainment:"연예",biz:"비즈",headline:"헤드라인",ai:"AI",uncategorized:"Uncategorized"};
 export const statuses={all:"전체",published:"발행됨",draft:"임시글",scheduled:"예약됨",trash:"휴지통"};
 export const blockTitles={paragraph:"문단",heading:"소제목",quote:"인용",list:"목록",divider:"구분선",image:"이미지",legacy:"원문 보존"};

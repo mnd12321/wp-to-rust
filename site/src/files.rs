@@ -1,7 +1,7 @@
 use crate::store;
 use crate::{
     Fault, Result, Site,
-    domain::{time_kst, validate_text},
+    domain::{MAX_CAPTION, time_kst, validate_text},
     media::{self, Upload},
 };
 use axum::{
@@ -35,7 +35,7 @@ pub async fn index(State(s): State<Site>, Query(q): Query<QueryMedia>) -> Result
     let db = s.pool.get().await?;
     let row = db
         .query_one(
-            "WITH chosen AS (SELECT id,created_at,item FROM media_rows
+            "WITH chosen AS NOT MATERIALIZED (SELECT id,created_at,item FROM media_rows
       WHERE ($1::text='' OR strpos(searchable,lower($1))>0)
         AND ($2::text='' OR to_char(created_at AT TIME ZONE 'Asia/Seoul','YYYY-MM')=$2)
         AND (cardinality($3::bigint[])=0 OR id=ANY($3))),
@@ -77,7 +77,8 @@ pub async fn edit(
     Path(id): Path<i64>,
     Json(d): Json<Details>,
 ) -> Result<Json<Value>> {
-    for k in [&d.alt, &d.caption, &d.credit, &d.description] {
+    validate_text(&d.caption, MAX_CAPTION)?;
+    for k in [&d.alt, &d.credit, &d.description] {
         validate_text(k, 2000)?;
     }
     let mut db = s.pool.get().await?;

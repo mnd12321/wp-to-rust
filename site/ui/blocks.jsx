@@ -5,7 +5,7 @@ import {registerBlockType,createBlock,setDefaultBlockName} from "@wordpress/bloc
 import {useRegistry,useSelect} from "@wordpress/data";
 import {registerFormatType,create,slice,applyFormat,removeFormat,toggleFormat,toHTMLString} from "@wordpress/rich-text";
 import {Bold,Italic,Link as LinkIcon,ImagePlus,Heading2,TextQuote,List,Minus,Type,ChevronUp,ChevronDown,Trash2,Plus,Images,Undo2,Redo2,Replace,Image as Pic,LockKeyhole,Check} from "lucide-react";
-import {apiBlock,types,blockTitles,blockNames,imageBlock,shortcut} from "./model.mjs";
+import {apiBlock,types,blockTitles,blockNames,imageBlock,shortcut,maxCaption} from "./model.mjs";
 import {Field,Icon,Modal} from "./common.jsx";
 const Context=createContext(null);
 const symbols={paragraph:Type,heading:Heading2,quote:TextQuote,list:List,divider:Minus,image:Pic};
@@ -103,7 +103,7 @@ function Picture({attributes:a,setAttributes,isSelected}){
  return <figure {...useBlockProps({className:"writing picture"})}>
    {photo?<img src={photo.url} alt={a.alt||""} loading="lazy"/>:<div className="image-wait">사진 확인 중</div>}
    {isSelected?<div className="photo-options" contentEditable={false}>
-    <div><Field label="캡션" value={a.caption} update={caption=>setAttributes({caption})} placeholder="캡션 입력"/><Field label="사진 출처" value={a.credit} update={credit=>setAttributes({credit})} placeholder="출처"/></div>
+    <div><Field label="캡션" multi rows={2} maxLength={maxCaption} value={a.caption} update={caption=>setAttributes({caption})} placeholder="캡션 입력"/><Field label="사진 출처" value={a.credit} update={credit=>setAttributes({credit})} placeholder="출처"/></div>
     <Field label="대체 텍스트" value={a.alt} update={alt=>setAttributes({alt})}/>
     <div><button className="link" onClick={()=>choose("replace",([item])=>{
      const {kind,...data}=imageBlock(item);setAttributes({...data,variant:undefined})

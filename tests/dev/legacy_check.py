@@ -75,7 +75,7 @@ def run():
             width=2,
             height=1,
             alt="고유 대체문구 " + str(i),
-            caption="원문",
+            caption="가" * 9933 if i == 783 else "원문",
             credit="출처",
             description="",
             created="2024-05-01T00:00:00Z",
@@ -95,6 +95,19 @@ def run():
     assert check("GET", "/api/media/783") == two
     assert load_media(target, assets) == 0 and check("GET", "/api/media/782")["alt"] == "하나만 변경"
     assert get(copy.path)[0] == a
+    long_caption = {key: two[key] for key in ("caption", "credit", "description", "version")}
+    assert len(long_caption["caption"]) == 9933
+    saved = check("PUT", "/api/media/783", dict(long_caption, alt="별도 설명"))
+    assert saved["caption"] == two["caption"]
+    for field, limit in [("caption", 12000), ("alt", 2000)]:
+        changed = dict(long_caption, alt="제한 확인", version=saved["version"])
+        changed[field] = "가" * (limit + 1)
+        check("PUT", "/api/media/783", changed, status=422)
+    long_doc = {"blocks": [dict(kind="image", asset=783, caption=saved["caption"])]}
+    kept = check("POST", "/api/articles", req(long_doc))
+    assert kept["doc"]["blocks"][0]["caption"] == saved["caption"]
+    assert load_media(target, assets) == 0 and check("GET", "/api/media/783") == saved
+    print("Long legacy caption, independent metadata changes and editorial round trip OK")
     doc = dict(
         title="원 주소 그대로",
         category="car",

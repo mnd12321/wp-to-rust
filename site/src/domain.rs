@@ -200,6 +200,9 @@ fn unique_trim(values: &mut Vec<String>) {
     }
     values.retain(|x| !x.is_empty() && set.insert(x.clone()));
 }
+// Historical captions can exceed the general metadata limit. They must round-trip
+// through the library and a new article without truncation.
+pub const MAX_CAPTION: usize = 12000;
 pub fn validate_text(text: &str, max: usize) -> Check<()> {
     if text.chars().count() > max || text.contains('\0') {
         return Err("글자 수 또는 입력 형식을 확인해 주세요.");
@@ -263,7 +266,8 @@ impl Document {
         }
         let mut content = false;
         for b in &mut self.blocks {
-            for field in [&b.alt, &b.caption, &b.credit] {
+            validate_text(&b.caption, MAX_CAPTION)?;
+            for field in [&b.alt, &b.credit] {
                 validate_text(field, 2000)?;
             }
             validate_text(&b.html, 120000)?;
