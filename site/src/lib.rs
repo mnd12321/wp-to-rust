@@ -15,6 +15,7 @@ mod sitemap;
 mod store;
 mod syndication;
 pub mod transfer;
+mod video;
 use axum::{
     Json, Router,
     body::Body,
@@ -140,7 +141,7 @@ async fn guard(req: Request, next: Next) -> Response {
         ("x-frame-options", "SAMEORIGIN"),
         (
             "content-security-policy",
-            "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'; object-src 'none'",
+            "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' blob: data:; media-src 'self'; font-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'; object-src 'none'",
         ),
     ] {
         res.headers_mut()

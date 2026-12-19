@@ -216,3 +216,6 @@ footer .legal{width:min(1160px,92%);margin:auto;border-top:1px solid var(--rule)
 #contact-form textarea:focus-visible{outline:3px solid #4284dc;outline-offset:3px}
 #contact-form [role=status]{color:var(--blue);font-weight:600}
 @media(max-width:640px){.policy{font-size:16px}.policy th,.policy td{padding:9px}.info h1{padding-bottom:18px;margin:19px 0 24px}.policy h2{margin-top:32px}footer .legal{width:auto;margin-inline:18px;gap:12px 18px}#contact-form button{width:100%}}
+.clip video,.clip iframe{display:block;width:100%;height:auto;background:#08141e;border:0}
+.clip iframe,.clip img{aspect-ratio:16/9;object-fit:cover}
+.clip span{display:block;background:var(--paper);padding:12px 16px;font-size:14px;line-height:1.6;color:var(--muted)}

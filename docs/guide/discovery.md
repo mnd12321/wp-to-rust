@@ -7,6 +7,7 @@
 | `/author-sitemap.xml` | 증빙된 기자 경로와 공개본의 최종 변경일을 사용한다. 로그인 계정과 구별한다. |
 | `/page-sitemap.xml` | 홈과 안내 문서 6개를 대조한다. 매체 소개의 본문·사이트맵·공유 이미지별 표기를 보존한다. |
 | `/local-sitemap.xml` | `/locations.kml`의 장소·좌표·변경일을 원본과 대조한다. 개발판의 스타일시트는 같은 호스트에서 읽는다. |
+| `/video-sitemap.xml` | 원문과 연결한 영상 블록이 현 공개본에 있을 때만 노출한다. 영상 공개일과 기사 날짜를 구분한다. |
 | 구독·제휴 | RSS·Atom·기자·태그·분류·제휴 피드의 원래 경로, 식별자와 순서를 검사한다. 사진 제휴는 설명이 200자 이상인 서로 다른 본문 사진 4개 이상이 필요하다. |
 
 ## 검증
@@ -14,4 +15,5 @@
 - 원본 증빙이 있는 환경에서 `python3 tools/transfer/info.py`로 공개된 안내 문서와 지도·이미지를 대조한다. 원본 HTML에서 허용한 요소와 메타데이터만 추출한다.
 - 해당 사진을 먼저 등록하고 `--target disposable`로 검증한다. 승인된 비공개 개발 대상은 `--target vultr`다. 재실행 시 기존 행과 충돌하면 전체 묶음을 중단한다.
 - `python3 tests/archive/verify_info.py disposable`로 본문·제목·메타·예전 주소·미디어·지도·AMP를 확인한다. `tests/dev/check.sh`는 합성 자료로 경계 조건과 충돌을 검사한다.
+- `python3 tools/transfer/videos.py`로 원본 블록·포스터·재생 주소와 MP4 해시를 검사한다. `ffprobe`가 필요하다. 해당 기사와 사진을 등록한 뒤에만 대상에 반영한다. `python3 tests/archive/verify_videos.py disposable`로 XML, 구조화 데이터, AMP와 실제 재생 구간을 검증한다.
 - 문의 양식은 필수 입력과 동의만 검사한다. 개발 사이트에는 실제 개인정보를 입력하지 않는다. 접수 저장, 스팸 처리, 발송, 제휴 수신과 공개 색인 결과는 별도 검수 대상이다.

@@ -199,7 +199,7 @@ pub(crate) fn card_image(f: &Photo, kind: &str, amp: bool, priority: bool) -> St
     )
 }
 pub fn body(d: &Document, photos: &Photos, amp: bool, absolute: bool) -> String {
-    story_body(d, photos, amp, absolute, None)
+    story_body(d, photos, amp, absolute, None, None)
 }
 fn story_body(
     d: &Document,
@@ -207,10 +207,18 @@ fn story_body(
     amp: bool,
     absolute: bool,
     mut slot: Option<&Channels>,
+    clips: Option<&crate::video::Clips>,
 ) -> String {
+    let release = slot.is_some();
     let mut html = String::new();
     let mut first = true;
     for b in &d.blocks {
+        if b.kind == "legacy"
+            && let Some(clip) = b.source_key.as_ref().and_then(|k| clips?.get(k))
+        {
+            html.push_str(&clip.figure(amp, release));
+            continue;
+        }
         let mut inline = if b.kind == "legacy" {
             clean_preserved(&b.html)
         } else {
@@ -284,7 +292,8 @@ pub(crate) fn connected(
     let channels = channels.filter(|_| !preview);
     let d = &s.doc;
     let title = crate::search::title(d);
-    let meta = crate::search::article(s, photos, context.profile.as_ref(), amp);
+    let mut meta = crate::search::article(s, photos, context.profile.as_ref(), amp);
+    meta.push_str(&crate::video::metadata(&context.clips, s, amp && !preview));
     let posted = iso(s.published);
     let modified = iso(s.updated);
     let byline = if d.author.is_empty() {
@@ -320,7 +329,14 @@ pub(crate) fn connected(
         String::new()
     };
     let trail = edition::breadcrumb(s);
-    let article = story_body(d, photos, amp && !preview, false, channels);
+    let article = story_body(
+        d,
+        photos,
+        amp && !preview,
+        false,
+        channels,
+        Some(&context.clips),
+    );
     let recommendations = channels.map(|c| c.below_article(amp)).unwrap_or_default();
     let related = edition::related(
         &context.others,

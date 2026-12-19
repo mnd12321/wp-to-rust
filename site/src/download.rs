@@ -131,6 +131,7 @@ pub async fn get(
     let row=s.pool.get().await?.query_opt(
   "WITH matched AS (
       SELECT object_key,mime,0 AS priority FROM wp_image_routes WHERE path_hash=$2
+      UNION ALL SELECT object_key,'video/mp4',0 FROM video_files WHERE path=ANY($1)
       UNION ALL SELECT digest||'-full',mime,array_position($1::text[],path) FROM media
         WHERE NOT wp_source AND path=ANY($1)
       UNION ALL SELECT digest||'-thumb','image/webp',array_position($1::text[],thumb) FROM media
@@ -142,7 +143,13 @@ pub async fn get(
     let mime: &str = row.get(1);
     if !matches!(
         mime,
-        "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/avif" | "image/tiff"
+        "image/jpeg"
+            | "image/png"
+            | "image/webp"
+            | "image/gif"
+            | "image/avif"
+            | "image/tiff"
+            | "video/mp4"
     ) {
         return Err(Fault::not_found());
     }

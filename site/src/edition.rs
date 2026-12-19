@@ -29,6 +29,7 @@ pub struct Profile {
 }
 #[derive(Default)]
 pub struct Context {
+    pub clips: crate::video::Clips,
     pub info: bool,
     pub profile: Option<Profile>,
     pub others: Vec<Story>,

@@ -86,6 +86,13 @@ async fn index(db: &Client) -> Result<String> {
             row.get(1),
         );
     }
+    if let Some(last) = db
+        .query_one("SELECT max(updated) FROM public_videos", &[])
+        .await?
+        .get::<_, Option<DateTime<Utc>>>(0)
+    {
+        entry(&mut out, "sitemap", "/video-sitemap.xml", Some(last));
+    }
     if let Some(last) = info.get::<_, Option<DateTime<Utc>>>(1) {
         entry(&mut out, "sitemap", "/local-sitemap.xml", Some(last));
     }
@@ -227,12 +234,25 @@ pub async fn serve(db: &Client, path: &str) -> Result<Response> {
     let body = if path == "/sitemap_index.xml" {
         index(db).await?
     } else {
-        let mut out = format!(
-            r#"{XML}<urlset xmlns="{SM}" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">"#
-        );
+        let mut out = if path == "/local-sitemap.xml" {
+            format!(r#"{XML}<urlset xmlns="{SM}">"#)
+        } else {
+            let (kind, version) = if path.starts_with("/news-") {
+                ("news", "0.9")
+            } else if path == "/video-sitemap.xml" {
+                ("video", "1.1")
+            } else {
+                ("image", "1.1")
+            };
+            let schema = format!("http://www.google.com/schemas/sitemap-{kind}/{version}");
+            format!(
+                r#"{XML}<urlset xmlns="{SM}" xmlns:{kind}="{schema}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="{SM} {SM}/sitemap.xsd {schema} {schema}/sitemap-{kind}.xsd">"#
+            )
+        };
         match path {
             p if p.starts_with("/news-sitemap") => news(db, path, &mut out).await?,
             "/page-sitemap.xml" => information(db, &mut out).await?,
+            "/video-sitemap.xml" => crate::video::sitemap(db, &mut out).await?,
             "/local-sitemap.xml" => {
                 let row = db
                     .query_opt("SELECT modified FROM info_location WHERE singleton", &[])

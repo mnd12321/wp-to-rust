@@ -63,6 +63,7 @@ async fn story(
 ) -> Result<Response> {
     let s = render::unpack(&row)?;
     let mut context = Context {
+        clips: crate::video::load(db, &s).await?,
         info: crate::info::ready(db).await?,
         profile: db
             .query_opt(
@@ -413,7 +414,13 @@ async fn read(s: Site, uri: Uri) -> Result<Response> {
         let mut item = render::unpack(&r)?;
         item.path = item.doc.path();
         let photos = render::photos(&db, std::slice::from_ref(&item)).await?;
-        return Ok(Html(render::article(&item, &photos, amp, true)).into_response());
+        let context = Context {
+            clips: crate::video::load(&db, &item).await?,
+            ..Default::default()
+        };
+        return Ok(
+            Html(render::connected(&item, &photos, amp, true, &context, None)).into_response(),
+        );
     }
     if matches!(
         plain,
@@ -438,6 +445,7 @@ async fn read(s: Site, uri: Uri) -> Result<Response> {
         "/sitemap_index.xml"
             | "/author-sitemap.xml"
             | "/page-sitemap.xml"
+            | "/video-sitemap.xml"
             | "/local-sitemap.xml"
             | "/locations.kml"
             | "/main-sitemap.xsl"
@@ -544,6 +552,13 @@ pub async fn release_proof(pool: &deadpool_postgres::Pool) -> Result<serde_json:
                         .await?
                         .into();
             }
+        }
+    }
+    for posted in db.query("SELECT p.* FROM published p WHERE p.id IN (SELECT id FROM public_videos) ORDER BY p.id LIMIT 3",&[]).await?{
+        let route:&str=posted.get("path");
+        for amp in [false,true]{
+            let key=if amp{format!("{route}?amp=1")}else{route.to_owned()};
+            result["videos"][key]=as_html(story(&db,posted.clone(),amp,Some(&config)).await?).await?.into();
         }
     }
     Ok(result)
