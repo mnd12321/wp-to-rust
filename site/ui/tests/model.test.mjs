@@ -34,6 +34,7 @@ test("requests preserve article identity and can be retried without issuing an e
 test("recovery never silently overwrites newer edits",()=>{
  const doc=blank(),post={id:5,version:3,doc};
  assert.equal(recover(post,{id:5,base:3,doc}),null);
+ assert.equal(recover(post,{id:5,base:3,doc,request:requestFor(post,doc,"publish")}),"resume");
  assert.equal(recover(post,{id:2,base:3,doc:{title:"오래된 글"}}),null);
  assert.equal(recover(post,{id:5,base:2,doc:{title:"이전 편집"}}),"conflict");
  assert.equal(recover(post,{id:5,base:3,doc:{...doc,title:"이어서"}}),"resume");

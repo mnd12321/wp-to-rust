@@ -266,12 +266,34 @@ pub(crate) async fn save(
     tx.commit().await?;
     Ok(Json(result))
 }
-pub(crate) async fn save_tx(
-    tx: &Transaction<'_>,
-    actor: &Actor,
-    mut cmd: Command,
-) -> Result<Value> {
+// A new article has no row to lock yet. Both delivery and recovery must
+// serialize on the same request UUID before checking the durable receipt.
+struct Receipt {
+    request: String,
+    hash: String,
+    prior: Option<Value>,
+}
+impl Receipt {
+    async fn record(&self, tx: &Transaction<'_>, actor: &Actor, reply: &Value) -> Result<()> {
+        tx.execute(
+            "INSERT INTO requests(id,input_hash,result,staff_id,staff_epoch)
+             VALUES($1::text::uuid,$2,$3,$4::text::uuid,$5)",
+            &[&self.request, &self.hash, reply, &actor.account, &actor.epoch],
+        )
+        .await?;
+        Ok(())
+    }
+}
+async fn lock_request(tx: &Transaction<'_>, actor: &Actor, cmd: &mut Command) -> Result<Receipt> {
     actor.command(&cmd.action)?;
+    let action = cmd.action.as_str();
+    if !matches!(
+        action,
+        "publish" | "schedule" | "save" | "cancel" | "unpublish" | "trash" | "restore"
+    ) {
+        return Err("지원하지 않는 작업입니다.".into());
+    }
+
     if actor.scope().is_some() {
         if !cmd.doc.author.trim().is_empty() && cmd.doc.author.trim() != actor.byline {
             return Err(staff::denied());
@@ -281,7 +303,7 @@ pub(crate) async fn save_tx(
     let request = uuid::Uuid::parse_str(&cmd.request)
         .map_err(|_| "요청 ID가 필요합니다.")?
         .to_string();
-    let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&cmd)?));
+    let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(cmd)?));
     actor.current(tx).await?;
     actor.images(tx, &cmd.doc.media_ids()).await?;
     tx.execute(
@@ -289,29 +311,84 @@ pub(crate) async fn save_tx(
         &[&request],
     )
     .await?;
-    if let Some(old) = tx
+    let prior = if let Some(old) = tx
         .query_opt(
-            "SELECT input_hash,result,staff_id::text,coalesce(staff_epoch,0) FROM requests WHERE id=$1::text::uuid",
+            "SELECT input_hash,result,staff_id::text,coalesce(staff_epoch,0)
+             FROM requests WHERE id=$1::text::uuid",
             &[&request],
         )
         .await?
     {
-        if old.get::<_,Option<String>>(2)!=actor.account || old.get::<_,i64>(3)!=actor.epoch {return Err(Fault::conflict());}
-        if old.get::<_, String>(0) != hash {
+        if old.get::<_, Option<String>>(2) != actor.account
+            || old.get::<_, i64>(3) != actor.epoch
+            || old.get::<_, String>(0) != hash
+        {
             return Err(Fault::conflict());
         }
-        let prior:Value=old.get(1);
-        actor.article(tx,prior["id"].as_i64().ok_or_else(Fault::conflict)?).await?;
+        let prior: Value = old.get(1);
+        if let Some(id) = prior["id"].as_i64() {
+            actor.article(tx, id).await?;
+        }
+        Some(prior)
+    } else {
+        None
+    };
+    Ok(Receipt {
+        request,
+        hash,
+        prior,
+    })
+}
+
+// Resolve an unknown response without ever executing the saved command.
+// An absent record is fenced in the same transaction. A late delivery can
+// then neither create a second draft nor publish a withdrawn article.
+pub(crate) async fn settle(
+    State(site): State<Site>,
+    Extension(actor): Extension<Actor>,
+    Json(mut cmd): Json<Command>,
+) -> Result<Json<Value>> {
+    let mut db = site.pool.get().await?;
+    let tx = db.transaction().await?;
+    let receipt = lock_request(&tx, &actor, &mut cmd).await?;
+    let reply = match &receipt.prior {
+        Some(prior) if prior["state"] == "cancelled" => prior.clone(),
+        Some(prior) => {
+            let id = prior["id"].as_i64().ok_or_else(Fault::conflict)?;
+            let latest: Value = tx
+                .query_opt(ONE, &[&id, &actor.scope(), &actor.publish()])
+                .await?
+                .ok_or_else(Fault::not_found)?
+                .get(0);
+            serde_json::json!({"state":"stored","article":desk_document(latest),"savedVersion":prior["version"]})
+        }
+        None => {
+            if let Some(id) = cmd.id {
+                actor.article(&tx, id).await?;
+            }
+            let fence =
+                serde_json::json!({"state":"cancelled","retry":uuid::Uuid::new_v4().to_string()});
+            receipt.record(&tx, &actor, &fence).await?;
+            fence
+        }
+    };
+    tx.commit().await?;
+    Ok(Json(reply))
+}
+pub(crate) async fn save_tx(
+    tx: &Transaction<'_>,
+    actor: &Actor,
+    mut cmd: Command,
+) -> Result<Value> {
+    let receipt = lock_request(tx, actor, &mut cmd).await?;
+    if let Some(prior) = receipt.prior {
+        if prior["id"].as_i64().is_none() {
+            return Err(Fault::conflict());
+        }
         return Ok(desk_document(prior));
     }
     let action = cmd.action.as_str();
     let release = matches!(action, "publish" | "schedule");
-    if !matches!(
-        action,
-        "publish" | "schedule" | "save" | "cancel" | "unpublish" | "trash" | "restore"
-    ) {
-        return Err("지원하지 않는 작업입니다.".into());
-    }
     let (id, base, trashed, planned, live) = match cmd.id {
         Some(id) => {
             let row=tx.query_opt("SELECT head,in_trash,planned IS NOT NULL,live IS NOT NULL FROM articles WHERE id=$1 FOR UPDATE",&[&id]).await?.ok_or_else(Fault::not_found)?;
@@ -412,11 +489,7 @@ pub(crate) async fn save_tx(
         .query_one(ONE, &[&id, &actor.scope(), &actor.publish()])
         .await?
         .get(0);
-    tx.execute(
-        "INSERT INTO requests(id,input_hash,result,staff_id,staff_epoch) VALUES($1::text::uuid,$2,$3,$4::text::uuid,$5)",
-        &[&request, &hash, &reply,&actor.account,&actor.epoch],
-    )
-    .await?;
+    receipt.record(tx, actor, &reply).await?;
     Ok(desk_document(reply))
 }
 pub async fn publish_due(pool: &Pool) -> Result<bool> {

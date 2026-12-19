@@ -65,49 +65,103 @@ function Editor({post}){
   return ()=>{here=false};
  },[ids]);
  const remember=photo=>setPhotos(p=>({...p,[photo.id]:photo}));
+ const accept=(result,same)=>{
+   const base=server.current;
+   server.current=result;setSaved(result);last.current=null;
+   if(!base)window.history.replaceState(null,"","/desk/edit/"+result.id);
+   forget(base);
+   if(same){
+     clean.current=version.current;
+     hydrate(result.doc);setDirty(false);
+   }else{
+     if(!current.current.slug&&result.doc.slug)hydrate({...current.current,slug:result.doc.slug});
+     keep(result,current.current);setDirty(true);
+   }
+ };
+ const acknowledge=(result,action,silent)=>{
+   if(action==="trash"){location.assign("/desk?status=trash");return result}
+   if(!silent||action!=="save"){
+     setMessage({save:"임시 저장했습니다.",publish:"개발 서버에 발행했습니다.",schedule:result.scheduledAt?dateTime(result.scheduledAt)+" 발행 예약 완료":"예약 처리 결과를 확인했습니다.",cancel:"예약을 취소했습니다.",unpublish:"비공개로 전환했습니다."}[action]);
+     if(action!=="save")open(null)
+   }
+   return result
+ };
+ const compare=latest=>{paused.current=true;conflict(latest);open(null)};
+ // Never replace an uncertain first write with a new create or automatically
+ // resend a publication. Resolve the exact old request before saving new input.
+ const settle=async (action,silent)=>{
+   const pending=last.current;
+   const check=await api("articles/settle",{method:"POST",body:pending});
+   if(check?.state==="cancelled"&&check.retry){
+     last.current=null;
+     keep(server.current,current.current);
+     if(pending.action!=="save"){
+       open(null);
+       setMessage("이전 요청은 적용되지 않았습니다. 원고를 확인한 뒤 다시 진행해 주세요.");
+       if(action!=="save")return {stop:true}
+     }
+     return {retry:check.retry}
+   }
+   const result=check?.article;
+   if(check?.state!=="stored"||!result?.id||!check.savedVersion)throw Error("이전 저장 결과를 확인할 수 없습니다. 입력은 그대로 유지됩니다.");
+   const stale=result.version!==check.savedVersion;
+   const same=!stale&&JSON.stringify(current.current)===JSON.stringify(pending.doc);
+   accept(result,same);
+   if(stale){compare(result);return {stop:true}}
+   if(pending.action!=="save"){
+     acknowledge(result,pending.action,false);
+     if(action!=="save"||result.status==="trash")return {stop:true,result}
+   }
+   if(same&&action==="save"){
+     if(pending.action==="save")acknowledge(result,"save",silent);
+     return {stop:true,result}
+   }
+   return {}
+ };
  const request=async (action="save",when="",silent=false)=>{
-   if(saving.current||paused.current||recovery||collision)return null;
-   const base=server.current,doc=current.current,n=version.current;
-   if(action==="save"&&base&&n===clean.current){if(!silent)setMessage("모든 변경 사항이 저장됐습니다.");return base}
+   if(saving.current||paused.current||ime.current||recovery||collision)return null;
+   if(action==="save"&&server.current&&version.current===clean.current&&!last.current){
+     if(!silent)setMessage("모든 변경 사항이 저장됐습니다.");
+     return server.current
+   }
    if(["unpublish","trash","cancel"].includes(action)&&!confirm({unpublish:"발행을 내리고 예약을 취소할까요?",trash:"이 글을 휴지통으로 이동할까요?",cancel:"발행 예약을 취소할까요?"}[action]))return null;
-   const command=requestFor(base,doc,action,when,last.current);
-   saving.current=true;setBusy(true);fail("");last.current=command;
-   keep(base,doc,command);
+   saving.current=true;setBusy(true);fail("");
+   let command;
    try{
+     const resolution=last.current?await settle(action,silent):{};
+     if(resolution.stop||ime.current)return resolution.result||null;
+     const base=server.current,doc=current.current,n=version.current;
+     command=requestFor(base,doc,action,when);
+     if(resolution.retry)command.request=resolution.retry;
+     last.current=command;
+     keep(base,doc,command);
      const result=await api("articles",{method:"POST",body:command});
-     server.current=result;setSaved(result);clean.current=n;last.current=null;
-     if(!base)window.history.replaceState(null,"","/desk/edit/"+result.id);
-     forget(base);
-     if(n===version.current){
-        hydrate(result.doc);setDirty(false);
-     }else{
-        if(!current.current.slug&&result.doc.slug)hydrate({...current.current,slug:result.doc.slug});
-        keep(result,current.current);setDirty(true)
-     }
-     if(action==="trash"){location.assign("/desk?status=trash");return result}
-     if(!silent){
-       setMessage({save:"임시 저장했습니다.",publish:"개발 서버에 발행했습니다.",schedule:dateTime(result.scheduledAt)+" 발행 예약 완료",cancel:"예약을 취소했습니다.",unpublish:"비공개로 전환했습니다."}[action]);
-       if(action!=="save")open(null)
-     }
-     return result
+     if(!result?.id||!result.version)throw Error("응답이 완전하지 않습니다. 다시 저장하면 이전 요청을 먼저 확인합니다.");
+     accept(result,n===version.current);
+     return acknowledge(result,action,silent)
    }catch(e){
-      fail(e.message);
-      if(e.status===409&&base){
-        try{
-          const latest=await api("articles/"+base.id);
-          if(latest.version!==base.version){paused.current=true;conflict(latest);open(null)}
-        }catch{}
-      }
-      return null
+     fail(e.message);
+     // A timeout or a broken gateway cannot tell us whether PostgreSQL committed.
+     if(command&&e.status>=400&&e.status<500&&e.status!==408){
+       last.current=null;
+       keep(server.current,current.current);
+       if(e.status===409&&server.current){
+         try{
+           const latest=await api("articles/"+server.current.id);
+           if(latest.version!==server.current.version)compare(latest)
+         }catch{}
+       }
+     }
+     return null
    }finally{saving.current=false;setBusy(false)}
  };
  auto.current=()=>{
-    if(version.current!==clean.current&&!saving.current&&!ime.current&&!paused.current&&!collision&&!recovery&&!popup&&!chooser&&navigator.onLine)request("save","",true);
+    if((version.current!==clean.current||last.current)&&!saving.current&&!ime.current&&!paused.current&&!collision&&!recovery&&!popup&&!chooser&&navigator.onLine)request("save","",true);
  };
  useEffect(()=>{
    const timer=setInterval(()=>auto.current(),6000);
    const reconnect=()=>auto.current();
-   const leave=e=>{if(version.current!==clean.current||saving.current){e.preventDefault();e.returnValue=""}};
+   const leave=e=>{if(version.current!==clean.current||saving.current||last.current){e.preventDefault();e.returnValue=""}};
    window.addEventListener("online",reconnect);window.addEventListener("beforeunload",leave);
    return ()=>{clearInterval(timer);clearTimeout(timeout.current);window.removeEventListener("online",reconnect);window.removeEventListener("beforeunload",leave)}
  },[]);
@@ -134,7 +188,7 @@ function Editor({post}){
    if(result&&version.current===clean.current)open("preview")
  };
  const restore=async recovered=>{
-   open(null);resume(null);hydrate(recovered,true);version.current++;setDirty(true);keep(server.current,recovered);
+   open(null);resume(null);hydrate(recovered,true);version.current++;setDirty(true);keep(server.current,recovered,last.current);
    if(!recovery&&!collision)await request("save")
  };
  const choose=(mode,onSelect,files=[])=>openMedia({mode,onSelect,files});
@@ -160,7 +214,7 @@ function Editor({post}){
     onDropCapture={e=>{setDrag(false);if(e.dataTransfer.files.length&&paste(e.dataTransfer.files)){e.preventDefault();e.stopPropagation()}}}>
    <header className="edit-nav">
     <a href="/desk" className="back" aria-label="글 목록" onClick={async ev=>{
-     if(!dirty&&!busy)return;ev.preventDefault();if(!busy&&await request("save","",true)&&clean.current===version.current)location.assign("/desk")
+     if(!dirty&&!busy&&!last.current)return;ev.preventDefault();if(!busy&&await request("save","",true)&&clean.current===version.current)location.assign("/desk")
     }}><ArrowLeft/><span>글 목록</span></a>
     <span className="bar"/><h1>{saved?"글 편집":"새 글 쓰기"}</h1><DevLabel/><span className="stretch"/>
     <div className="save-tools">

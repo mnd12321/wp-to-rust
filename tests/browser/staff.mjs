@@ -189,6 +189,13 @@ try{
   const draft=await writer.save(payload);
   assert.equal((await writer.save(payload)).id,draft.id);
   await editor.save(payload,409);
+  const receipt="/api/articles/settle";
+  assert.deepEqual(await writer.request(receipt,200,"POST",payload),{state:"stored",article:draft,savedVersion:1});
+  await editor.request(receipt,409,"POST",payload);
+  await writer.request(receipt,401,"POST",payload,helper.member.id);
+  await writer.request(receipt,409,"POST",{...payload,doc:{...payload.doc,title:"다른 초안"}});
+  await helper.request(receipt,403,"POST",helper.make("publish"));
+  await helper.request(receipt,404,"POST",helper.make("save",{id:draft.id,base:1}));
   const own=writer.make("save",{id:draft.id,base:1});
   await writer.request("/api/articles",401,"POST",own,helper.member.id);
   await writer.save({...own,doc:{...own.doc,author:admin.byline}},403);
@@ -237,6 +244,7 @@ try{
   sql(`UPDATE staff_accounts SET role='contributor' WHERE login='${writer.login}';
       UPDATE articles SET due=now()-interval '1 minute' WHERE id=${draft.id}`);
   await writer.request("/api/session",401);
+  await writer.request(receipt,401,"POST",payload);
   await writer.save(payload,401);
   await writer.request("/api/session/start",401,"POST",{login:writer.login,invite});
   let held;

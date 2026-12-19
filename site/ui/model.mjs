@@ -34,7 +34,7 @@ export function requestFor(post,doc,action,when="",previous){
  return {...req,request:request&&JSON.stringify(last)===JSON.stringify(req)?request:crypto.randomUUID()};
 }
 export function recover(post,draft){
- if(!draft?.doc||draft.id!==(post?.id??null)||JSON.stringify(post?.doc)===JSON.stringify(draft.doc))return null;
+ if(!draft?.doc||draft.id!==(post?.id??null)||(!draft.request&&JSON.stringify(post?.doc)===JSON.stringify(draft.doc)))return null;
  return (post?.version??0)===draft.base?"resume":"conflict";
 }
 export function shortcut(s){

@@ -380,6 +380,7 @@ pub fn app(pool: Pool) -> Router {
         )
         .route("/api/search-preview", post(search::preview))
         .route("/api/articles", get(db::index).post(db::save))
+        .route("/api/articles/settle", post(db::settle))
         .route("/api/articles/{id}", get(db::one))
         .route("/api/articles/{id}/versions", get(db::versions))
         .route("/api/articles/{id}/versions/{rev}", get(db::prior))

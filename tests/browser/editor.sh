@@ -14,3 +14,5 @@ site/ops/restart.sh
 node tests/browser/editor.mjs
 node tests/browser/outline.mjs
 node tests/browser/discover.mjs
+node tests/browser/korean.mjs
+node tests/browser/connection.mjs
