@@ -78,7 +78,10 @@ impl Clip {
         let label = e(&self.title);
         let caption = e(&self.caption);
         let body = match (self.youtube(), amp, release) {
-            (Some(id), true, _) => format!(
+            (Some(_), true, false) => format!(
+                r#"<amp-img src="{poster}" alt="{label}" layout="responsive" width="640" height="360"></amp-img><span>개발 사이트에서는 외부 동영상을 재생하지 않습니다.</span>"#
+            ),
+            (Some(id), true, true) => format!(
                 r#"<amp-youtube width="{w}" height="{h}" layout="responsive" data-videoid="{id}" title="{label}"></amp-youtube>"#
             ),
             (Some(_), false, true) => format!(
@@ -156,7 +159,7 @@ pub async fn load(db: &Client, s: &Story) -> Result<Clips> {
     }
     Ok(clips)
 }
-pub fn metadata(clips: &Clips, s: &Story, amp: bool) -> String {
+pub fn metadata(clips: &Clips, s: &Story, amp: bool, release: bool) -> String {
     let mut out = String::new();
     let mut yt = false;
     let mut mp4 = false;
@@ -174,7 +177,7 @@ pub fn metadata(clips: &Clips, s: &Story, amp: bool) -> String {
         }
         out.push_str(&json_ld(&data));
     }
-    if amp && yt {
+    if amp && yt && release {
         out.push_str(r#"<script async custom-element="amp-youtube" src="https://cdn.ampproject.org/v0/amp-youtube-0.1.js"></script>"#)
     }
     if amp && mp4 {
@@ -194,4 +197,26 @@ pub async fn sitemap(db: &Client, out: &mut String) -> Result<()> {
         Clip::parse(row.get(1))?.map(row.get(0), out);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_release_proofs_can_load_an_external_player() {
+        let clip=Clip::parse(json!({"title":"공개 영상","description":"검증 예시","poster":"/wp-content/uploads/2025/01/poster.jpg",
+        "link":"https://www.youtube.com/embed/abcdefghijk","caption":"사진 설명","width":1280,"height":720,"duration":100,
+        "author":"기자","profile":"https://econmingle.com/author/example/","tags":[]})).unwrap();
+        for amp in [false, true] {
+            let preview = clip.figure(amp, false);
+            assert!(
+                !preview.contains("youtube")
+                    && !preview.contains("iframe")
+                    && preview.contains(&clip.poster)
+            );
+            assert!(preview.contains(if amp { "<amp-img " } else { "<img " }));
+            let live = clip.figure(amp, true);
+            assert!(live.contains(if amp { "<amp-youtube " } else { "<iframe " }));
+        }
+    }
 }

@@ -359,7 +359,12 @@ pub(crate) fn connected(
         amp,
         discussion.map(|d| d.total),
     );
-    meta.push_str(&crate::video::metadata(&context.clips, s, amp && !preview));
+    meta.push_str(&crate::video::metadata(
+        &context.clips,
+        s,
+        amp && !preview,
+        channels.is_some(),
+    ));
     let posted = iso(s.published);
     let modified = iso(s.updated);
     let byline = if d.author.is_empty() {

@@ -77,13 +77,14 @@ def main():
                     assert page.one("source", src=path, type="video/mp4")
                 else:
                     assert info["embedUrl"] == item["link"] and info["uploadDate"] == item["date"]
-                    if amp:
+                    if amp and public:
                         assert page.one("amp-youtube")["data-videoid"] == item["link"].rsplit("/", 1)[1]
                     elif public:
                         assert page.one("iframe", src=item["link"])
                     else:
-                        assert not page.all("iframe")
-                        assert page.one("img", alt=item["title"], src=item["poster"])
+                        assert not page.all("iframe") and not page.all("amp-youtube")
+                        assert 'custom-element="amp-youtube"' not in code
+                        assert page.one("amp-img" if amp else "img", alt=item["title"], src=item["poster"])
     print("3 matching video sitemap entries, structured data, player bindings and exact ranged MP4 OK")
     subprocess.run(
         ["node", "tests/amp/info.mjs"],
