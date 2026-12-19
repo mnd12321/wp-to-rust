@@ -123,11 +123,31 @@ def address(n, stories, photo):
     return kind, p
 
 
+def schedule(profile):
+    # One fixed rate plan for both co-located and SSH-forwarded readers.
+    if profile == "sample":
+        seconds, intervals, edits, high = 18, [(6, 8)], [(3, 3)], 70
+    elif profile in ("probe", "paired"):
+        seconds, intervals, edits, high = 45, [(34, 38)], [(30, 31)], 190
+    elif profile in ("full", "paired-full"):
+        seconds, intervals, edits, high = (
+            900,
+            [(210, 220), (445, 455), (690, 700)],
+            [(30, 31), (207, 208), (447, 448), (688, 689), (827, 828)],
+            190,
+        )
+    else:
+        raise ValueError("Unknown synthetic profile")
+    return [high if any(a <= sec < b for a, b in intervals) else 35 for sec in range(seconds)], edits
+
+
 def main():
-    assert __debug__ and sys.argv[1:] in (["full"], ["sample"], ["probe"], ["paired"])
-    peer = sys.argv[1] == "paired"
-    probe = sys.argv[1] == "probe" or peer
-    full = sys.argv[1] == "full" or probe
+    assert __debug__ and len(sys.argv) == 2
+    plan, edit_at = schedule(sys.argv[1])
+    seconds = len(plan)
+    peer = sys.argv[1] in ("paired", "paired-full")
+    probe = sys.argv[1] in ("probe", "paired")
+    full = sys.argv[1] != "sample"
     assert os.environ["ECON_LOOP_PORT"] == "4281" and os.environ["ECON_INTEGRATION_TEST"] == "disposable"
     t = Target("disposable")
     assert (
@@ -144,13 +164,7 @@ def main():
     print("Seeding synthetic project", stories, comments, flush=True)
     photo = setup(t, stories, comments)
     print("Seeded", stories, comments, "resource %", resource(), flush=True)
-    intervals = [(210, 220), (445, 455), (690, 700)] if full else [(6, 8)]
-    edit_at = [(30, 31), (207, 208), (447, 448), (688, 689), (827, 828)] if full else [(3, 3)]
-    seconds = 900 if full else 18
     if probe:
-        seconds = 45
-        intervals = [(34, 38)]
-        edit_at = [(30, 31)]
         for addr in [
             "/api/articles?status=published&page=1",
             "/feed/",
@@ -307,19 +321,28 @@ def main():
                     resources.append(r)
                     if full and min(r) < 20:
                         raise RuntimeError("VM reserve floor reached")
-            if sec % 30 == 0 or (sec, sec + 10) in intervals:
+            if sec % 30 == 0 or (sec and plan[sec] != plan[sec - 1]):
                 with lock:
                     print(
                         "At",
                         sec,
-                        "seconds, completed",
-                        len(samples["all"]),
-                        "dynamic p95 ms",
-                        percent(samples["dynamic"]),
-                        "interval p95 service/elapsed/arrival ms",
-                        percent(samples["dynamic"][dynamic_start:]),
-                        percent(samples["dynamicElapsed"][dynamic_start:]),
-                        percent(arrivals[lag_start:]),
+                        *(
+                            (
+                                "seconds, split reader, finished publications",
+                                len(samples["publicationMs"]),
+                            )
+                            if peer
+                            else (
+                                "seconds, completed",
+                                len(samples["all"]),
+                                "dynamic p95 ms",
+                                percent(samples["dynamic"]),
+                                "interval p95 service/elapsed/arrival ms",
+                                percent(samples["dynamic"][dynamic_start:]),
+                                percent(samples["dynamicElapsed"][dynamic_start:]),
+                                percent(arrivals[lag_start:]),
+                            )
+                        ),
                         "peak steal %",
                         max((v[2] for v in pressure[pressure_start:]), default=0),
                         flush=True,
@@ -333,8 +356,8 @@ def main():
             if peer:
                 time.sleep(max(0, begin + sec + 1 - monotonic()))
                 continue
-            burst = any(a <= sec < b for a, b in intervals)
-            rate = (190 if full else 70) if burst else 35
+            rate = plan[sec]
+            burst = rate > 35
             for j in range(rate):
                 due = begin + sec + j / rate
                 delay = due - monotonic()
@@ -351,6 +374,8 @@ def main():
     stop.set()
     if peer:
         assert sys.stdin.readline() == "done\n"
+    else:
+        assert count == sum(plan), "unexpectedly incomplete run"
     duration = monotonic() - begin
     assert len(samples["all"]) == count and len(samples["publicationMs"]) == len(edit_at) * 2
     info = check("GET", "/api/operations")
@@ -383,7 +408,7 @@ def main():
     assert info["responses"]["errors"] == 0 and info["failedJobs"] == 0, "response or publication error"
     if peer:
         print("Internal groups", json.dumps(info["groups"], sort_keys=True), flush=True)
-        assert info["responses"]["total"] >= 2195, "remote reads incomplete"
+        assert info["responses"]["total"] >= sum(plan), "remote reads incomplete"
     else:
         assert percent(samples["dynamic"]) <= 300, "dynamic read p95 above 300ms"
     assert max(samples["publicationMs"]) < 60000, "new article not visible in 60s"
