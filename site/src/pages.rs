@@ -7,7 +7,10 @@ use crate::{
 };
 use axum::{
     extract::State,
-    http::{StatusCode, Uri, header::LOCATION},
+    http::{
+        HeaderMap, StatusCode, Uri,
+        header::{ETAG, IF_NONE_MATCH, LOCATION},
+    },
     response::{Html, IntoResponse, Response},
 };
 use deadpool_postgres::Client;
@@ -170,6 +173,18 @@ async fn listing(
     channels: Option<&Channels>,
 ) -> Result<Response> {
     let mut parts: Vec<_> = path.split('/').filter(|v| !v.is_empty()).collect();
+    let feed = match parts.as_slice() {
+        ["category" | "tag" | "author", _, "feed"] => Some("feed"),
+        ["category" | "tag" | "author", _, "feed", "rss2"] => Some("rss2"),
+        ["category" | "tag" | "author", _, "feed", "atom"] => Some("atom"),
+        _ => None,
+    };
+    if feed.is_some() {
+        if amp || params.contains_key("s") || params.contains_key("paged") {
+            return Ok(missing(false));
+        }
+        parts.truncate(2);
+    }
     let mut page = 1_i64;
     if parts.len() >= 2 && parts[parts.len() - 2] == "page" {
         page = parts.pop().unwrap().parse().unwrap_or(0);
@@ -241,6 +256,9 @@ async fn listing(
     } else {
         format!("/{}/", parts.join("/"))
     };
+    if feed.is_some() && !path.ends_with('/') {
+        return moved(&format!("{path}/"));
+    }
     if !path.ends_with('/') {
         let mut location = link(&base, page, q);
         if amp {
@@ -249,6 +267,7 @@ async fn listing(
         return moved(&location);
     }
     let byline = writer.as_ref().map_or("", |p| p.byline.as_str());
+    let limit: i64 = if feed.is_some() { 50 } else { 11 };
     let rows=db.query("WITH hits AS (
     SELECT id,live FROM reader_index
       WHERE ($1::text='' OR categories @> ARRAY[$1])
@@ -256,11 +275,21 @@ async fn listing(
       AND ($3::text='' OR searchable LIKE lower($3))
       AND ($4::text='' OR starts_with(to_char(published_at AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD'),$4))
       AND ($5::text='' OR byline=$5)
-      ORDER BY published_at DESC,id DESC LIMIT 11 OFFSET $6)
+      ORDER BY published_at DESC,id DESC LIMIT $7 OFFSET $6)
    SELECT p.* FROM hits h JOIN published p ON p.id=h.id AND p.live=h.live ORDER BY p.published_at DESC,p.id DESC",
-   &[&cat,&tag,&contains_text(q),&period,&byline,&((page-1)*10)]).await?;
+   &[&cat,&tag,&contains_text(q),&period,&byline,&((page-1)*10),&limit]).await?;
     if rows.is_empty() && !(page == 1 && parts.is_empty() && q.is_empty()) {
         return Ok((StatusCode::NOT_FOUND, Html(edition::missing(false, q))).into_response());
+    }
+    if let Some(mode) = feed {
+        let topic = if !tag.is_empty() {
+            &tag
+        } else if !byline.is_empty() {
+            byline
+        } else {
+            &title
+        };
+        return syndication::documents(db, mode, &format!("{topic} – 이콘밍글"), path, &rows).await;
     }
     let stories = rows
         .iter()
@@ -297,7 +326,29 @@ async fn listing(
     ))
     .into_response())
 }
-pub async fn view(State(s): State<Site>, uri: Uri) -> Result<Response> {
+pub(crate) fn unchanged(headers: &HeaderMap, tag: &str) -> bool {
+    let opaque = tag.strip_prefix("W/").unwrap_or(tag);
+    headers
+        .get_all(IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .any(|v| v == "*" || v.strip_prefix("W/").unwrap_or(v) == opaque)
+}
+
+pub async fn view(State(s): State<Site>, uri: Uri, headers: HeaderMap) -> Result<Response> {
+    let response = read(s, uri).await?;
+    if response.status() == StatusCode::OK
+        && let Some(tag) = response.headers().get(ETAG)
+        && tag.to_str().is_ok_and(|t| unchanged(&headers, t))
+    {
+        return Ok((StatusCode::NOT_MODIFIED, [(ETAG, tag.clone())]).into_response());
+    }
+    Ok(response)
+}
+
+async fn read(s: Site, uri: Uri) -> Result<Response> {
     let path = uri.path();
     let params: Params = form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
         .into_owned()
@@ -354,6 +405,9 @@ pub async fn view(State(s): State<Site>, uri: Uri) -> Result<Response> {
         plain,
         "/feed" | "/feed/rss2" | "/feed/atom" | "/feed/csfeed" | "/feed/mdfeed"
     ) {
+        if !path.ends_with('/') {
+            return moved(&format!("{plain}/"));
+        }
         return syndication::feed(&db, plain.rsplit('/').next().unwrap()).await;
     }
     if matches!(path, "/sitemap_index.xml" | "/author-sitemap.xml")

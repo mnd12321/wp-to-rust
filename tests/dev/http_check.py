@@ -166,7 +166,9 @@ def main():
     rendition = check("POST", preview, doc)
     assert rendition["title"] == doc["title"] and rendition["description"] == "첫 검색 설명"
     assert rendition["path"] == "/economy/" + quote(doc["slug"]).lower() + "/"
-    auto = check("POST", preview, dict(doc, seoDescription="%excerpt%", slug="", seoTitle=" 직접 쓴 제목 "))
+    auto = check(
+        "POST", preview, dict(doc, seoDescription="%excerpt%", slug="", seoTitle=" 직접 쓴 제목 ")
+    )
     assert auto == {"path": "", "title": "직접 쓴 제목", "description": "안녕하세요 첫 본문"}
     assert check("GET", "/api/articles")["total"] == before
     cmd = req(doc)
@@ -228,7 +230,8 @@ def main():
     v4 = check("POST", "/api/articles", req(edited, "publish", v3))
     assert check("GET", path, status=301) == "/economy/updated/"
     assert "바뀐 원고" in check("GET", "/economy/updated/").decode()
-    for xml in ["/feed", "/feed/", "/sitemap_index.xml", "/post-sitemap1.xml", "/news-sitemap.xml"]:
+    assert check("GET", "/feed", status=301) == "/feed/"
+    for xml in ["/feed/", "/sitemap_index.xml", "/post-sitemap1.xml", "/news-sitemap.xml"]:
         root = ET.fromstring(check("GET", xml))
         if xml.startswith("/feed"):
             assert len(root.findall("./channel/item")) == 1

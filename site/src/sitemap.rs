@@ -1,9 +1,6 @@
 //! Search discovery for public revisions, including original WordPress image paths.
 use crate::{Fault, Result, domain::escape as e, render::ORIGIN};
-use axum::{
-    http::header::CONTENT_TYPE,
-    response::{IntoResponse, Response},
-};
+use axum::response::Response;
 use chrono::{DateTime, SecondsFormat, Utc};
 use deadpool_postgres::Client;
 use std::fmt::Write;
@@ -191,5 +188,5 @@ pub async fn serve(db: &Client, path: &str) -> Result<Response> {
         out.push_str("</urlset>");
         out
     };
-    Ok(([(CONTENT_TYPE, "application/xml; charset=utf-8")], body).into_response())
+    Ok(crate::syndication::xml(body, "application/xml"))
 }

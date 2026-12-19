@@ -4,7 +4,7 @@ use crate::{
     render::{self, ORIGIN, Photo, Photos, Story, body, description, iso, main_image},
 };
 use axum::{
-    http::header::CONTENT_TYPE,
+    http::header::{CONTENT_TYPE, ETAG},
     response::{IntoResponse, Response},
 };
 use chrono::Utc;
@@ -12,12 +12,14 @@ use deadpool_postgres::Client;
 use std::{collections::HashSet, fmt::Write};
 
 const XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
-fn xml(out: String, kind: &str) -> Response {
+pub(crate) fn xml(out: String, mime: &str) -> Response {
+    // Both the compressed and the identity representations share this validator.
+    let tag = format!(r#"W/"{}""#, crate::store::digest(out.as_bytes()));
     (
-        [(
-            CONTENT_TYPE,
-            format!("application/{kind}+xml; charset=utf-8"),
-        )],
+        [
+            (CONTENT_TYPE, format!("{mime}; charset=utf-8")),
+            (ETAG, tag),
+        ],
         out,
     )
         .into_response()
@@ -89,6 +91,24 @@ fn related(s: &Story, all: &[Story]) -> String {
         format!("<h3>관련 기사</h3><ul>{links}</ul>")
     }
 }
+// WordPress applies typographic punctuation in syndicated titles but keeps the
+// original characters in the editor and Google News sitemap.
+fn headline(title: &str) -> String {
+    let mut opening = true;
+    let mut formatted = String::with_capacity(title.len());
+    for c in title.replace("...", "…").chars() {
+        formatted.push(match c {
+            '"' if opening => '“',
+            '"' => '”',
+            '\'' if opening => '‘',
+            '\'' => '’',
+            _ => c,
+        });
+        opening = c.is_whitespace() || matches!(c, '(' | '[' | '{' | '—' | '–');
+    }
+    formatted
+}
+
 pub async fn feed(db: &Client, mode: &str) -> Result<Response> {
     let rows = db
         .query(
@@ -96,6 +116,21 @@ pub async fn feed(db: &Client, mode: &str) -> Result<Response> {
             &[],
         )
         .await?;
+    let path = if matches!(mode, "feed" | "rss2") {
+        "/feed/".to_owned()
+    } else {
+        format!("/feed/{mode}/")
+    };
+    documents(db, mode, "이콘밍글", &path, &rows).await
+}
+
+pub async fn documents(
+    db: &Client,
+    mode: &str,
+    label: &str,
+    path: &str,
+    rows: &[tokio_postgres::Row],
+) -> Result<Response> {
     let stories = rows
         .iter()
         .map(render::unpack)
@@ -104,19 +139,23 @@ pub async fn feed(db: &Client, mode: &str) -> Result<Response> {
     let atom = mode == "atom";
     let partner = mode == "csfeed";
     let gallery_feed = mode == "mdfeed";
+    let self_link = format!("{ORIGIN}{}", e(path));
+    let name = e(label);
+    let last = stories
+        .iter()
+        .map(|s| s.updated)
+        .max()
+        .unwrap_or_else(Utc::now);
+    let description_text = "다양한 경제 정보와 뉴스가 모여 있는 이콘밍글";
     let mut out = if atom {
-        let last = stories
-            .iter()
-            .map(|s| s.updated)
-            .max()
-            .unwrap_or_else(Utc::now);
         format!(
-            r#"{XML}<feed xmlns="http://www.w3.org/2005/Atom"><title>이콘밍글</title><id>{ORIGIN}/</id><link href="{ORIGIN}/feed/atom/" rel="self"/><updated>{}</updated>"#,
+            r#"{XML}<feed xmlns="http://www.w3.org/2005/Atom"><title>{name}</title><subtitle>{description_text}</subtitle><id>{self_link}</id><link href="{self_link}" rel="self"/><link href="{ORIGIN}/" rel="alternate"/><updated>{}</updated>"#,
             iso(last)
         )
     } else {
         format!(
-            r#"{XML}<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/"><channel><title>이콘밍글</title><link>{ORIGIN}/</link><description>이콘밍글 최신 기사</description><language>ko-KR</language>"#
+            r#"{XML}<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/"><channel><title>{name}</title><atom:link href="{self_link}" rel="self" type="application/rss+xml"/><link>{ORIGIN}</link><description>{description_text}</description><lastBuildDate>{}</lastBuildDate><language>ko-KR</language>"#,
+            last.format("%a, %d %b %Y %H:%M:%S %z")
         )
     };
     for s in &stories {
@@ -133,7 +172,7 @@ pub async fn feed(db: &Client, mode: &str) -> Result<Response> {
         } else {
             format!("{ORIGIN}/?p={}", s.id)
         };
-        let title = e(&s.doc.title);
+        let title = e(&headline(&s.doc.title));
         let author = e(&s.doc.author);
         let link = format!("{ORIGIN}{}", e(&s.path));
         let mut content = body(&s.doc, &pics, false, true);
@@ -186,5 +225,12 @@ pub async fn feed(db: &Client, mode: &str) -> Result<Response> {
         out.push_str("</item>");
     }
     out.push_str(if atom { "</feed>" } else { "</channel></rss>" });
-    Ok(xml(out, if atom { "atom" } else { "rss" }))
+    Ok(xml(
+        out,
+        if atom {
+            "application/atom+xml"
+        } else {
+            "application/rss+xml"
+        },
+    ))
 }

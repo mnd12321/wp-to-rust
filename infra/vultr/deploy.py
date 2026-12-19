@@ -16,7 +16,7 @@ INPUTS = {
     "site/migrations": "001_editor.sql 002_views.sql 003_media.sql 004_archive.sql 005_integrity.sql 006_legacy_images.sql 007_reader.sql 008_sitemap.sql 009_desk.sql 010_news.sql 011_channels.sql 012_profile.sql",
     "site/ops": "build.sh cargo.sh compose.sh compose.yaml pg_hba.conf pg_ident.conf migrate.sh psql.sh restart.sh",
     "site/tests": "domain.rs media.rs search.rs schema.sql",
-    "tests/dev": "check.sh http_check.py media_http.py legacy_check.py vault_check.py reader_check.py sitemap_check.py news_check.py channel_check.py",
+    "tests/dev": "check.sh http_check.py media_http.py legacy_check.py vault_check.py reader_check.py sitemap_check.py gallery_check.py news_check.py channel_check.py",
     "tools/transfer": "target.py approval.py catalog.py ingest.py assets.sql routes.sql sitemaps.sql channels.sql",
 }
 ASSETS = ["site/dist/assets/desk.css", "site/dist/assets/desk.js"]

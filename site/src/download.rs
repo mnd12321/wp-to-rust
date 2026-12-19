@@ -154,14 +154,7 @@ pub async fn get(
     let builder = Response::builder()
         .header(ETAG, &tag)
         .header(ACCEPT_RANGES, "bytes");
-    let hit = headers
-        .get_all(IF_NONE_MATCH)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|s| s.split(','))
-        .map(str::trim)
-        .any(|t| t == "*" || t.strip_prefix("W/").unwrap_or(t) == tag);
-    if hit {
+    if crate::pages::unchanged(&headers, &tag) {
         return Ok(builder
             .status(StatusCode::NOT_MODIFIED)
             .body(Body::empty())

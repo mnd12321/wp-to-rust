@@ -72,5 +72,5 @@ python3 tests/dev/vault_check.py
 python3 tests/dev/reader_check.py
 python3 tests/dev/channel_check.py
 python3 tests/dev/sitemap_check.py
-
+python3 tests/dev/gallery_check.py
 python3 tests/dev/news_check.py

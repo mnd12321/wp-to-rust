@@ -166,6 +166,24 @@ def synthetic():
         assert mobile.one("link", rel="canonical")["href"] == alt.removesuffix("?amp=1").removesuffix(
             "&amp=1"
         )
+    from xml.etree import ElementTree as XML
+
+    for prefix in (
+        "/category/finance",
+        "/author/check-beat",
+        "/tag/existing-2020",
+        "/tag/" + quote("연구&산업"),
+    ):
+        url = prefix + "/feed/"
+        assert check("GET", url[:-1], status=301) == url
+        rss = XML.fromstring(check("GET", url))
+        assert [n.findtext("link") for n in rss.findall("channel/item")] == [
+            "https://econmingle.com" + p["livePath"] for p in published[::-1]
+        ]
+        atom = XML.fromstring(check("GET", url + "atom/"))
+        assert len(atom.findall("{*}entry")) == 12
+    check("GET", "/tag/never-existed/feed/", status=404)
+    print("Category, author and Korean tag RSS/Atom feeds OK")
     assert start.stories() == [p["livePath"] for p in published[::-1][:10]]
     for href in [
         "/category/finance/",
