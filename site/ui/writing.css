@@ -5,7 +5,8 @@
 #editor .back:hover{color:var(--blue)}.edit-nav .bar{height:20px;width:1px;background:var(--line);margin:0 7px}
 .edit-nav>h1{font-size:16px;letter-spacing:-.045em}
 .edit-nav .dev{margin-left:8px}
-.save-status{color:#62768d;gap:5px;font-size:12px;white-space:nowrap;font-weight:500}
+.save-tools{display:contents}
+.save-status{color:#586c81;gap:5px;font-size:12px;white-space:nowrap;font-weight:500}
 #editor .save-status svg{height:17px;width:17px}
 .workspace{display:flex;min-width:0;min-height:0;flex:1}
 .canvas{overflow:auto;min-width:0;flex:1;scroll-padding-top:84px}
@@ -135,7 +136,7 @@
  .frame{width:calc(100% - 32px)}
  .nav .frame{height:60px;gap:12px}
  .identity{gap:7px}.identity svg{width:26px;height:26px}.identity strong{font-size:19px}
- .identity span,#editor .nav nav svg,#editor .site-link svg,.edit-nav .save-status,.edit-nav .bar,.edit-nav .back span{display:none}
+ .identity span,#editor .nav nav svg,#editor .site-link svg,.edit-nav .bar,.edit-nav .back span{display:none}
  .edit-nav>h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
  #editor .nav nav a{padding:0 6px;font-size:14px}
  #editor .site-link{font-size:12px}
@@ -163,6 +164,12 @@
  .edit-nav{height:58px;min-height:58px;padding:8px 12px;gap:4px}
  #editor .edit-nav .btn{height:35px;font-size:13px;padding-inline:10px}
  #editor .edit-nav .btn svg{display:none}
+ .edit-nav .save-tools{display:grid;grid-template-areas:"control";text-align:center}
+ .save-tools>*{grid-area:control}
+ .save-tools .save-status{align-self:end;justify-self:center;z-index:1;pointer-events:none;line-height:15px;padding-bottom:4px;font-size:11.5px}
+ #editor .edit-nav .save-tools .btn{height:44px;padding-inline:8px;white-space:nowrap}
+ #editor .edit-nav .save-status:not(:empty)+.btn{padding-bottom:16px}
+ #editor .edit-nav .save-status svg{display:none}
  .settings-pane{top:58px}
  .paper{padding:28px 20px 80px}
  #editor .paper textarea.article-title{font-size:26px;margin-bottom:16px}

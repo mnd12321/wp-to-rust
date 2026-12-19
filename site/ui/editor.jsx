@@ -13,6 +13,25 @@ function keep(post,doc,request){
  try{sessionStorage.setItem(keyFor(post),JSON.stringify({id:post?.id??null,base:post?.version||0,doc,request}))}catch{}
 }
 function forget(post){try{sessionStorage.removeItem(keyFor(post))}catch{}}
+function useSettingsPane(){
+ const [compact]=useState(()=>window.matchMedia("(max-width:960px)"));
+ const [shown,setShown]=useState(()=>!compact.matches);
+ const desktop=useRef(true);
+ useLayoutEffect(()=>{
+   // Don't obscure the canvas on rotation or split view. Preserve an active
+   // field and the desktop preference separately from the temporary overlay.
+   const resize=()=>{
+     const editing=Boolean(document.activeElement?.closest(".settings-pane"));
+     setShown(editing||(!compact.matches&&desktop.current));
+   };
+   compact.addEventListener("change",resize);
+   return ()=>compact.removeEventListener("change",resize);
+ },[compact]);
+ return [shown,next=>{
+   if(!compact.matches)desktop.current=next;
+   setShown(next);
+ }];
+}
 export default function EditorPage({id}){
  const {data,error}=useResource(id?"articles/"+id:null);
  if(error)return <main className="frame"><ErrorBox error={error}/><a href="/desk">목록으로 돌아가기</a></main>;
@@ -24,7 +43,7 @@ function Editor({post}){
  const [saved,setSaved]=useState(post),[doc,setDoc]=useState(()=>post?.doc||{...blank(),...(member.byline?{author:member.byline}:{})});
  const [dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,fail]=useState(""),[message,notice]=useState("");
  const [photos,setPhotos]=useState({}),[chooser,openMedia]=useState(null),[popup,open]=useState(null);
- const [panel,toggle]=useState(()=>window.innerWidth>=960),[epoch,reset]=useState(0),[dragging,setDrag]=useState(false);
+ const [panel,toggle]=useSettingsPane(),[epoch,reset]=useState(0),[dragging,setDrag]=useState(false);
  const [recovery,resume]=useState(()=>{const d=readDraft(post);return recover(post,d)?d:null});
  const [collision,conflict]=useState(null);
  const current=useRef(doc),server=useRef(post),version=useRef(0),clean=useRef(0),saving=useRef(false),last=useRef(null),ime=useRef(false),paused=useRef(false);
@@ -144,8 +163,10 @@ function Editor({post}){
      if(!dirty&&!busy)return;ev.preventDefault();if(!busy&&await request("save","",true)&&clean.current===version.current)location.assign("/desk")
     }}><ArrowLeft/><span>글 목록</span></a>
     <span className="bar"/><h1>{saved?"글 편집":"새 글 쓰기"}</h1><DevLabel/><span className="stretch"/>
-    <span className={"save-status"+(error?" bad":"")} role="status">{busy?<><LoaderCircle className="spin"/>저장 중</>:error?<><CloudOff/>저장 확인 필요</>:dirty?"저장 전":saved?<><CloudCheck/>저장됨</>:null}</span>
-    <button className="btn plain" onClick={()=>request()} disabled={busy}>임시 저장</button>
+    <div className="save-tools">
+    <span id="save-state" className={"save-status"+(error?" bad":"")} role="status">{busy?<><LoaderCircle className="spin"/>저장 중</>:error?<><CloudOff/>저장 확인 필요</>:dirty?"저장 전":saved?<><CloudCheck/>저장됨</>:null}</span>
+    <button className="btn plain" aria-describedby="save-state" onClick={()=>request()} disabled={busy}>임시 저장</button>
+    </div>
     <button className="btn light" onClick={preview} disabled={busy}><Eye/>미리보기</button>
     {member.canPublish&&<button className="btn primary" onClick={()=>{fail("");open("release")}} disabled={busy}>{saved?.scheduledAt?"예약 변경":saved?.liveVersion?"업데이트":"발행"}</button>}
     <Icon label="글 설정 열기 또는 닫기" aria-pressed={panel} onClick={()=>toggle(!panel)}><PanelRight/></Icon>

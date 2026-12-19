@@ -47,6 +47,8 @@ await studio(async({page,width,audit})=>{
   assert.equal(await card.locator(".notice").count(),0);
   await upload(800,800);
   await card.getByText(/1,200px/).waitFor();
+  // Keep an actively used panel open when crossing into split view.
+  await button("검색 최적화").focus();
   for(const pixels of [320,375,768,1024,1440]){
     await width(pixels);
     for(const [label,fit] of [["원본 비율","contain"],["16:9 미리보기","cover"]]){
