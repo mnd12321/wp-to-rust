@@ -143,7 +143,7 @@ function Editor({post}){
     <a href="/desk" className="back" aria-label="글 목록" onClick={async ev=>{
      if(!dirty&&!busy)return;ev.preventDefault();if(!busy&&await request("save","",true)&&clean.current===version.current)location.assign("/desk")
     }}><ArrowLeft/><span>글 목록</span></a>
-    <span className="bar"/><strong>{saved?"글 편집":"새 글 쓰기"}</strong><DevLabel/><span className="stretch"/>
+    <span className="bar"/><h1>{saved?"글 편집":"새 글 쓰기"}</h1><DevLabel/><span className="stretch"/>
     <span className={"save-status"+(error?" bad":"")} role="status">{busy?<><LoaderCircle className="spin"/>저장 중</>:error?<><CloudOff/>저장 확인 필요</>:dirty?"저장 전":saved?<><CloudCheck/>저장됨</>:null}</span>
     <button className="btn plain" onClick={()=>request()} disabled={busy}>임시 저장</button>
     <button className="btn light" onClick={preview} disabled={busy}><Eye/>미리보기</button>

@@ -100,7 +100,7 @@ export function Settings({doc,post,patch,photo,openMedia,history,commit,close,bu
      {post?.id&&<button className="link" onClick={history} disabled={busy}><History/>수정 이력 {post.version}개</button>}
     </section>
     <section>
-     <h3>대표 이미지</h3>
+     <h2>대표 이미지</h2>
      {photo?<><button className="cover" onClick={openMedia} title="대표 이미지 교체"><img src={photo.thumb} alt={photo.alt||"대표 이미지"}/></button><div className="inline"><button className="link" onClick={openMedia}>교체</button><button className="link danger" onClick={()=>patch({featured:null})}>제거</button><span className="stretch"/><small>{photo.width} × {photo.height}</small></div></>:<button className="set-cover" onClick={openMedia}><ImagePlus/>대표 이미지 설정</button>}
     </section>
     <section>
@@ -113,7 +113,7 @@ export function Settings({doc,post,patch,photo,openMedia,history,commit,close,bu
     </section>
     {post?.id&&<section>{live&&<button className="link" onClick={()=>commit("unpublish")} disabled={busy}>비공개로 전환</button>}<button className="link danger" disabled={busy} onClick={()=>commit("trash")}><Trash2/>휴지통으로 이동</button></section>}
    </>:<section>
-     <h3>검색 결과 미리보기</h3>
+     <h2>검색 결과 미리보기</h2>
      <SearchPreview doc={doc}/>
      <Field label="SEO 제목" multi rows={2} maxLength={300} value={doc.seoTitle} update={seoTitle=>patch({seoTitle})} placeholder="기본값은 글 제목" help={doc.seoTitle.length+"자"}/>
      <Field label="검색 설명" multi rows={5} maxLength={1000} value={doc.seoDescription} update={seoDescription=>patch({seoDescription})} help={doc.seoDescription.length+"자"}/>

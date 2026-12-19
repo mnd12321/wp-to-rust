@@ -96,8 +96,8 @@ body *{box-sizing:border-box}
 #editor .spin{animation:rotate 1.25s linear infinite}
 @keyframes rotate{to{transform:rotate(360deg)}}
 .field{display:flex;flex-direction:column;gap:7px;min-width:0}
-.field>span,.metadata h3,#editor .settings-pane h3{font-size:13px;font-weight:650;color:#293a50}
-.field small,.media-detail small,.muted,.compare small,.media-side small,.inline small{font-size:12px;color:#65768d;overflow-wrap:anywhere}
+.field>span,.metadata h3,#editor .settings-pane h2{font-size:13px;font-weight:650;color:#293a50}
+.field small,.media-detail small,.muted,.compare small,.media-side small,.inline small{font-size:12px;color:#596b82;overflow-wrap:anywhere}
 #editor .field>:is(input,select,textarea){width:100%;font-size:13.5px;min-height:37px;padding-block:7px}
 #editor .inline{justify-content:flex-start;gap:13px}
 #editor .right{justify-content:flex-end;gap:10px}

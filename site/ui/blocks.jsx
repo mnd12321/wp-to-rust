@@ -69,7 +69,7 @@ function TextEditor({name,attributes,setAttributes,clientId,isSelected}){
     const v=readCursor(current);
     if(!v)return;
     e.stopPropagation();e.preventDefault();
-    const left=html(slice(v,0,v.start)),right=html(slice(v,v.end));
+    const left=html(slice(v,0,v.start)),right=html(slice(v,v.end,v.text.length));
     const next=wpBlock({kind:"paragraph",html:right});
     registry.batch(()=>{
       setAttributes({html:left});
@@ -139,16 +139,17 @@ function Inner({undo,redo,canUndo,canRedo,refActions}){
     if(!items.length)return;
     const next=items.map(wpBlock),at=block?select.getBlockIndex(block.clientId):-1;
     const isText=block&&textual.includes(types[block.name]);
-    if(isText&&cursor&&cursor.start>0&&cursor.start<cursor.text.length){
-      const left=html(slice(cursor,0,cursor.start));
-      const right=html(slice(cursor,cursor.end));
+    // Media goes after a selection. Gutenberg's slice defaults to the selection end.
+    if(isText&&cursor&&cursor.end>0&&cursor.end<cursor.text.length){
+      const left=html(slice(cursor,0,cursor.end));
+      const right=html(slice(cursor,cursor.end,cursor.text.length));
       registry.batch(()=>{
         dispatch.updateBlockAttributes(block.clientId,{html:left});
         dispatch.insertBlocks([...next,wpBlock({kind:"paragraph",html:right})],at+1);
       })
     }else if(block?.name==="core/paragraph"&&!block.attributes.html){
       dispatch.replaceBlocks([block.clientId],next)
-    }else dispatch.insertBlocks(next,at<0?select.getBlockCount():cursor?.start===0?at:at+1);
+    }else dispatch.insertBlocks(next,at<0?select.getBlockCount():cursor?.end===0?at:at+1);
     if(items[0].kind!=="image")moveCaret(next[0].clientId);
  };
  const media=(files=[])=>{

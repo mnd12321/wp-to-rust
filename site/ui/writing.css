@@ -3,7 +3,7 @@
 .edit-nav{background:white;border-bottom:1px solid var(--line);flex:none;min-height:67px;padding:10px 26px;gap:11px}
 .edit-nav .back{gap:8px;color:var(--sub);font-weight:580}
 #editor .back:hover{color:var(--blue)}.edit-nav .bar{height:20px;width:1px;background:var(--line);margin:0 7px}
-.edit-nav>strong{font-size:16px;letter-spacing:-.045em}
+.edit-nav>h1{font-size:16px;letter-spacing:-.045em}
 .edit-nav .dev{margin-left:8px}
 .save-status{color:#62768d;gap:5px;font-size:12px;white-space:nowrap;font-weight:500}
 #editor .save-status svg{height:17px;width:17px}
@@ -29,7 +29,7 @@
 #editor .writing-sheet .writing:hover::before,#editor .writing-sheet .writing.is-selected::before{content:"";position:absolute;top:6px;bottom:6px;width:2px;left:-18px;background:#e0e7ee;border-radius:2px}
 #editor .writing-sheet .writing.is-selected::before{background:var(--blue)}
 #editor .writing-sheet .rich-text{min-height:1.8em;outline:none;line-height:1.85;box-shadow:none;white-space:pre-wrap}
-#editor .writing-sheet .rich-text[data-rich-text-placeholder]::after{color:#8b99ac;font-weight:400}
+#editor .writing-sheet .rich-text [data-rich-text-placeholder]::after{content:attr(data-rich-text-placeholder);color:#64748a;font-weight:400;pointer-events:none}
 #editor .writing-sheet .rich-text a{color:#155eb8;text-decoration:underline}
 #editor .writing-sheet .kind-heading{margin-top:26px}
 #editor .writing-sheet :is(h2,h3,h4).rich-text{font-weight:770;font-size:26px;letter-spacing:-.044em;line-height:1.5}
@@ -127,7 +127,8 @@
  .frame{width:calc(100% - 32px)}
  .nav .frame{height:60px;gap:12px}
  .identity{gap:7px}.identity svg{width:26px;height:26px}.identity strong{font-size:19px}
- .identity span,#editor .nav nav svg,#editor .site-link svg,.edit-nav .save-status,.edit-nav .bar,.edit-nav .back span,.edit-nav>strong{display:none}
+ .identity span,#editor .nav nav svg,#editor .site-link svg,.edit-nav .save-status,.edit-nav .bar,.edit-nav .back span{display:none}
+ .edit-nav>h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
  #editor .nav nav a{padding:0 6px;font-size:14px}
  #editor .site-link{font-size:12px}
  .page-title{margin:27px 0 18px}.page-title h1{font-size:25px}
