@@ -34,6 +34,7 @@ def main(port):
         issues[item["article"]].append({k: v for k, v in item.items() if k not in ("article", "token")})
     articles = {p["id"]: p for p in posts() if p["hold"] or p["searchReview"]}
     found = set()
+    recorded = recovered = external = 0
     for status in ["pending", "checked"]:
         page = 1
         n = 0
@@ -61,6 +62,12 @@ def main(port):
                 assert row["issues"] == [
                     dict(d, retained=True) for d in sorted(issues[ident], key=lambda i: i["number"])
                 ]
+                for group in row["photos"].values():
+                    for info in group:
+                        assert info["width"] > 0 and info["height"] > 0
+                        recorded += 1
+                        recovered += int(info["recovered"])
+                        external += int(bool(info["observed"]))
                 if row["search"]:
                     for suffix in ["", "?amp=1"]:
                         fields = Search(get(row["path"] + suffix, port=port)[0]).snippet
@@ -72,6 +79,7 @@ def main(port):
             page += 1
         print(n, status, "read back in", round(monotonic() - started), "s")
     assert found == set(articles)
+    assert (recorded, recovered, external) == (119, 2, 108)
     print(
         len(found),
         "published revisions, review causes, image addresses, search/OG pairs and block numbers match",

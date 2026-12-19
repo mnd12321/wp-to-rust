@@ -1,0 +1,146 @@
+"""Compare the private VM's fully assembled release to the frozen archive.
+Pipe directly into the local AMP validator. No public listener and no vendor calls.
+"""
+
+import gzip
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+from pathlib import Path
+from time import monotonic
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
+
+from channels import extract
+from verify_public import BASE, Target, inspect, posts, snapshot
+
+ATTRIBUTION = re.compile(r"""gtag\('event','view_post',\{'author_name':(".*?")\}\);""")
+
+
+def verify_tags(html, amp, byline, c):
+    for needle in ('href="/desk', 'class="private"', "127.0.0.1", "localhost", "noindex,nofollow"):
+        assert needle not in html
+    assert html.count('name="robots"') == 1
+    for source in ("google", "naver"):
+        keys = c[source] if source == "google" else [c[source]]
+        assert (
+            re.findall(r'<meta name="' + source + r'-site-verification" content="([^"]+)">', html)
+            == keys
+        )
+    ad = f'data-ad-client="{c["client"]}" data-ad-slot="{c["slot"]}"'
+    assert html.count(ad) == html.count("data-ad-client=") == html.count("data-ad-slot=") == 1
+    if amp:
+        assert html.count("<amp-ad ") == 1 and html.count("<amp-embed ") == 1
+        assert html.count('type="adsense" ' + ad) == 1
+        assert html.count('type="taboola" data-publisher="' + c["publisher"] + '"') == 1
+        assert 'data-placement="Below Article Thumbnails AMP"' in html
+        assert '</p><div class="amp-slot">' in html
+        assert not any(
+            s in html
+            for s in [
+                "<amp-analytics",
+                c["analytics"],
+                c["container"],
+                "googletagmanager.com",
+                "cdn.taboola.com/",
+                "adsbygoogle.js",
+            ]
+        )
+    else:
+        assert html.count(c["container"]) == html.count(c["analytics"]) == 2
+        assert not re.search(r"gtag\('event','page_view'", html)
+        [name] = ATTRIBUTION.findall(html)
+        assert json.loads(name) == byline
+        for needle in [
+            "gtag('config'",
+            "gtag('event','view_post'",
+            "gtag('config','" + c["analytics"] + "')",
+            "googletagmanager.com/gtag/js?id=" + c["analytics"],
+            "googletagmanager.com/gtm.js?id=" + c["container"],
+            "googletagmanager.com/ns.html?id=" + c["container"],
+            "adsbygoogle.js?client=" + c["client"],
+            '</p><div class="ad-slot"><ins class="adsbygoogle"',
+            'id="taboola-below-article-thumbnails"',
+            "cdn.taboola.com/libtrc/" + c["publisher"] + "/loader.js",
+            "cdn.taboola.com/webpush/publishers/" + c["push"] + "/taboola-push-sdk.js",
+            "placement:'Below Article Thumbnails'",
+            "window._taboola.push({flush:true})",
+        ]:
+            assert html.count(needle) == 1
+
+
+def main():
+    if not __debug__ or not stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode):
+        raise SystemExit("Run without -O, piped to the local AMP validator")
+    target = Target("vultr")
+    settings = extract()
+    assert json.loads(target.sql("SELECT profile FROM channel_config WHERE singleton")) == settings
+    truth = snapshot()
+    frozen = {}
+    for p in posts():
+        p.pop("source", None)
+        p["doc"]["blocks"] = [b for b in p["doc"]["blocks"] if b["kind"] == "image"]
+        frozen[p["id"]] = p
+    assert len(frozen) == 10389
+    cmd = target.command(
+        [
+            "bash",
+            "-ec",
+            "set -o pipefail; site/ops/compose.sh exec -T site /app/server --release-archive | gzip -1",
+        ]
+    )
+    start = monotonic()
+    count = images = 0
+    with subprocess.Popen(
+        cmd, cwd=BASE, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+    ) as child:
+        try:
+            with gzip.GzipFile(fileobj=child.stdout) as stream:
+                for raw in stream:
+                    row = json.loads(raw)
+                    ident = row["id"]
+                    assert row["live"] == 1
+                    post = frozen.pop(ident)
+                    checks = []
+                    try:
+                        for amp in (False, True):
+                            html = row["amp" if amp else "html"]
+                            checks.append(inspect(post, amp, html, truth, release=True))
+                            verify_tags(html, amp, post["doc"]["author"].strip(), settings)
+                        assert checks[0] == checks[1]
+                    except Exception as exc:
+                        raise RuntimeError(
+                            f"Release comparison failed for post {ident}, AMP {amp}"
+                        ) from exc
+                    count += 1
+                    images += checks[0][1]
+                    print(json.dumps({"id": ident, "html": row["amp"]}, ensure_ascii=False))
+                    if count % 1000 == 0:
+                        print(
+                            "Matched",
+                            count,
+                            "pairs",
+                            round(monotonic() - start),
+                            "s",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+            assert child.wait(timeout=20) == 0
+        finally:
+            if child.poll() is None:
+                child.kill()
+    assert not frozen and count == 10389
+    print(
+        count * 2,
+        "complete release documents with metadata, publisher tags, ad slots and",
+        images,
+        "inline images per format OK",
+        file=sys.stderr,
+    )
+
+
+if __name__ == "__main__":
+    main()

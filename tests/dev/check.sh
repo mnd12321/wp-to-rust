@@ -81,5 +81,6 @@ python3 tests/dev/discussion_check.py
 if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/discussion.mjs;fi
 python3 tests/dev/review_check.py
 if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/inspection.mjs;fi
+python3 tests/dev/figures_check.py
 python3 tests/dev/staff_check.py
 if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/staff.mjs;fi

@@ -30,6 +30,18 @@ async fn main() {
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
+    if let Some(mode @ ("--figure-proof" | "--release-archive")) =
+        std::env::args().nth(1).as_deref()
+    {
+        if econmingle::archive_proof(&pool, mode == "--figure-proof")
+            .await
+            .is_err()
+        {
+            eprintln!("release archive unavailable");
+            std::process::exit(2)
+        }
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--release-proof") {
         match econmingle::release_proof(&pool).await {
             Ok(proof) => println!("{proof}"),

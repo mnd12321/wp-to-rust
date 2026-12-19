@@ -6,7 +6,9 @@ const path=(name)=>fileURLToPath(new URL("../../.local/dev/"+name,import.meta.ur
 const release=process.argv.includes("--release");
 const combined=process.argv.includes("--combined");
 const live=process.argv.includes("--private-http");
-const output="archive/amp"+(live?"-http":release?"-release":"")+(combined?"-combined":"")+".json";
+const server=process.argv.includes("--server");
+if(server && (!release||!combined||live))throw Error("Expected a combined server release");
+const output="archive/amp"+(server?"-server":live?"-http":release?"-release":"")+(combined?"-combined":"")+".json";
 const checker=await validator.getInstance(path("ampvalidator.js"));
 let passed=0,failed=0;
 const reasons=new Map(),unknown=new Set(),ids=new Set();

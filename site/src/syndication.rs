@@ -1,7 +1,7 @@
 use crate::{
     Result,
     domain::{escape as e, section, time_kst},
-    render::{self, ORIGIN, Photo, Photos, Story, body, description, iso, main_image},
+    render::{self, ORIGIN, Photo, Photos, Story, description, iso, main_image},
 };
 use axum::{
     http::header::{CONTENT_TYPE, ETAG},
@@ -136,6 +136,7 @@ pub async fn documents(
         .map(render::unpack)
         .collect::<Result<Vec<_>>>()?;
     let pics = render::photos(db, &stories).await?;
+    let figures = crate::figures::load(db, &stories).await?;
     let atom = mode == "atom";
     let partner = mode == "csfeed";
     let gallery_feed = mode == "mdfeed";
@@ -175,7 +176,8 @@ pub async fn documents(
         let title = e(&headline(&s.doc.title));
         let author = e(&s.doc.author);
         let link = format!("{ORIGIN}{}", e(&s.path));
-        let mut content = body(&s.doc, &pics, false, true);
+        let mut content =
+            render::story_body(&s.doc, &pics, false, true, None, None, Some(&figures));
         if partner {
             content.push_str(&related(s, &stories));
         }

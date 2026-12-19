@@ -21,6 +21,7 @@
 - `tests/archive/check.sh --heads --combined | python3 tests/archive/search.py --combined`로 기본·증분 기사 두 형식의 메타 정보와 저장된 비교 자료를 검사한다.
 - `tests/archive/check.sh --release-amp --combined | node tests/amp/archive.mjs --release --combined`는 저장된 매체 설정으로 발행 후보 AMP를 검사한다. 단독 실행해 HTML을 출력하거나 외부에 보내지 않는다.
 - `python3 tests/archive/verify_public.py 4280 | node tests/amp/archive.mjs --combined --private-http`는 영상·댓글까지 등록한 터널에서 두 형식과 본문 사진·기자·검색 정보를 비교한다. `set -o pipefail`로 양쪽 실패를 확인한다. `python3 tests/archive/verify_routes.py --combined --port 4280`은 숫자형 기존 글 주소와 AMP 이동을 확인한다.
+- `python3 tests/archive/verify_release.py | node tests/amp/archive.mjs --combined --release --server`는 [사진·레이아웃](review.md)까지 반영한 신규 서버에서 공개 후보를 생성하고 각 기사의 제목·대표 사진·검색 정보·매체 식별자·광고 횟수·AMP 유효성을 검사한다. 외부 요청 없이 로컬 검증기로만 전달한다. 위 명령과 함께 `set -o pipefail`을 사용한다.
 - 4281 임시 이관 시험에서 영상 실물이 없으면 `verify_public.py 4281 --without-video`를 쓴다. 이 결과는 영상 검증에서 제외한다.
 
 검수 표식은 자동 승인하지 않는다. 편집자 검수와 실제 운영 직전의 최종 변경분 대조는 별도 절차다.

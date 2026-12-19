@@ -20,6 +20,7 @@ static FORMAT: LazyLock<String> = LazyLock::new(|| {
             include_str!("search.rs"),
             include_str!("pages.rs"),
             include_str!("video.rs"),
+            include_str!("figures.rs"),
             include_str!("news.css"),
             include_str!("amp.html")
         )
@@ -27,9 +28,13 @@ static FORMAT: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-const ROWS: &str = r#"SELECT c.id,c.live,c.head,c.title,c.author,c.path,c.doc,c.ready,c.issues,c.search_review,
+const ROWS: &str = r#"SELECT c.id,c.live,c.head,c.title,c.author,c.path,c.doc,c.ready AND NOT EXISTS(
+    SELECT FROM wp_review_issues i WHERE i.article_id=c.id AND i.reason<>'id-conflict' AND
+    CASE WHEN i.reason IN ('video','embed') THEN NOT EXISTS(SELECT FROM wp_videos v WHERE (v.article_id,v.token)=(i.article_id,i.token))
+    ELSE NOT EXISTS(SELECT FROM wp_figure_blocks f WHERE (f.article_id,f.token)=(i.article_id,i.token)) END) AS ready,c.issues,c.search_review,
  c.content_review,c.inputs,coalesce(x.serial,0) AS serial,x.evidence AS prior,
- coalesce(x.checked,false) AS checked,x.choices,x.at
+ coalesce(x.checked,false) AS checked,x.choices,x.at,
+ coalesce((SELECT jsonb_object_agg(f.ordinal,f.parts) FROM wp_figure_blocks f WHERE f.article_id=c.id),'{}') AS figures
  FROM review_candidates c LEFT JOIN LATERAL (
  SELECT serial,evidence,checked,choices,at FROM review_actions WHERE article_id=c.id
  ORDER BY serial DESC LIMIT 1
@@ -38,7 +43,8 @@ const ROWS: &str = r#"SELECT c.id,c.live,c.head,c.title,c.author,c.path,c.doc,c.
 
 fn signature(row: &Row) -> (String, bool) {
     let inputs: &str = row.get("inputs");
-    let proof = crate::store::digest(format!("{}\n{inputs}", *FORMAT).as_bytes());
+    let figures: Value = row.get("figures");
+    let proof = crate::store::digest(format!("{}\n{inputs}\n{figures}", *FORMAT).as_bytes());
     let checked = row.get::<_, bool>("ready")
         && row.get::<_, bool>("checked")
         && row.get::<_, Option<&str>>("prior") == Some(proof.as_str());
@@ -113,10 +119,29 @@ pub async fn queue(
             None
         };
         let prior = row.get::<_, Option<&str>>("prior");
+        let figures: Value = row.get("figures");
+        let mut photos = json!({});
+        if let Some(entries) = figures.as_object() {
+            for (number, group) in entries {
+                let metadata: Vec<_> = group
+                    .as_array()
+                    .ok_or_else(Fault::conflict)?
+                    .iter()
+                    .filter(|p| p["type"] == "photo")
+                    .map(|p| {
+                        json!({"width":p["width"],"height":p["height"],"observed":p["observed"],
+                        "recovered":p["key"]!=p["target"]})
+                    })
+                    .collect();
+                if !metadata.is_empty() {
+                    photos[number] = metadata.into()
+                }
+            }
+        }
         items.push(json!({"id":id,"title":title,"author":author,"path":row.get::<_,Option<&str>>("path"),
             "live":row.get::<_,Option<i32>>("live"),"head":row.get::<_,i32>("head"),"checked":checked,
             "ready":row.get::<_,bool>("ready"),"search":search,"content":content,"description":description,
-            "issues":row.get::<_,Value>("issues"),"serial":row.get::<_,i32>("serial"),"evidence":evidence,
+            "issues":row.get::<_,Value>("issues"),"photos":photos,"serial":row.get::<_,i32>("serial"),"evidence":evidence,
             "stale":prior.is_some_and(|previous|previous!=evidence),
             "choices":if checked {row.get::<_,Vec<String>>("choices")}else{vec![]},
             "lastActionAt":row.get::<_,Option<chrono::DateTime<chrono::Utc>>>("at")

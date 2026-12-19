@@ -136,6 +136,7 @@ pub async fn get(
         let normal=db.query_opt(
   "WITH matched AS (
       SELECT object_key,mime,0 AS priority,NULL::bigint AS asset FROM wp_image_routes WHERE path_hash=$2
+      UNION ALL SELECT r.object_key,r.mime,0,NULL::bigint FROM wp_recovered f JOIN wp_image_routes r ON r.path_hash=f.target_hash WHERE f.path_hash=$2
       UNION ALL SELECT object_key,'video/mp4',0,NULL::bigint FROM video_files WHERE path=ANY($1)
       UNION ALL SELECT digest||'-full',mime,array_position($1::text[],path),id FROM media
         WHERE NOT wp_source AND path=ANY($1)

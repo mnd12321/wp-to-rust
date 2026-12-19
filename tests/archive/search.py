@@ -70,7 +70,7 @@ def samples():
         yield tags["canonical"], tags
 
 
-def verify(post, row, amp, old, prior, *, parsed=None, videos=0):
+def verify(post, row, amp, old, prior, *, parsed=None, videos=0, release=False):
     assert row["id"] == post["id"] and row["amp"] is amp
     doc = post["doc"]
     head = parsed or Head(row["html"])
@@ -78,7 +78,11 @@ def verify(post, row, amp, old, prior, *, parsed=None, videos=0):
     url = ORIGIN + post["path"]
     assert tags["canonical"] == tags["og:url"] == url
     assert tags.get("amphtml") == (None if amp else url + "?amp=1")
-    assert tags["robots"] == "noindex,nofollow"
+    assert tags["robots"] == (
+        "follow, index, max-snippet:-1, max-video-preview:-1, max-image-preview:large"
+        if release
+        else "noindex,nofollow"
+    )
     title = doc["seoTitle"].strip() or doc["title"].strip()
     assert title == tags["title"] == tags["og:title"] == tags["twitter:title"]
     description = tags["description"]

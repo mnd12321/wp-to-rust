@@ -31,6 +31,7 @@ pub struct Profile {
 pub struct Context {
     pub discussion: Option<crate::discussion::Discussion>,
     pub clips: crate::video::Clips,
+    pub figures: crate::figures::Figures,
     pub info: bool,
     pub profile: Option<Profile>,
     pub others: Vec<Story>,

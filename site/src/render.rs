@@ -199,15 +199,16 @@ pub(crate) fn card_image(f: &Photo, kind: &str, amp: bool, priority: bool) -> St
     )
 }
 pub fn body(d: &Document, photos: &Photos, amp: bool, absolute: bool) -> String {
-    story_body(d, photos, amp, absolute, None, None)
+    story_body(d, photos, amp, absolute, None, None, None)
 }
-fn story_body(
+pub(crate) fn story_body(
     d: &Document,
     photos: &Photos,
     amp: bool,
     absolute: bool,
     mut slot: Option<&Channels>,
     clips: Option<&crate::video::Clips>,
+    figures: Option<&crate::figures::Figures>,
 ) -> String {
     let release = slot.is_some();
     let mut html = String::new();
@@ -217,6 +218,12 @@ fn story_body(
             && let Some(clip) = b.source_key.as_ref().and_then(|k| clips?.get(k))
         {
             html.push_str(&clip.figure(amp, release));
+            continue;
+        }
+        if b.kind == "legacy"
+            && let Some(figure) = b.source_key.as_ref().and_then(|key| figures?.get(key))
+        {
+            html.push_str(&figure.html(amp, release, absolute));
             continue;
         }
         let mut inline = if b.kind == "legacy" {
@@ -344,6 +351,7 @@ pub(crate) fn connected(
         false,
         channels,
         Some(&context.clips),
+        Some(&context.figures),
     );
     let recommendations = channels.map(|c| c.below_article(amp)).unwrap_or_default();
     let related = edition::related(

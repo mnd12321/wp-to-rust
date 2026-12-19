@@ -45,9 +45,11 @@ def fetch(client, path):
     return data.decode()
 
 
-def inspect(post, amp, body, expected):
+def inspect(post, amp, body, expected, *, release=False):
     assert ("<html amp" in body) == amp
-    assert not RETIRED.search(body) and not FORBIDDEN.search(body)
+    assert not RETIRED.search(body)
+    if not release:
+        assert not FORBIDDEN.search(body)
     assert body.count('rel="canonical"') == 1
     assert body.count('rel="amphtml"') == int(not amp)
     doc = post["doc"]
@@ -59,6 +61,7 @@ def inspect(post, amp, body, expected):
         expected["pages"],
         expected["prior"],
         parsed=head,
+        release=release,
         videos=int(ORIGIN + post["path"] in expected["video"]),
     )
     article = head.values[0]
@@ -81,6 +84,24 @@ def inspect(post, amp, body, expected):
     return result, len(images)
 
 
+def snapshot(without_video=False):
+    expected = {
+        "pages": dict(samples()),
+        "prior": json.loads((PRIOR / "fallback-heads.json").read_text()),
+        "authors": {p["byline"]: p["path"] for p in combined_directory() if p["kind"] == "author"},
+        "counts": {
+            p["article"]: p["total"] for p in read_lines(ARCHIVE / "confirmed-discussions.jsonl.gz")
+        },
+        "video": set()
+        if without_video
+        else {item.findtext("{*}loc") for item in XML.parse(ROOT / "http/video-sitemap.xml").getroot()},
+        "photos": {k: (m["path"], m["width"], m["height"]) for k, m in media_rows().items()},
+    }
+    assert len(expected["authors"]) == 11 and len(expected["counts"]) == 10389
+    assert len(expected["video"]) == (0 if without_video else 3)
+    return expected
+
+
 def main():
     if not __debug__:
         raise SystemExit("Run without -O")
@@ -94,20 +115,7 @@ def main():
     args = cli.parse_args()
     assert not args.without_video or args.port == 4281
     Target("disposable" if args.port == 4281 else "vultr")
-    expected = {
-        "pages": dict(samples()),
-        "prior": json.loads((PRIOR / "fallback-heads.json").read_text()),
-        "authors": {p["byline"]: p["path"] for p in combined_directory() if p["kind"] == "author"},
-        "counts": {
-            p["article"]: p["total"] for p in read_lines(ARCHIVE / "confirmed-discussions.jsonl.gz")
-        },
-        "video": set()
-        if args.without_video
-        else {item.findtext("{*}loc") for item in XML.parse(ROOT / "http/video-sitemap.xml").getroot()},
-        "photos": {k: (m["path"], m["width"], m["height"]) for k, m in media_rows().items()},
-    }
-    assert len(expected["authors"]) == 11 and len(expected["counts"]) == 10389
-    assert len(expected["video"]) == (0 if args.without_video else 3)
+    expected = snapshot(args.without_video)
     sessions = local()
     clients = []
 

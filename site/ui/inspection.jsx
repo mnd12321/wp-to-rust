@@ -48,7 +48,10 @@ function Detail({row,close,refresh}){
     {row.issues.map((issue,i)=><fieldset key={issue.number}>
       <legend>원본 {issue.number}번째 블록 · {names[issue.reason]}</legend>
       {issue.reason==="external"&&<p>외부 서버를 불러오지 않습니다. 원래 주소와 본문 표시를 확인하세요.</p>}
-      {issue.reason==="known-404"&&<p>기존 사이트에서도 열리지 않았던 이미지입니다.</p>}
+      {issue.reason==="known-404"&&<p>기존 사이트에서는 열리지 않았던 이미지입니다.</p>}
+      {(row.photos?.[issue.number]||[]).map((photo,j)=><p key={j} className="proof-size">
+       {photo.observed?new Date(photo.observed).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})+" 외부 응답 확인":photo.recovered?"같은 첨부의 축소본으로 주소 복구":"파일 확인"} · {photo.width} × {photo.height}px
+      </p>)}
       {issue.actual&&<p>기존 사진 번호 {issue.stated} · 주소와 일치하는 사진 번호 {issue.actual}</p>}
       {issue.url&&<p className="proof-address" dir="ltr">{issue.url}</p>}
       {row.checked?<strong>{options[choices[i]]}</strong>:issue.retained?

@@ -3,7 +3,7 @@
 ## 세 가지 검사
 
 1. `python3 tools/transfer/channels.py`로 저장해 둔 일반 기사·AMP·홈·목록·안내의 공개 식별자와 판매자 파일 두 사본을 대조한다. 원본 스크립트는 실행하거나 저장하지 않는다. 검증 뒤 `--target disposable` 또는 `--target vultr`로 등록한다. 같은 값은 재실행 가능하고 다른 값은 중단한다.
-2. 개발 HTTP는 항상 `noindex`와 크롤링 차단을 유지한다. `/ads.txt`와 `/ads`는 동일한 판매자 파일을 제공한다. 분석·광고·푸시 스크립트는 실행하지 않는다. 공개 후보는 `--release-proof` 프로세스 안에서만 생성한다. 출력에는 실제 매체 설정이 들어 있으므로 터미널·로그·Git에 남기지 않는다.
+2. 개발 HTTP는 항상 `noindex`와 크롤링 차단을 유지한다. `/ads.txt`와 `/ads`는 동일한 판매자 파일을 제공한다. 분석·광고·푸시 스크립트는 실행하지 않는다. 공개 후보는 `--release-proof`, `--figure-proof` 또는 `--release-archive` 검사 프로세스 안에서만 생성한다. 출력에는 실제 매체 설정이 들어 있으므로 터미널·로그·Git에 남기지 않는다.
 3. `python3 tests/archive/verify_channels.py vultr`로 비공개 터널과 프로세스 출력을 검사한다. Chrome은 모든 외부 요청에 모의 응답을 반환한다. `tests/archive/check.sh --release-amp | node tests/amp/archive.mjs --release`로 전체 기사 일반·AMP 출력과 AMP 규칙을 확인한다. 저장된 기준 자료가 필요하다.
 
 ## 공개 시 확인할 항목

@@ -9,6 +9,8 @@
 
 ## 소유자 시험
 
-전체 기사 이관 뒤 `python3 tools/transfer/review.py --target vultr`를 두 차례 실행한다. 추가 건수가 두 번째에 0이어야 한다. 검수 사유는 최초 판의 블록과 일치해야 하며 원문을 수정해서 맞추지 않는다.
+전체 기사·영상을 이관한 뒤 `python3 tools/transfer/review.py --target vultr`, `python3 tools/transfer/figures.py --target vultr` 순서로 각각 두 차례 실행한다. 추가 건수가 두 번째에 0이어야 한다. 검수 사유는 최초 판의 블록과 일치해야 하며 원문을 수정해서 맞추지 않는다.
+
+`python3 tests/archive/verify_figures.py vultr`로 사진 주소·크기·캡션과 복원 경로를 확인한다. 외부 사진은 저장된 측정 결과만 쓴다.
 
 `python3 tests/archive/verify_review.py 4280`으로 검수 표시·대상·원본 번호와 검색 설명을 읽기 전용으로 비교한다. 실제 검수 완료는 편집 담당자의 판단이다. `ECON_TEST_BROWSER=1 tests/dev/check.sh`의 가상 자료로만 권한과 동시 처리, 완료·취소를 시험한다.

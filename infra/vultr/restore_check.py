@@ -63,6 +63,8 @@ OPTIONAL = (
     "wp_static_responses",
     "wp_review_issues",
     "review_actions",
+    "wp_figure_blocks",
+    "wp_recovered",
 )
 
 

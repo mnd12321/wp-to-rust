@@ -1,11 +1,12 @@
 mod channels;
 pub use channels::Channels;
 pub mod db;
-pub use pages::release_proof;
+pub use pages::{archive_proof, release_proof};
 mod discussion;
 pub mod domain;
 mod download;
 mod edition;
+mod figures;
 mod files;
 mod info;
 pub mod media;

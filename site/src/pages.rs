@@ -102,6 +102,7 @@ async fn story(
     let mut context = Context {
         discussion: Some(crate::discussion::load(db, s.id, comment_page, None).await?),
         clips: crate::video::load(db, &s).await?,
+        figures: crate::figures::load(db, std::slice::from_ref(&s)).await?,
         info: crate::info::ready(db).await?,
         profile: db
             .query_opt(
@@ -489,6 +490,7 @@ async fn read(s: Site, uri: Uri, actor: Option<crate::staff::Actor>) -> Result<R
         let photos = render::photos(&db, std::slice::from_ref(&item)).await?;
         let context = Context {
             clips: crate::video::load(&db, &item).await?,
+            figures: crate::figures::load(&db, std::slice::from_ref(&item)).await?,
             ..Default::default()
         };
         return Ok(
@@ -644,4 +646,43 @@ pub async fn release_proof(pool: &deadpool_postgres::Pool) -> Result<serde_json:
         }
     }
     Ok(result)
+}
+
+// Offline proof only, deliberately unreachable over HTTP. Stream one public
+// revision at a time to the workstation validator without saving HTML to disk.
+pub async fn archive_proof(pool: &deadpool_postgres::Pool, figures_only: bool) -> Result<()> {
+    use std::io::{IsTerminal, Write};
+    if std::io::stdout().is_terminal() {
+        return Err("검사기로만 전달할 수 있습니다.".into());
+    }
+    let db = pool.get().await?;
+    db.batch_execute("SET default_transaction_read_only=on")
+        .await?;
+    let cfg = Channels::load(&db).await?;
+    let ids = db
+        .query(
+            "SELECT id,live FROM articles WHERE live IS NOT NULL AND NOT in_trash
+        AND (NOT $1::bool OR id IN (SELECT article_id FROM wp_figure_blocks)) ORDER BY id",
+            &[&figures_only],
+        )
+        .await?;
+    let mut dest = std::io::BufWriter::new(std::io::stdout().lock());
+    for key in ids {
+        let id: i64 = key.get(0);
+        let rev: i32 = key.get(1);
+        let row = db
+            .query_opt(
+                "SELECT * FROM published WHERE id=$1 AND live=$2",
+                &[&id, &rev],
+            )
+            .await?
+            .ok_or_else(Fault::conflict)?;
+        let html = as_html(story(&db, row.clone(), None, false, Some(&cfg)).await?).await?;
+        let amp = as_html(story(&db, row, None, true, Some(&cfg)).await?).await?;
+        let record = serde_json::json!({"id":id,"live":rev,"html":html,"amp":amp});
+        serde_json::to_writer(&mut dest, &record)?;
+        dest.write_all(b"\n")?;
+    }
+    dest.flush()?;
+    Ok(())
 }

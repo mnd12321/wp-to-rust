@@ -19,6 +19,10 @@ CREATE UNIQUE INDEX ON proposed(path_hash);
 CREATE INDEX ON proposed(object_key);
 ANALYZE proposed;
 DO $$BEGIN
+ IF to_regclass('public.wp_recovered') IS NOT NULL THEN
+   IF EXISTS(SELECT FROM proposed JOIN wp_recovered USING(path_hash)) THEN
+     RAISE EXCEPTION 'A recovered URL already has verified content'; END IF;
+ END IF;
  IF EXISTS (SELECT FROM proposed WHERE object_key IS NULL
    OR (right(object_key,3)='-wp' AND object_key<>sha256||'-wp')
    OR (manifest IS NOT NULL AND action NOT IN ('original','review'))) THEN
