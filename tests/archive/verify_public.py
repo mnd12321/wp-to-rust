@@ -145,6 +145,16 @@ def inspect(post, amp, body, expected, *, release=False):
 
         verify_nodes(head.values, expected["publisher"], "story")
     assert article["commentCount"] == expected["counts"][post["id"]]
+    thread = body.split('id="comments"', 1)[1].split("</section>", 1)[0]
+    visible = thread.count('<li id="comment-')
+    assert bool(visible) == bool(article["commentCount"])
+    assert visible == thread.count('itemtype="https://schema.org/Comment"')
+    assert visible == thread.count('itemprop="author" itemscope itemtype="https://schema.org/Person"')
+    assert visible == thread.count('itemprop="datePublished"') == thread.count('itemprop="text"')
+    assert (
+        article["@type"] == "NewsArticle"
+        and 'itemtype="https://schema.org/DiscussionForumPosting"' not in body
+    )
     author = doc["author"].strip()
     address = expected["authors"][author]
     assert article["author"]["@id"] == article["author"]["url"] == ORIGIN + address

@@ -100,11 +100,17 @@ def visit(port, batch):
                     "Missing or misplaced historical anchor"
                 )
                 rendered = re.findall(
-                    r'<li id="comment-\d+" class="response"><div class="response-by"><strong>(.*?)</strong><a [^>]+><time datetime="([^"]+)">.*?</time></a></div><p>(.*?)</p>',
+                    r'<li id="comment-\d+" class="response"( itemprop="comment")? itemscope itemtype="https://schema\.org/Comment">'
+                    r'<div class="response-by"><span itemprop="author" itemscope itemtype="https://schema\.org/Person">'
+                    r'<strong itemprop="name">(.*?)</strong></span><a [^>]+>'
+                    r'<time itemprop="datePublished" datetime="([^"]+)">.*?</time></a></div><p itemprop="text">(.*?)</p>',
                     section,
                     re.S,
                 )
-                for item, (author, posted, text) in zip(replies, rendered, strict=True):
+                assert section.count('itemtype="https://schema.org/Comment"') == len(ids)
+                assert "DiscussionForumPosting" not in body
+                for item, (nested, author, posted, text) in zip(replies, rendered, strict=True):
+                    assert bool(nested) == bool(item["parent"])
                     assert unescape(text) == item["content"] and unescape(author) == (
                         item["author"] if item["author"].strip() else "익명"
                     )

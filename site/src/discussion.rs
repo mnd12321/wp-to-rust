@@ -314,7 +314,14 @@ impl Discussion {
     fn lines(&self, parent: i64, amp: bool, output: &mut String) {
         for item in self.items.iter().filter(|c| c.parent == parent) {
             let id = item.id;
-            write!(output,r##"<li id="comment-{id}" class="response"><div class="response-by"><strong>{}</strong><a href="#comment-{id}"><time datetime="{}">{}</time></a></div><p>{}</p>"##,
+            // Preserve the theme's Comment microdata on the actual visible text.
+            // Replies are properties of their parent, not separate forum posts.
+            let link = if parent == 0 {
+                ""
+            } else {
+                r#" itemprop="comment""#
+            };
+            write!(output,r##"<li id="comment-{id}" class="response"{link} itemscope itemtype="https://schema.org/Comment"><div class="response-by"><span itemprop="author" itemscope itemtype="https://schema.org/Person"><strong itemprop="name">{}</strong></span><a href="#comment-{id}"><time itemprop="datePublished" datetime="{}">{}</time></a></div><p itemprop="text">{}</p>"##,
                 e(&item.author),item.posted,e(&item.date),e(&item.content)).unwrap();
             if self.accepting && !amp && item.depth < 3 {
                 write!(
@@ -420,4 +427,49 @@ pub async fn jump(State(s): State<Site>, Path(id): Path<i64>) -> Result<axum::re
     Ok(axum::response::Redirect::temporary(&format!(
         "{path}comment-page-{page}/#comment-{id}"
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_visible_replies_have_structured_text_once() {
+        let reply = |id, parent, depth| Reply {
+            id,
+            parent,
+            depth,
+            author: "<기자> & 독자".to_string(),
+            content: "제목 & 사진 <b>확인</b>".to_string(),
+            posted: "2026-01-02T12:34:56+09:00".into(),
+            date: "오후".into(),
+        };
+        let thread = Discussion {
+            total: 34,
+            accepting: true,
+            page: 2,
+            pages: 3,
+            more: false,
+            items: vec![
+                reply(1, 0, 1),
+                reply(2, 1, 2),
+                reply(3, 2, 3),
+                reply(4, 88, 2),
+            ],
+        };
+        for amp in [false, true] {
+            let mut dom = String::new();
+            thread.lines(0, amp, &mut dom);
+            for name in [
+                r#"itemtype="https://schema.org/Comment""#,
+                r#"itemprop="author" itemscope itemtype="https://schema.org/Person""#,
+                r#"itemprop="name">&lt;기자&gt; &amp; 독자"#,
+                r#"itemprop="datePublished" datetime="2026-01-02T12:34:56+09:00""#,
+                r#"itemprop="text">제목 &amp; 사진 &lt;b&gt;확인&lt;/b&gt;"#,
+            ] {
+                assert_eq!(dom.matches(name).count(), 3, "{name}");
+            }
+            assert_eq!(dom.matches(r#"itemprop="comment""#).count(), 2);
+            assert!(!dom.contains("comment-4") && !dom.contains("DiscussionForumPosting"));
+        }
+    }
 }

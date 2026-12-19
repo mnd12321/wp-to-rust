@@ -46,12 +46,21 @@
             if(document.getElementById("comment-"+row.id)) continue;
             const li=append(node,"li",null,"response");
             li.id="comment-"+row.id;
+            li.setAttribute("itemscope","");
+            li.setAttribute("itemtype","https://schema.org/Comment");
+            if(parent)li.setAttribute("itemprop","comment");
             const header=append(li,"div",null,"response-by");
-            append(header,"strong",row.author);
+            const identity=append(header,"span");
+            identity.setAttribute("itemprop","author");
+            identity.setAttribute("itemscope","");
+            identity.setAttribute("itemtype","https://schema.org/Person");
+            append(identity,"strong",row.author).setAttribute("itemprop","name");
             const a=append(header,"a");
             a.href="#"+li.id;
-            append(a,"time",row.date).dateTime=row.posted;
-            append(li,"p",row.content);
+            const time=append(a,"time",row.date);
+            time.setAttribute("itemprop","datePublished");
+            time.dateTime=row.posted;
+            append(li,"p",row.content).setAttribute("itemprop","text");
             if(form&&row.depth<3){
               const reply=append(li,"button","답글","respond");
               reply.type="button";
