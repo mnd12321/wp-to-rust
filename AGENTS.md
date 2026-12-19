@@ -11,7 +11,8 @@
 | 이관 사진·배치·설명 확인 | [검수함](docs/guide/review.md) |
 | 패스키·역할·예약 권한 | [편집실 인증](docs/guide/staff.md) |
 | 댓글·답글·검토·스팸 | [댓글 이관과 관리](docs/guide/discussion.md) |
-| 사이트맵·피드·안내·문의 | [검색과 구독](docs/guide/discovery.md) |
+| 사이트맵·피드·안내 | [검색과 구독](docs/guide/discovery.md) |
+| 문의·스팸·모의 알림 | [문의함](docs/guide/inquiries.md) |
 | 공개 검색·분석·광고·푸시 | [매체 설정](docs/guide/channels.md) |
 | 플러그인 기능·검수·전환 | [계획](docs/guide/plan.md) |
 | 소유자 전용 실사·복구·결정 이력 | 로컬에 있을 때 `docs/local-index.md` |

@@ -9,6 +9,8 @@ mod edition;
 mod figures;
 mod files;
 mod info;
+mod inquiries;
+pub use inquiries::capture_mail;
 pub mod media;
 mod pages;
 pub mod render;
@@ -129,7 +131,11 @@ fn local_request(req: &Request<Body>) -> bool {
     }
     read("origin") == format!("http://{host}")
         && (read("x-econ-editor") == "1"
-            || (read("x-econ-reader") == "1" && req.uri().path() == "/api/reader/comments"))
+            || (read("x-econ-reader") == "1"
+                && matches!(
+                    req.uri().path(),
+                    "/api/reader/comments" | "/api/reader/contact"
+                )))
 }
 async fn guard(State(site): State<Site>, req: Request, next: Next) -> Response {
     let mut res = if local_request(&req) {
@@ -238,6 +244,20 @@ pub fn app(pool: Pool) -> Router {
             }),
         )
         .route("/comments/{id}", get(discussion::jump))
+        .route(
+            "/api/reader/contact",
+            post(inquiries::receive).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route("/api/inquiries", get(inquiries::list))
+        .route(
+            "/api/inquiries/export",
+            post(inquiries::export).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/inquiries/{id}",
+            get(inquiries::detail)
+                .merge(post(inquiries::change).layer(DefaultBodyLimit::max(1024))),
+        )
         .route("/api/review", get(review::queue))
         .route(
             "/api/review/{id}",

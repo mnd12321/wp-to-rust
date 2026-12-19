@@ -156,6 +156,7 @@ pub(crate) async fn route(s: &Site, mut req: Request, next: Next) -> Result<Resp
             | "/api/session/start"
             | "/api/session/finish"
             | "/api/contact-test"
+            | "/api/reader/contact"
             | "/api/reader/comments"
     ) || !(path == "/desk"
         || ["/desk/", "/api/", "/preview/"]
@@ -198,6 +199,11 @@ pub(crate) async fn route(s: &Site, mut req: Request, next: Next) -> Result<Resp
     ) || path.starts_with("/api/comments/")
         || path.starts_with("/api/review/"))
         && !actor.moderation();
+    let restricted = restricted
+        || ((!actor.management())
+            && (path.trim_end_matches('/') == "/desk/inquiries"
+                || path == "/api/inquiries"
+                || path.starts_with("/api/inquiries/")));
     let key = actor.account.clone();
     let result = if restricted {
         denied().into_response()

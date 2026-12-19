@@ -51,15 +51,19 @@ struct Document {
 }
 
 fn form(consent: &str) -> String {
+    let policy = crate::store::digest(consent.as_bytes());
     format!(
-        r#"<form id="contact-form" action="/api/contact-test" method="post" autocomplete="off">
-    <p class="trial" id="trial">개발용 양식입니다. 예시만 입력해 주세요. 입력 내용은 저장하거나 메일로 보내지 않습니다.</p>
+        r#"<form data-policy="{policy}" id="contact-form" action="/api/contact-test" method="post" autocomplete="off">
+    <p class="trial" id="trial">개발용입니다. 실제 개인정보를 입력하지 마세요. 입력 확인은 저장되지 않습니다. 예시 접수는 example.test 주소만 사용하며 개발 문의함에 저장됩니다. 메일은 발송되지 않습니다.</p>
     <label for="writer">이름</label><input id="writer" type="text" name="name" maxlength="100" required>
     <label for="reply">이메일</label><input id="reply" type="email" name="email" maxlength="254" required>
     <label for="question">문의 내용</label><textarea id="question" name="message" rows="6" maxlength="5000" required></textarea>
     <div class="terms" id="consent-text">{}</div>
     <label class="check"><input type="checkbox" name="consent" required aria-describedby="consent-text">개인정보 수집과 이용에 동의합니다.</label>
+    <input type="text" name="website" autocomplete="off" tabindex="-1" hidden aria-label="빈칸">
     <button type="submit" aria-describedby="trial" disabled>입력 확인</button>
+    <button type="button" id="contact-example" disabled>예시 채우기</button>
+    <button type="submit" id="contact-save" aria-describedby="trial" disabled>예시 접수</button>
     <noscript>확인 기능을 사용하려면 자바스크립트를 켜 주세요.</noscript>
     <p role="status" aria-live="polite"></p></form><script defer src="/static/contact.js"></script>"#,
         e(consent)
@@ -224,14 +228,19 @@ pub async fn page(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Inquiry {
-    name: String,
-    email: String,
-    message: String,
-    consent: bool,
+    pub(crate) name: String,
+    pub(crate) email: String,
+    pub(crate) message: String,
+    pub(crate) consent: bool,
 }
 
 /// The isolated developer endpoint has no mailer or storage handle.
 pub async fn check_contact(Json(input): Json<Inquiry>) -> Result<Json<Value>> {
+    validate_contact(&input)?;
+    Ok(Json(json!({"valid": true, "saved": false, "sent": false})))
+}
+
+pub(crate) fn validate_contact(input: &Inquiry) -> Result<()> {
     let email = &input.email;
     let valid = email.is_ascii()
         && email.len() <= 254
@@ -268,5 +277,5 @@ pub async fn check_contact(Json(input): Json<Inquiry>) -> Result<Json<Value>> {
     {
         return Err("이름, 이메일, 문의 내용과 동의 항목을 확인해 주세요.".into());
     }
-    Ok(Json(json!({"valid":true,"saved":false,"sent":false})))
+    Ok(())
 }

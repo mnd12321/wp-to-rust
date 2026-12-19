@@ -118,6 +118,14 @@ try{
   }
   await editor.request("/api/review");
   await editor.request("/api/comments");
+  await admin.request("/api/inquiries");
+  for (const p of [writer,helper,editor,restricted]){
+    await p.request("/api/inquiries",403);
+    await p.request("/api/inquiries/1",403);
+    await p.request("/api/inquiries/export",403,"POST",{state:"pending",page:1});
+    await p.request("/api/inquiries/1",403,"POST",{version:1,action:"resolve"});
+  }
+  console.log("Contact contents and exports restricted to administrators OK");
   const upload=await writer.page.evaluate(async key=>{
     const canvas=document.createElement("canvas");canvas.width=256;canvas.height=123;
     const ctx=canvas.getContext("2d");ctx.fillStyle="#234585";ctx.fillRect(0,0,256,123);

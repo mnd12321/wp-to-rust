@@ -263,3 +263,6 @@ footer .legal{width:min(1160px,92%);margin:auto;border-top:1px solid var(--rule)
 .copy .article-toc .level-3{margin-left:1em}
 .copy .article-toc :is(.level-4,.level-5,.level-6){margin-left:2em}
 .copy h2[id],.copy h3[id],.copy h4[id],.copy h5[id],.copy h6[id],.copy[id]{scroll-margin-top:2em}
+#contact-form #contact-example,#contact-form button[type="submit"]:first-of-type{background:white;color:var(--blue);border:1px solid #a8bdd5}
+#contact-form button{line-height:1.4;min-height:44px;vertical-align:middle;margin:8px 4px 8px 0;padding:11px 15px}
+#contact-form [role=status]{margin-top:8px}

@@ -65,6 +65,9 @@ OPTIONAL = (
     "review_actions",
     "wp_figure_blocks",
     "wp_recovered",
+    "inquiries",
+    "inquiry_events",
+    "inquiry_mailbox",
 )
 
 

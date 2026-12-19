@@ -1,5 +1,5 @@
 import React,{useState,useEffect,useRef} from "react";
-import {X, ChevronLeft, ChevronRight, LoaderCircle, Search, Image as Photo, Newspaper, MessageSquare, ClipboardCheck, ArrowUpRight} from "lucide-react";
+import {X, ChevronLeft, ChevronRight, LoaderCircle, Search, Image as Photo, Newspaper, MessageSquare, ClipboardCheck, Inbox, ArrowUpRight} from "lucide-react";
 import {statuses,sections} from "./model.mjs";
 export const member={};
 export function clearDrafts(){
@@ -55,6 +55,7 @@ export function Header({section}){
   <a href="/desk/media" aria-current={section==="media"?"page":undefined}><Photo/>미디어</a>
   {member.canModerate&&<a href="/desk/comments" aria-current={section==="comments"?"page":undefined}><MessageSquare/>댓글</a>}
   {member.canModerate&&<a href="/desk/review" aria-current={section==="review"?"page":undefined}><ClipboardCheck/>검수</a>}
+  {member.admin&&<a href="/desk/inquiries" aria-current={section==="inquiries"?"page":undefined}><Inbox/>문의</a>}
  </nav><span className="stretch"/>{member.id?<button className="account-out" onClick={signOut}><span>{member.byline} · </span>로그아웃</button>:<DevLabel/>}<a href="/" className="site-link" target="_blank" rel="noopener">사이트 보기<ArrowUpRight/></a></div></header>
 }
 export function DevLabel(){return <span className="dev"><i/>비공개 개발 서버</span>}

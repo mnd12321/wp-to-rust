@@ -75,6 +75,23 @@ async fn main() {
             }
         }
     });
+    let incoming = pool.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(3));
+        loop {
+            interval.tick().await;
+            for _ in 0..8 {
+                match econmingle::capture_mail(&incoming).await {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(_) => {
+                        eprintln!("local inquiry queue deferred");
+                        break;
+                    }
+                }
+            }
+        }
+    });
     let listener = tokio::net::TcpListener::bind("0.0.0.0:4280")
         .await
         .expect("listen");
