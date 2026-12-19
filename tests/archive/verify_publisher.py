@@ -6,7 +6,7 @@ import subprocess
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(BASE / "tools/transfer"), str(BASE / "tests/dev")]
@@ -16,10 +16,84 @@ from channels import AMP, ARTICLES, LISTS, SAVED
 from media_http import get, media_response
 from publication import ARCHIVE
 from publisher import identity
-from publisher_check import verify_page
+from publisher_check import DESKTOP, MOBILE, verify_page
 from reader_http_check import media_requests, validate_media
 from reader_http_check import render as http_render
 from target import Target
+
+
+class Navigation(HTMLParser):
+    def __init__(self, source):
+        super().__init__()
+        self.links = []
+        self.pictures = []
+        self.feed(source)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self.links.append(dict(attrs).get("href", ""))
+        if tag in {"img", "amp-img"}:
+            self.pictures.append(dict(attrs))
+
+
+def verify_navigation(data, payload):
+    profiles = [u for u in data["links"] if urlsplit(u).hostname in {"twitter.com", "www.facebook.com"}]
+    assert len(profiles) == 2
+    before = "https://www.google.com/preferences/source?q=econmingle.com"
+    after = "https://www.google.com/preferences/favorites?q=econmingle.com"
+    sections = set()
+    for name in (*ARTICLES, *LISTS, AMP):
+        links = Navigation((SAVED / name).read_text()).links
+        target = int(name in ARTICLES or name == AMP)
+        assert links.count(before) == target and all(links.count(u) == 1 for u in profiles)
+        sections.update(
+            urlsplit(u).path
+            for u in links
+            if u.startswith("https://econmingle.com/category/") and urlsplit(u).path.count("/") == 3
+        )
+    assert len(sections) == 13
+    for name in ("home", "ampHome", "article", "amp", "author", "ampAuthor"):
+        links = Navigation(payload[name]).links
+        assert links.count(after) == int(name in {"article", "amp"}) and before not in links
+        assert all(links.count(u) == 1 for u in profiles) and sections <= set(links)
+    print("16 saved sources, 13 category links, two publisher accounts and Google favorites link OK")
+
+
+def wordmarks(t, data):
+    historical = list((ARCHIVE / "public").glob("author-*.html"))
+    assert len(historical) == 11
+    for f in historical:
+        saved = Navigation(f.read_text()).pictures
+        old = [p for p in saved if "photo-shadow" in p.get("class", "").split()]
+        assert len(old) == 1
+        assert unquote(urlsplit(old[0]["src"]).path) == data["logo"] and old[0].get("alt", "") == ""
+    paths = (
+        [SAVED / name for name in (*ARTICLES, *LISTS, AMP)]
+        + historical
+        + list((ARCHIVE / "public").glob("page-*.html"))
+    )
+    assert len(paths) == 33
+    for f in paths:
+        photos = Navigation(f.read_text()).pictures
+        originals = {
+            unquote(urlsplit(p["src"]).path)
+            for p in photos
+            if p.get("alt") == "이콘밍글" and p.get("src")
+        }
+        assert {DESKTOP, MOBILE} <= originals
+    for path, width in ((DESKTOP, 268), (MOBILE, 300)):
+        _, wire = encode_route(path.removeprefix("/wp-content/uploads/"))
+        body, headers = get(wire, port=4280)
+        import struct
+
+        assert body.startswith(b"\x89PNG\r\n\x1a\n") and struct.unpack(">II", body[16:24]) == (width, 60)
+        digest = hashlib.sha256(body).hexdigest()
+        assert headers["etag"] == '"' + digest + '"' and headers["content-type"] == "image/png"
+        assert media_response(wire, 4280) == headers["etag"]
+        response = http_render(t, media_requests(wire, headers["etag"]))
+        assert validate_media(response, True) == headers["etag"] and response[0]["sha256"] == digest
+    print("33 source pages, mobile and desktop PNGs, 11 shared publisher emblems OK")
 
 
 def dimensions(body, side):
@@ -125,7 +199,9 @@ def main():
     assert h["content-type"] == "image/jpeg" and body.startswith(b"\xff\xd8")
     dimensions(body, 512)
     expected = read_icons(t, n)
+    wordmarks(t, data)
     payload = render(t)
+    verify_navigation(data, payload)
     for names, kind in [
         (("home", "ampHome"), "home"),
         (("article", "amp"), "story"),

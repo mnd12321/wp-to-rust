@@ -240,6 +240,7 @@ pub async fn page(
             amp,
             channels,
             indexable: true,
+            publisher: publisher.as_ref(),
             info: true,
             ..Default::default()
         },

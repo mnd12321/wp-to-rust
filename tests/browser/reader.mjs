@@ -68,12 +68,36 @@ try {
   for(const width of [360,1440,320,390,768,864,1024,1280]) {
     await page.setViewportSize({width,height:900});
     await visit("/");
+    const menu=page.locator("details.browse");
+    if(port===4280||await menu.count()){
+      const summary=menu.locator("summary");
+      assert.equal(await page.locator("footer #sections a").count(),13);
+      assert.equal(await page.locator("footer a[rel~=me]").count(),2);
+      await summary.click();
+      const topics=menu.locator(".topics");
+      await topics.waitFor();
+      assert.equal(await topics.locator("a").count(),13);
+      const {x,width:menuWidth}=await topics.boundingBox();
+      assert(x>=0&&x+menuWidth<=width+1);
+      if(width===360)await audit();
+      await page.keyboard.press("Escape");await topics.waitFor({state:"hidden"});
+      assert(await summary.evaluate(e=>document.activeElement===e));
+      await page.keyboard.press("Enter");await topics.waitFor();
+      await page.locator("header#top").click({position:{x:1,y:1}});
+      await topics.waitFor({state:"hidden"});
+    }
     const first=page.locator("main [data-story]").first();
     const story=await first.getAttribute("href");
     assert.equal(await page.locator("[data-story]").count(),10);
-    assert.equal(await page.locator("img").first().getAttribute("fetchpriority"),"high");
+    assert.equal(await page.locator("main img").first().getAttribute("fetchpriority"),"high");
+    if(await menu.count()){
+      const mark=await page.locator("picture.wordmark img").evaluate(img=>[decodeURI(new URL(img.currentSrc).pathname),img.naturalWidth,img.naturalHeight,img.alt]);
+      assert.deepEqual(mark,[width<=660?"/wp-content/uploads/2023/10/이콘밍글_모바일.png":"/wp-content/uploads/2026/01/cropped-econmingle-300x60-004.png",width<=660?300:268,60,"이콘밍글"]);
+    }
     if([360,1440].includes(width))await audit();
     await visit(story);
+    assert.equal(await page.locator("article .favorite").getAttribute("href"),"https://www.google.com/preferences/favorites?q=econmingle.com");
+    assert.equal(await page.locator("article .rights").count(),1);
     if([360,1440].includes(width)) {
       await audit();
       const size=()=>page.locator(".copy").evaluate(el=>parseFloat(getComputedStyle(el).fontSize));

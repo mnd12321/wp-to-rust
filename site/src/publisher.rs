@@ -50,6 +50,25 @@ fn social(url: &str) -> Option<&'static str> {
     };
     parsed.query().is_none().then_some(host)
 }
+pub(crate) fn social_links(org: &Value) -> String {
+    let mut html = String::new();
+    for link in org["sameAs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        let title = match social(link) {
+            Some("twitter") => "X(트위터)",
+            Some("facebook") => "페이스북",
+            _ => continue,
+        };
+        let url = crate::domain::escape(link);
+        html.push_str(&format!(r#"<a href="{url}" rel="me noopener noreferrer" target="_blank" aria-label="이콘밍글 {title} (새 창)">{title}</a>"#));
+    }
+    html
+}
+
 const INVALID: &str = "발행사 공개 정보와 로고를 확인해 주세요.";
 
 pub fn parse(value: Value) -> Result<Value> {

@@ -485,6 +485,17 @@ pub(crate) fn connected(
     } else {
         e(byline)
     };
+    let follow = if preview {
+        ""
+    } else {
+        r#"<a class="favorite" href="https://www.google.com/preferences/favorites?q=econmingle.com" rel="noopener noreferrer" target="_blank" aria-label="Google 즐겨찾기에 추가 (이콘밍글, 새 창)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M12 2.8l2.9 6 6.6.9-4.8 4.6 1.2 6.6-5.9-3.1-5.9 3.1 1.2-6.6-4.8-4.6 6.6-.9Z"/></svg>Google 즐겨찾기에 추가</a>"#
+    };
+    let signature = context.profile.as_ref().map(|p| {
+        let label = e(byline);
+        let desk = e(p.desk.trim());
+        let url = e(&p.path);
+        format!(r#"<div class="signature"><div><b>{label}</b> <span>{desk}</span></div><a class="profile-link" href="{url}" aria-label="{label} 다른 기사 보기">다른 기사 보기 <span aria-hidden="true">›</span></a></div>"#)
+    }).unwrap_or_default();
     let tags = edition::tag_links(&d.tags, context);
     let action = if preview || amp || channels.is_some() {
         String::new()
@@ -531,8 +542,8 @@ pub(crate) fn connected(
     };
     let content = format!(
         r#"<div class="reading {width}"><article><div class="eyebrow">{trail}{action}</div><h1>{}</h1>
-     <div class="line"><div class="by"><b>{author}</b><div class="dates"><span>입력 <time datetime="{posted}">{}</time></span>{changed}</div></div>{controls}</div>
-     <div class="copy" id="more-{}">{article}</div>{tags}{recommendations}{replies}</article>{related}</div>"#,
+     <div class="line"><div class="by"><b>{author}</b><div class="dates"><span>입력 <time datetime="{posted}">{}</time></span>{changed}</div></div>{follow}{controls}</div>
+     <div class="copy" id="more-{}">{article}</div><p class="rights">Copyright ⓒ 이콘밍글. All rights reserved. 무단 전재, 재배포 금지</p>{signature}{tags}{recommendations}{replies}</article>{related}</div>"#,
         e(&d.title),
         date(s.published),
         s.id
@@ -545,6 +556,7 @@ pub(crate) fn connected(
             amp,
             preview,
             info: context.info,
+            publisher: context.publisher.as_ref(),
             tools: true,
             channels,
             byline: Some(byline),

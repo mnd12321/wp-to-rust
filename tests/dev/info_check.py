@@ -96,7 +96,9 @@ def main():
             assert f'<link rel="canonical" href="{ORIGIN}{url}">' in body
             assert f'<link rel="shortlink" href="{ORIGIN}/?p={n}">' in body
             assert ('rel="amphtml"' in body) != amp
-            assert ("<amp-img " in body) == (slug == "about" and amp)
+            content = body.split('<div class="policy">', 1)[1].split("</article>", 1)[0]
+            assert content.count("<amp-img ") == int(slug == "about" and amp)
+            assert body.count("<amp-img ") == (3 + int(slug == "about") if amp else 0)
             assert ('id="contact-form"' in body) == (slug == "contact" and not amp)
     assert check("GET", "/locations.kml").decode() == fixture_data["location"]["kml"]
     links = {n.findtext("{*}loc") for n in ET.fromstring(check("GET", "/sitemap_index.xml"))}

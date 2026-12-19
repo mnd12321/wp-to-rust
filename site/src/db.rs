@@ -278,7 +278,13 @@ impl Receipt {
         tx.execute(
             "INSERT INTO requests(id,input_hash,result,staff_id,staff_epoch)
              VALUES($1::text::uuid,$2,$3,$4::text::uuid,$5)",
-            &[&self.request, &self.hash, reply, &actor.account, &actor.epoch],
+            &[
+                &self.request,
+                &self.hash,
+                reply,
+                &actor.account,
+                &actor.epoch,
+            ],
         )
         .await?;
         Ok(())

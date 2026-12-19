@@ -22,6 +22,8 @@
 
 ## 기사·목록 공유
 
+- [Google 즐겨찾기](https://developers.google.com/search/docs/appearance/favorites?hl=ko)는 기사 일반·AMP 제목 아래에서 제공한다. 별도 외부 스크립트 없이 독자가 누를 때만 이동한다.
+- `verify_publisher.py`로 기존 데스크톱·휴대폰 로고 파일, 하단 13개 분류와 발행사 SNS 2곳을 비교한다. 기자 소개의 공통 로고는 이관한 512px 파일을 사용한다. 기자 개인 사진과 구별한다.
 - 기사와 안내는 원래 WordPress 번호의 `/?p=번호`를 짧은 주소로 쓴다. 기존 `/?page_id=번호`와 AMP도 최종 경로로 연결한다. 임시글·내려간 글은 노출하지 않는다.
 - 일반·AMP의 공유 작성자는 서명과 일치시킨다. 읽을 시간은 공개 본문·사진 설명·출처에서 연속된 문자를 세고 200개당 1분으로 다시 계산한다. 옛 추정치와 차이가 날 수 있다.
 - `tests/archive/verify_public.py`로 기사별 공유 태그·구독 경로를, `tests/archive/verify_lists.py`로 분류·태그·기자별 공개 건수·페이지 연결을 확인한다.

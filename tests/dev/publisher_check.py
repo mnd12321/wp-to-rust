@@ -16,11 +16,47 @@ from ingest import Record, apply, commit, stage
 from target import Target, TransferError
 
 ROOT = "https://econmingle.com"
+DESKTOP = "/wp-content/uploads/2026/01/cropped-econmingle-300x60-004.png"
+MOBILE = "/wp-content/uploads/2023/10/이콘밍글_모바일.png"
 
 
 def verify_page(page, data, kind):
     assert "gravatar" not in page
-    verify_nodes(Markup(page).structured, data, kind)
+    dom = Markup(page)
+    verify_nodes(dom.structured, data, kind)
+    dest = "https://www.google.com/preferences/favorites?q=econmingle.com"
+    assert len(dom.all("a", href=dest)) == int(kind == "story")
+    assert "news.google.com/swg/" not in page
+    if kind == "story":
+        anchor = dom.one("a", href=dest)
+        assert anchor["target"] == "_blank" and set(anchor["rel"].split()) == {"noopener", "noreferrer"}
+        dom.one("p", **{"class": "rights"})
+    mast = Markup(page.partition('<header id="top">')[2].partition("</header>")[0])
+    mobile = "amp" in dom.one("html")
+    tag = "amp-img" if mobile else "img"
+    mast.one(tag, src=DESKTOP, alt="이콘밍글")
+    if mobile:
+        mast.one(tag, src=MOBILE, alt="이콘밍글")
+    else:
+        mast.one("source", media="(max-width: 660px)", srcset=MOBILE)
+    assert len(dom.all(tag, **{"class": "publisher-emblem"})) == 1 + int(kind == "profile")
+    for emblem in dom.all(tag, **{"class": "publisher-emblem"}):
+        assert emblem["src"] == data["logo"] and emblem["alt"] == ""
+    footer = Markup(page.partition("<footer>")[2])
+    footer.one("nav", id="sections")
+    categories = [a["href"] for a in footer.all("a") if a.get("href", "").startswith("/category/")]
+    assert len(set(categories)) == len(categories) == 13
+    if "amp" in dom.one("html"):
+        dom.one("a", href="#sections")
+        assert not dom.all("details")
+    else:
+        dom.one("details", **{"class": "browse"})
+    for link in data["links"]:
+        old = urlsplit(link).hostname in {"twitter.com", "www.facebook.com"}
+        assert len(footer.all("a", href=link)) == int(old)
+        if old:
+            a = footer.one("a", href=link)
+            assert a["target"] == "_blank" and "noopener" in a["rel"].split()
 
 
 def verify_nodes(ld, data, kind):
@@ -114,8 +150,26 @@ def sample():
         raise AssertionError("Unexpected publisher data accepted")
 
     refuse(sample)
-    stage(target, [logo], lambda r: png)
-    commit(target, [logo])
+    fixtures = [logo]
+    objects = {logo.fingerprint: png}
+    for photo_id, link, w in [(7861, DESKTOP, 268), (7862, MOBILE, 300)]:
+        badge = (
+            b"\x89PNG\r\n\x1a\n"
+            + part(b"IHDR", struct.pack(">2I5B", w, 60, 8, 2, 0, 0, 0))
+            + part(b"IDAT", zlib.compress((b"\0" + b"\xcc\xdd\xfe" * w) * 60))
+            + part(b"IEND", b"")
+        )
+        record = Record.create(
+            link.removeprefix("/wp-content/uploads/"),
+            hashlib.sha256(badge).hexdigest(),
+            len(badge),
+            "image/png",
+            [[photo_id, "full", w, 60]],
+        )
+        objects[record.fingerprint] = badge
+        fixtures.append(record)
+    stage(target, fixtures, lambda r: objects[r.fingerprint])
+    commit(target, fixtures)
     refuse(dict(sample, logo=sample["logo"].replace("테스트", "다른")))
     refuse(dict(sample, street="<script>"))
     assert apply(target, "publisher.sql", [sample]) == 1

@@ -1,6 +1,6 @@
 //! Server-rendered reader navigation. Every story is a real published URL.
 use crate::channels::Channels;
-use crate::domain::{escape as e, kst, section};
+use crate::domain::{SECTIONS, escape as e, kst, section};
 use crate::render::{self, ORIGIN, Photos, Story};
 use jiff::Timestamp;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -8,6 +8,12 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, fmt::Write};
 
 const CSS: &str = include_str!("news.css");
+static TOPICS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    SECTIONS
+        .iter()
+        .map(|(code, label)| format!(r#"<a href="/category/{code}/">{label}</a>"#))
+        .collect()
+});
 // The newsroom schema logo and the four browser icons are different assets.
 const PRIVATE_ICON: &str = r#"<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23165ccc'/%3E%3Cpath fill='white' d='M5 6h23l-4 5H5zm0 8h18l-4 5H5zm0 8h23l-4 5H5z'/%3E%3C/svg%3E">"#;
 pub(crate) fn icon_url(side: u16) -> String {
@@ -54,6 +60,7 @@ pub struct Context {
 }
 #[derive(Default)]
 pub struct Layout<'a> {
+    pub publisher: Option<&'a Value>,
     pub info: bool,
     pub active: &'a str,
     pub query: &'a str,
@@ -74,8 +81,41 @@ pub fn json_ld(data: &Value) -> String {
         .replace('&', "\\u0026");
     format!(r#"<script type="application/ld+json">{payload}</script>"#)
 }
-fn brand() -> String {
-    format!(r#"<a class="brand" href="/" rel="home">{MARK}이콘밍글</a>"#)
+// The historical light-on-dark wordmarks and square publisher icon are
+// different files. Keep the article's first picture as the priority image.
+const DESKTOP: &str = "/wp-content/uploads/2026/01/cropped-econmingle-300x60-004.png";
+const MOBILE: &str = "/wp-content/uploads/2023/10/이콘밍글_모바일.png";
+fn imprint(org: Option<&Value>, amp: bool, size: u16) -> String {
+    let Some(path) = org
+        .and_then(|p| p["logo"]["url"].as_str())
+        .and_then(|url| url.strip_prefix(ORIGIN))
+        .filter(|path| path.starts_with("/wp-content/uploads/"))
+    else {
+        return String::new();
+    };
+    let path = e(path);
+    if amp {
+        format!(
+            r#"<amp-img class="publisher-emblem" src="{path}" width="{size}" height="{size}" layout="fixed" alt=""></amp-img>"#
+        )
+    } else {
+        format!(
+            r#"<img class="publisher-emblem" src="{path}" width="{size}" height="{size}" alt="" decoding="async">"#
+        )
+    }
+}
+fn brand(org: Option<&Value>, amp: bool, footer: bool) -> String {
+    let logo = match (org.is_some(), amp, footer) {
+        (false, _, _) => format!("{MARK}이콘밍글"),
+        (true, _, true) => format!("{}이콘밍글", imprint(org, amp, 30)),
+        (true, false, false) => format!(
+            r#"<picture class="wordmark"><source media="(max-width: 660px)" srcset="{MOBILE}"><img src="{DESKTOP}" width="268" height="60" alt="이콘밍글" decoding="async"></picture>"#
+        ),
+        (true, true, false) => format!(
+            r#"<amp-img src="{MOBILE}" media="(max-width: 660px)" layout="fixed" width="145" height="29" alt="이콘밍글"></amp-img><amp-img src="{DESKTOP}" media="(min-width: 661px)" layout="fixed" width="166" height="37" alt="이콘밍글"></amp-img>"#
+        ),
+    };
+    format!(r#"<a class="brand" href="/" rel="home">{logo}</a>"#)
 }
 fn section_link(path: &str, title: &str, current: bool) -> String {
     let state = if current {
@@ -98,10 +138,12 @@ pub fn shell(title: &str, meta: &str, body: &str, mode: Layout<'_>) -> String {
     } else {
         ("", "", "")
     };
+    let identity = mode.publisher.filter(|_| !mode.preview);
+    let wordmark = brand(identity, amp, false);
     let logo = if mode.home {
-        format!("<h1>{}</h1>", brand())
+        format!("<h1>{wordmark}</h1>")
     } else {
-        brand()
+        wordmark
     };
     let mut sections = section_link("/", "최신", mode.active == "home");
     for code in ["economy", "car"] {
@@ -110,6 +152,14 @@ pub fn shell(title: &str, meta: &str, body: &str, mode: Layout<'_>) -> String {
             section(code).unwrap(),
             mode.active == code,
         ));
+    }
+    let directory = identity.is_some();
+    if directory {
+        if amp {
+            sections.push_str(r##"<a href="#sections" aria-label="전체 분야">전체</a>"##);
+        } else {
+            write!(sections,r#"<details class="browse"><summary aria-label="전체 분야">전체<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6l5 5 5-5"/></svg></summary><div class="topics">{}</div></details>"#,*TOPICS).unwrap();
+        }
     }
     let desk = if mode.preview {
         ""
@@ -128,12 +178,24 @@ pub fn shell(title: &str, meta: &str, body: &str, mode: Layout<'_>) -> String {
     let day =
         ["월", "화", "수", "목", "금", "토", "일"][now.weekday().to_monday_zero_offset() as usize];
     let date = now.strftime("%Y.%m.%d");
-    let script = if (mode.tools || body.contains("<picture>")) && !amp && !mode.preview {
+    let script = if (mode.tools || directory || body.contains("<picture>")) && !amp && !mode.preview
+    {
         r#"<script src="/static/reader.js" defer></script>"#
     } else {
         ""
     };
-    let footer_logo = brand();
+    let footer_logo = brand(identity, amp, true);
+    let (footer_sections, social) = if let Some(publisher) = identity {
+        (
+            format!(
+                r#"<nav id="sections" aria-label="분야별 기사">{}</nav>"#,
+                *TOPICS
+            ),
+            crate::publisher::social_links(publisher),
+        )
+    } else {
+        (String::new(), String::new())
+    };
     let info = if mode.info { crate::info::FOOTER } else { "" };
     let release = mode.channels.filter(|_| !mode.preview);
     let icons = if release.is_some() || mode.public_error {
@@ -171,7 +233,7 @@ pub fn shell(title: &str, meta: &str, body: &str, mode: Layout<'_>) -> String {
  {private}
  <header id="top"><div class="wrap mast">{logo}<nav aria-label="주요 메뉴">{sections}</nav>{search}</div></header>
  <main class="wrap" id="main">{body}</main>
- <footer><div class="wrap">{footer_logo}<nav aria-label="하단 메뉴"><a href="/category/economy/">경제</a><a href="/category/car/">자동차</a><a href="/feed/">RSS</a><a href="#top">맨 위로 ↑</a></nav></div>{info}</footer>
+ <footer><div class="wrap">{footer_logo}<nav aria-label="하단 메뉴">{social}<a href="/feed/">RSS</a><a href="#top">맨 위로 ↑</a></nav></div>{footer_sections}{info}<p class="imprint">© 이콘밍글 모든 콘텐츠(기사·사진)는 저작권법의 보호를 받은 바, 무단 전재, 복사, 배포 등을 금합니다. 이를 어길 시 법적 제재를 받을 수 있습니다.</p></footer>
  {after}</body></html>"##,
         e(title)
     )
@@ -305,7 +367,8 @@ pub fn listing(
                {"@type":"ListItem","position":2,"name":p.byline,"item":location}]})));
             write!(
                 html,
-                r#"<div class="profile"><span class="section">{}</span><h1>{}</h1><p>{}</p></div>"#,
+                r#"<div class="profile">{}<div><span class="section">{}</span><h1>{}</h1><p>{}</p></div></div>"#,
+                imprint(view.publisher.as_ref(),amp,68),
                 e(&p.desk),
                 e(&p.byline),
                 e(&p.summary)
@@ -396,6 +459,7 @@ pub fn listing(
         &head,
         &html,
         Layout {
+            publisher: view.publisher.as_ref(),
             info: view.info,
             home,
             amp,

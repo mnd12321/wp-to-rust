@@ -134,7 +134,7 @@ def main():
                 else:
                     assert plain(rendered) == plain(originals[path]), "Visible text changed"
                 if data["image"]:
-                    photo = page.one("amp-img" if amp else "img", alt=data["image"]["alt"])
+                    photo = Markup(rendered).one("amp-img" if amp else "img", alt=data["image"]["alt"])
                     assert photo["src"] == data["image"]["src"]
                     refs.add(quote(photo["src"], safe="/%"))
     for ref in refs:

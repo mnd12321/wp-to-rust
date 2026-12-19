@@ -1,5 +1,19 @@
 // Enhancements only. Editorial content and navigation come from the server.
 (() => {
+  const menu = document.querySelector("details.browse");
+  if (menu) {
+    document.addEventListener("keydown", event => {
+      if (menu.open && event.key === "Escape") {
+        menu.open = false;
+        menu.querySelector("summary").focus();
+      }
+    });
+    for (const type of ["click", "focusin"]) {
+      document.addEventListener(type, event => {
+        if (menu.open && !menu.contains(event.target)) menu.open = false;
+      });
+    }
+  }
   // Browsers choose the first supported type, even if that URL later fails.
   // Remove this one optional source exactly once, preserving the original srcset.
   const original = image => {

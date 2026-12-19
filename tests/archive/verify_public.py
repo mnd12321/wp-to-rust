@@ -84,9 +84,13 @@ PICTURE = re.compile(
 )
 
 
-def alternatives(body, amp):
+def alternatives(body, amp, publisher):
     matches = PICTURE.findall(body)
-    assert len(matches) == body.count("<picture>") == body.count("</picture>")
+    # Header art uses its own width switch. Only the inline and card pictures
+    # may negotiate WebP and require matching size lists and fallback paths.
+    marks = body.count('<picture class="wordmark">')
+    assert marks == int(publisher and not amp)
+    assert len(matches) == body.count("<picture>") == body.count("</picture>") - marks
     assert not (amp and matches)
     for choices, sizes, src, attrs in matches:
         assert src.startswith("/wp-content/uploads/")
@@ -106,7 +110,7 @@ def alternatives(body, amp):
 
 
 def inspect(post, amp, body, expected, *, release=False):
-    alternatives(body, amp)
+    alternatives(body, amp, "publisher" in expected)
     assert ("<html amp" in body) == amp
     assert not RETIRED.search(body)
     assert not re.search(r"/wp-admin/|_wpnonce=|clear-breeze-cache", body, re.I)
@@ -118,6 +122,7 @@ def inspect(post, amp, body, expected, *, release=False):
     assert body.count('id="comments"') == 1
     copy = body.split(f'<div class="copy" id="more-{post["id"]}">', 1)[1].split("</article>", 1)[0]
     for delimiter in [
+        '<p class="rights">',
         '<div class="tags">',
         '<section class="discussion"',
         '<div id="taboola-below-article-thumbnails">',
@@ -160,6 +165,15 @@ def inspect(post, amp, body, expected, *, release=False):
     assert article["author"]["@id"] == article["author"]["url"] == ORIGIN + address
     [(href, name)] = BYLINE.findall(body)
     assert href == address and unescape(name) == author
+    assert body.count('class="profile-link" href="' + address + '"') == 1
+    assert (
+        body.count(
+            'class="favorite" href="https://www.google.com/preferences/favorites?q=econmingle.com"'
+        )
+        == 1
+    )
+    assert body.count('<p class="rights">') == 1
+    assert "news.google.com/swg/" not in body
     featured = article["image"]
     tags = head.tags
     if doc.get("featured"):
