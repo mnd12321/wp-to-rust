@@ -1,0 +1,198 @@
+"""Private readback of public URL spelling, content, placement and attachment relationships.
+
+No incoming transfer, registration, deletion or archive writes. The --verify-bytes
+step also reads every registered image object through the private server binary.
+"""
+
+import argparse
+import hashlib
+import json
+import sqlite3
+from collections import Counter
+from contextlib import closing
+from time import monotonic
+
+from artifacts import inventory
+from catalog import encode_route
+from ingest import TYPES
+from press import verify_objects
+from publication import ARCHIVE, require
+from target import Target, TransferError, checked_catalog
+
+SQL = """
+SELECT r.path_hash,encode(sha256(convert_to(r.path,'UTF8')),'hex'),
+       r.mime,r.action,o.object_key,o.sha256,o.byte_count,
+       coalesce((SELECT string_agg(concat_ws(',',media_id,kind,width,height),';')
+                  FROM wp_image_owners a WHERE a.path_hash=r.path_hash),'')
+ FROM wp_image_routes r JOIN media_objects o USING(object_key)
+ LEFT JOIN wp_offloaded f USING(object_key)
+ WHERE f.object_key IS NULL AND r.path_hash BETWEEN '{lo}' AND '{hi}';
+"""
+
+SOURCE = """
+SELECT p.id,p.filename,p.wire,p.rank,f.bytes,f.ext,f.digest,f.owners,
+       CASE WHEN f.proposal='hold' THEN 'hold' ELSE coalesce(o.policy,f.proposal) END,
+       g.sha,g.bytes,g.committed
+ FROM paths p JOIN src.files f USING(id)
+ LEFT JOIN src.objects o USING(digest) LEFT JOIN progress g USING(id)
+ WHERE p.id BETWEEN ? AND ? AND f.ext<>'svg' AND f.bytes>0
+"""
+
+
+def names(pieces):
+    return {tuple(map(str, group)) for group in pieces}
+
+
+def expected(row):
+    key, name, path, rank, n, ext, known, owners, policy, digest, count, status = row
+    require(
+        status == 1
+        and count == n
+        and isinstance(digest, bytes)
+        and len(digest) == 32
+        and n > 0
+        and (known is None or known == digest)
+        and ext in TYPES
+        and name.rsplit(".", 1)[-1].lower() == ext
+        and policy in ("hold", "keep", "review", "original")
+        and encode_route(name) == (key, path),
+        "Incomplete or conflicting path receipt",
+    )
+    return key.hex(), (
+        hashlib.sha256(path.encode()).hexdigest(),
+        TYPES[ext],
+        policy,
+        digest.hex(),
+        n,
+        names(json.loads(owners)),
+        rank,
+    )
+
+
+def compare(index, parts, objects):
+    key, path, mime, action, obj, sha, size, owners = parts
+    require(key in index, "Unexpected or duplicate route")
+    wanted = index.pop(key)
+    observed = (path, mime, action, sha, int(size), names(e.split(",") for e in owners.split(";") if e))
+    require(wanted[:6] == observed, "URL, MIME, action, content or attachment drift")
+    require(
+        objects.setdefault(obj, (sha, int(size))) == (sha, int(size)), "Conflicting object identifier"
+    )
+    return action, int(size)
+
+
+def static(target):
+    extras = {r["fingerprint"]: r for r in inventory()}
+    total = 0
+    raw = target.sql("""
+ SELECT path_hash,encode(sha256(convert_to(path,'UTF8')),'hex'),mime,
+   encode(sha256(content),'hex'),octet_length(content),owners FROM wp_static_responses""")
+    for line in raw.splitlines():
+        key, path, mime, sha, n, owners = line.split("|")
+        require(key in extras, "Unexpected static resource")
+        original = extras.pop(key)
+        require(
+            (path, mime, sha, json.loads(owners))
+            == (
+                hashlib.sha256(original["path"].encode()).hexdigest(),
+                original["mime"],
+                original["sha"],
+                original["owners"],
+            )
+            and int(n) * 2 == len(original["data"]),
+            "Changed static resource",
+        )
+        total += int(n)
+    require(not extras, "Missing static resource")
+    return total
+
+
+def verify(target, db, physical):
+    begin = monotonic()
+    status = target.sql("SELECT count(*),(SELECT count(*) FROM wp_offloaded) FROM wp_image_routes")
+    wanted = db.execute("SELECT count(*) FROM src.files WHERE bytes>0 AND ext<>'svg'").fetchone()[0]
+    require(status == f"{wanted}|0", "Destination is not the complete all-local catalog")
+    require(
+        db.execute("SELECT count(*) FROM progress").fetchone()[0] == wanted, "Source receipts incomplete"
+    )
+    counters = Counter()
+    objects = {}
+    logical = 0
+    for digit in "0123456789abcdef":
+        lo, hi = digit + "0" * 63, digit + "f" * 63
+        group = dict(expected(row) for row in db.execute(SOURCE, (bytes.fromhex(lo), bytes.fromhex(hi))))
+        received = target.sql(SQL.format(lo=lo, hi=hi))
+        for record in received.splitlines():
+            action, n = compare(group, record.split("|"), objects)
+            counters[action] += 1
+            logical += n
+        require(not group, "Missing destination path")
+        print("Compared", sum(counters.values()), "routes", round(monotonic() - begin), "s", flush=True)
+    require(sum(counters.values()) == wanted, "Route count drift")
+    require(
+        len({sha for sha, n in objects.values()}) == len(objects),
+        "Multiple objects for the same image content",
+    )
+    original = static(target)
+    total = logical + original
+    allocated = sum(n for _, n in objects.values()) + original
+    catalog = db.execute("SELECT count(*),sum(bytes) FROM src.files").fetchone()
+    require(catalog == (wanted + 4, total), "Catalog totals disagree")
+    print("Static exceptions 4, normal routes", dict(counters), flush=True)
+    print(
+        "All URLs",
+        wanted + 4,
+        "objects including static records",
+        len(objects) + 4,
+        "reused",
+        wanted - len(objects),
+        "logical bytes",
+        total,
+        "stored bytes",
+        allocated,
+        "saved bytes",
+        total - allocated,
+        flush=True,
+    )
+    if physical:
+        iterator = iter(objects.items())
+        from itertools import islice
+
+        offset = 0
+        while chunk := dict(islice(iterator, 20000)):
+            verify_objects(target, chunk)
+            offset += len(chunk)
+            print(
+                "Physical readback",
+                offset,
+                "of",
+                len(objects),
+                "objects",
+                round(monotonic() - begin),
+                "s",
+                flush=True,
+            )
+    require(
+        status == target.sql("SELECT count(*),(SELECT count(*) FROM wp_offloaded) FROM wp_image_routes"),
+        "Destination changed during audit",
+    )
+
+
+def main():
+    cli = argparse.ArgumentParser()
+    cli.add_argument("--target", choices=["vultr"], required=True)
+    cli.add_argument("--verify-bytes", action="store_true")
+    args = cli.parse_args()
+    index = ARCHIVE / "image-plan.sqlite"
+    require(index.is_file() and index.resolve() == index, "Missing protected index")
+    with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True, timeout=45)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("ATTACH DATABASE ? AS src", (checked_catalog()[0].as_uri() + "?mode=ro&immutable=1",))
+        verify(Target(args.target), db, args.verify_bytes)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except TransferError as exc:
+        raise SystemExit(str(exc))

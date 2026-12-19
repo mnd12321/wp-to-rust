@@ -26,3 +26,10 @@ python3 tools/transfer/import_images.py snapshot --snapshot "$SNAPSHOT_ID"
 ## 복사
 
 파일을 먼저 기록하고 다시 검증한 뒤 2천 경로 단위로 등록한다. 충돌하면 해당 묶음 전체를 취소하고 원인을 고친 후 재실행한다. 기존 편집 메타데이터를 덮지 않는다. 시스템 전환은 전체 주소와 원본 대조가 끝난 뒤 결정한다.
+
+## 목적지 전수 검사
+
+- 원본 경로 목록과 전송 영수증이 있는 소유자 환경에서 실행한다. 검사기는 운영 사이트를 호출하지 않는다.
+- `python3 tools/transfer/storage_audit.py --target vultr --verify-bytes`로 등록된 주소의 철자·첨부 관계·보관 분류·중복·예외 4건과 로컬 파일 전체의 크기·해시를 대조한다. 경로 합계와 중복을 제외한 파일 크기 합계를 구분한다. DB·파일시스템 부가 용량은 별도다.
+- `python3 tests/archive/verify_media.py --phase all`로 비공개 터널의 모든 일반 이미지에 조건부 GET을 요청하고 일부는 HEAD와 범위 응답도 비교한다. 정적 예외는 위의 `verify_artifacts.py`에서 확인한다. `essential`은 필수 경로, `staged`는 현재까지 전송된 경로만 검사한다.
+- `--resume`은 같은 배포에서 주소·해시·크기가 같은 성공 기록만 재사용한다. 변경 직후에는 새로 검사한다. 검사 결과와 재개 파일은 저장소에서 제외한다.
