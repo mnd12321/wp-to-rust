@@ -5,6 +5,7 @@ import { policy, observe, interactions } from "./policy.mjs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
+import {iconRequest} from "./publisher-icon.mjs";
 import assert from "node:assert/strict";
 const require = createRequire(new URL("../amp/package.json", import.meta.url));
 const validator = require("amphtml-validator");
@@ -46,6 +47,7 @@ try {
         }
         if (url.origin===site&&url.pathname==="/static/reader.js")
           return route.fulfill({status:200,contentType:"application/javascript",body:reader});
+        if(iconRequest(request))return route.fulfill({status:204});
         if(request.resourceType()==="image")
           return route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'});
         const key=url.hostname+url.pathname;

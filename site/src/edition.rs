@@ -8,6 +8,20 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, fmt::Write};
 
 const CSS: &str = include_str!("news.css");
+// The newsroom schema logo and the four browser icons are different assets.
+const PRIVATE_ICON: &str = r#"<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23165ccc'/%3E%3Cpath fill='white' d='M5 6h23l-4 5H5zm0 8h18l-4 5H5zm0 8h23l-4 5H5z'/%3E%3C/svg%3E">"#;
+pub(crate) fn icon_url(side: u16) -> String {
+    format!("{ORIGIN}/wp-content/uploads/2024/08/cropped-cropped-econmingle-{side}x{side}.jpg")
+}
+static PUBLIC_ICONS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        r#"<link rel="icon" href="{}" sizes="32x32"><link rel="icon" href="{}" sizes="192x192"><link rel="apple-touch-icon" href="{}"><meta name="msapplication-TileImage" content="{}">"#,
+        icon_url(32),
+        icon_url(192),
+        icon_url(180),
+        icon_url(270)
+    )
+});
 const AMP: &str = include_str!("amp.html");
 const MARK: &str = r#"<svg viewBox="0 0 32 32" aria-hidden="true" width="32" height="32"><path fill="currentColor" d="M0 4h32l-5 6H0zm0 9h25l-5 6H0zm0 9h32l-5 6H0z"/></svg>"#;
 const SEARCH: &str = r#"<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.25"/><path d="M16 16l5 5"/></svg>"#;
@@ -122,6 +136,11 @@ pub fn shell(title: &str, meta: &str, body: &str, mode: Layout<'_>) -> String {
     let footer_logo = brand();
     let info = if mode.info { crate::info::FOOTER } else { "" };
     let release = mode.channels.filter(|_| !mode.preview);
+    let icons = if release.is_some() || mode.public_error {
+        PUBLIC_ICONS.as_str()
+    } else {
+        PRIVATE_ICON
+    };
     let robots = match release {
         None => "noindex,nofollow",
         Some(_) if mode.home => "follow, index",
@@ -147,7 +166,7 @@ pub fn shell(title: &str, meta: &str, body: &str, mode: Layout<'_>) -> String {
         )
     };
     format!(
-        r##"<!doctype html><html{root} lang="ko"><head><meta charset="utf-8"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23165ccc'/%3E%3Cpath fill='white' d='M5 6h23l-4 5H5zm0 8h18l-4 5H5zm0 8h23l-4 5H5z'/%3E%3C/svg%3E"><meta name="viewport" content="width=device-width,minimum-scale=1,initial-scale=1"><meta name="robots" content="{robots}"><title>{}</title>{meta}<link rel="alternate" type="application/rss+xml" href="{ORIGIN}/feed/" title="이콘밍글 RSS">{boiler}<style{style}>{CSS}</style>{script}{extra}</head><body>{fallback}
+        r##"<!doctype html><html{root} lang="ko"><head><meta charset="utf-8">{icons}<meta name="viewport" content="width=device-width,minimum-scale=1,initial-scale=1"><meta name="robots" content="{robots}"><title>{}</title>{meta}<link rel="alternate" type="application/rss+xml" href="{ORIGIN}/feed/" title="이콘밍글 RSS">{boiler}<style{style}>{CSS}</style>{script}{extra}</head><body>{fallback}
  <a class="skip" href="#main">본문 바로가기</a>
  {private}
  <header id="top"><div class="wrap mast">{logo}<nav aria-label="주요 메뉴">{sections}</nav>{search}</div></header>

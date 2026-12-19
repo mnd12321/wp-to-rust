@@ -168,6 +168,15 @@ pub async fn router(pool: Pool) -> Result<Router> {
     // scheduled worker, machine keys or authenticated views.
     let site = crate::new_site(pool, Some(Arc::new(config)));
     Ok(Router::new()
+        .route(
+            "/favicon.ico",
+            get(|| async {
+                (
+                    StatusCode::FOUND,
+                    [(header::LOCATION, crate::edition::icon_url(32))],
+                )
+            }),
+        )
         .route("/robots.txt", get(|| async { channels::robots() }))
         .route("/ads.txt", get(channels::sellers))
         .route("/ads", get(channels::sellers))

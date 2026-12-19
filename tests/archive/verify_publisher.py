@@ -4,35 +4,25 @@ import hashlib
 import json
 import subprocess
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(BASE / "tools/transfer"), str(BASE / "tests/dev")]
 from catalog import encode_route
 from channel_check import render
+from channels import AMP, ARTICLES, LISTS, SAVED
 from media_http import get, media_response
+from publication import ARCHIVE
 from publisher import identity
 from publisher_check import verify_page
+from reader_http_check import media_requests, validate_media
+from reader_http_check import render as http_render
 from target import Target
 
 
-def main():
-    if not __debug__:
-        raise SystemExit("Run without -O")
-    t = Target("vultr")
-    data, n = identity()
-    assert json.loads(t.sql("SELECT profile FROM publisher_identity WHERE singleton")) == data
-    key, wire = encode_route(data["logo"].removeprefix("/wp-content/uploads/"))
-    assert key.hex() == data["key"]
-    digest = t.sql(
-        "SELECT sha256 FROM wp_image_routes JOIN media_objects USING(object_key) JOIN publisher_identity ON path_hash=logo_key WHERE singleton"
-    ).strip()
-    body, h = get(wire, port=4280)
-    assert (
-        hashlib.sha256(body).hexdigest() == digest and media_response(wire, 4280) == '"' + digest + '"'
-    )
-    assert h["content-type"] == "image/jpeg" and body.startswith(b"\xff\xd8")
+def dimensions(body, side):
     probe = subprocess.run(
         [
             "ffprobe",
@@ -55,7 +45,86 @@ def main():
         timeout=8,
     )
     [logo] = json.loads(probe.stdout)["streams"]
-    assert (logo["width"], logo["height"]) == (512, 512)
+    assert (logo["width"], logo["height"]) == (side, side)
+
+
+class Icons(HTMLParser):
+    def __init__(self, html):
+        super().__init__()
+        self.tags = []
+        self.feed(html.split("</head>", 1)[0])
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "link" and a.get("rel") in {"icon", "apple-touch-icon"}:
+            self.tags.append((a["rel"], a.get("sizes", ""), a["href"]))
+        if tag == "meta" and a.get("name") == "msapplication-TileImage":
+            self.tags.append((a["name"], "", a["content"]))
+
+
+def read_icons(target, n):
+    files = [SAVED / f for f in (*ARTICLES, *LISTS, AMP)]
+    for kind in ("author", "page"):
+        files.extend((ARCHIVE / "public").glob(kind + "-*.html"))
+    assert len(files) == n
+    expected = sorted(Icons(files[0].read_text()).tags)
+    assert all(sorted(Icons(f.read_text()).tags) == expected for f in files)
+    sides = {
+        ("icon", "32x32"): 32,
+        ("icon", "192x192"): 192,
+        ("apple-touch-icon", ""): 180,
+        ("msapplication-TileImage", ""): 270,
+    }
+    assert len(expected) == 4 and {(t, s) for t, s, _ in expected} == set(sides)
+    for name, sizes, href in expected:
+        side = sides[(name, sizes)]
+        url = urlsplit(href)
+        assert (
+            url.scheme == "https"
+            and url.netloc == "econmingle.com"
+            and not url.query
+            and not url.fragment
+        )
+        path = url.path
+        assert path.startswith("/wp-content/uploads/") and path.endswith(f"-{side}x{side}.jpg")
+        body, h = get(path, port=4280)
+        digest = hashlib.sha256(body).hexdigest()
+        etag = '"' + digest + '"'
+        assert h["etag"] == etag and h["content-type"] == "image/jpeg"
+        dimensions(body, side)
+        results = http_render(target, media_requests(path, etag))
+        assert validate_media(results, True) == etag
+        assert results[0]["sha256"] == digest and results[0]["headers"]["content-type"] == "image/jpeg"
+        if side == 32:
+            for item in http_render(
+                target, [{"path": "/favicon.ico", "head": flag} for flag in (False, True)]
+            ):
+                assert item["status"] == 302 and item["headers"]["location"] == href
+    print(
+        n,
+        "archived heads, four square icons, original bytes, validators, ranges and favicon redirect OK",
+    )
+    return expected
+
+
+def main():
+    if not __debug__:
+        raise SystemExit("Run without -O")
+    t = Target("vultr")
+    data, n = identity()
+    assert json.loads(t.sql("SELECT profile FROM publisher_identity WHERE singleton")) == data
+    key, wire = encode_route(data["logo"].removeprefix("/wp-content/uploads/"))
+    assert key.hex() == data["key"]
+    digest = t.sql(
+        "SELECT sha256 FROM wp_image_routes JOIN media_objects USING(object_key) JOIN publisher_identity ON path_hash=logo_key WHERE singleton"
+    ).strip()
+    body, h = get(wire, port=4280)
+    assert (
+        hashlib.sha256(body).hexdigest() == digest and media_response(wire, 4280) == '"' + digest + '"'
+    )
+    assert h["content-type"] == "image/jpeg" and body.startswith(b"\xff\xd8")
+    dimensions(body, 512)
+    expected = read_icons(t, n)
     payload = render(t)
     for names, kind in [
         (("home", "ampHome"), "home"),
@@ -64,9 +133,11 @@ def main():
     ]:
         for name in names:
             verify_page(payload[name], data, kind)
+            assert sorted(Icons(payload[name]).tags) == expected
     assert len(payload["info"]) == 12
     for item in payload["info"].values():
         verify_page(item, data, "info")
+        assert sorted(Icons(item).tags) == expected
     paths = t.sql("SELECT path FROM reader_authors ORDER BY path").splitlines()
     assert len(paths) == len(set(paths)) == 11 and all(x.startswith("/author/") for x in paths)
     for path in ["/", *paths]:

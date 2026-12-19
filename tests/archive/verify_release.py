@@ -26,6 +26,12 @@ def verify_tags(html, amp, byline, c):
     for needle in ('href="/desk', 'class="private"', "127.0.0.1", "localhost", "noindex,nofollow"):
         assert needle not in html
     assert html.count('name="robots"') == 1
+    base = "https://econmingle.com/wp-content/uploads/2024/08/cropped-cropped-econmingle-"
+    assert html.count('<link rel="icon"') == 2
+    for size in ("32x32", "192x192"):
+        assert html.count(f'<link rel="icon" href="{base}{size}.jpg" sizes="{size}">') == 1
+    assert html.count(f'<link rel="apple-touch-icon" href="{base}180x180.jpg">') == 1
+    assert html.count(f'<meta name="msapplication-TileImage" content="{base}270x270.jpg">') == 1
     for source in ("google", "naver"):
         keys = c[source] if source == "google" else [c[source]]
         assert (

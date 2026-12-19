@@ -58,6 +58,8 @@ def verify(target, path, asset, draft=None):
     amp = expect(path + "?amp=1")
     amp_encoded = expect(path + "?amp=0&%61mp=%31")
     regular_encoded = expect(path + "?amp=1&%61mp=0")
+    icon = expect("/favicon.ico", 302)
+    icon_head = expect("/favicon.ico", 302, head=True)
     robots = expect("/robots.txt")
     sellers = expect("/ads.txt")
     alias = expect("/ads")
@@ -139,6 +141,16 @@ def verify(target, path, asset, draft=None):
     assert 'rel="amphtml"' in text(article)
     assert "<html amp" in text(amp) and 'rel="canonical"' in text(amp)
     assert "noindex" not in text(article).split("</head>", 1)[0]
+    icon_base = "https://econmingle.com/wp-content/uploads/2024/08/cropped-cropped-econmingle-"
+    for n in (icon, icon_head):
+        assert responses[n]["headers"]["location"] == icon_base + "32x32.jpg"
+    for n in (home, article, amp, contact):
+        assert text(n).count('<link rel="icon"') == 2 and '<link rel="icon" href="data:' not in text(n)
+        for side in (32, 192):
+            size = f"{side}x{side}"
+            assert f'<link rel="icon" href="{icon_base}{size}.jpg" sizes="{size}">' in text(n)
+        assert f'<link rel="apple-touch-icon" href="{icon_base}180x180.jpg">' in text(n)
+        assert f'<meta name="msapplication-TileImage" content="{icon_base}270x270.jpg">' in text(n)
     assert "Disallow: /desk" in text(robots) and "Allow: /" in text(robots)
     assert text(alias) == text(sellers) and "google.com," in text(alias)
     assert responses[worker]["headers"]["service-worker-allowed"] == "/"

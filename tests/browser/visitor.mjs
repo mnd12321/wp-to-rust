@@ -1,4 +1,5 @@
 // Replay synthetic responses only. Nothing leaves the intercepted browser.
+import {iconRequest} from "./publisher-icon.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 
@@ -32,6 +33,7 @@ try {
       }
       if(req.method()==="GET"&&url.origin!==origin&&req.resourceType()==="script")
         return route.fulfill({contentType:"text/javascript",body:""});
+      if(iconRequest(req))return route.fulfill({status:204});
       if(req.method()==="GET"&&req.resourceType()==="image")
         return route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'});
       errors.push("unexpected request: "+req.method()+" "+req.resourceType());
