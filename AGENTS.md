@@ -12,6 +12,7 @@
 | 패스키·역할·예약 권한 | [편집실 인증](docs/guide/staff.md) |
 | 댓글·답글·검토·스팸 | [댓글 이관과 관리](docs/guide/discussion.md) |
 | RSS·Atom·제휴·제외·만료 | [피드 관리](docs/guide/feeds.md) |
+| 합성 트래픽·동시 편집 | [성능 시험](docs/guide/performance.md) |
 | 응답 시간·오류·예약·메모리 캐시 | [운영 상태](docs/guide/operations.md) |
 | 갱신·IndexNow·재시도 | [발행 알림](docs/guide/delivery.md) |
 | 사이트맵·유입·안내 | [검색과 구독](docs/guide/discovery.md) |

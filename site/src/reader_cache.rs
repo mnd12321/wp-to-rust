@@ -34,16 +34,16 @@ async fn stamp(s: &Site) -> Result<Stamp> {
     let db = s.pool.get().await?;
     // A future-dated row can enter the public set without another transaction.
     // Compare the latest eligible publication and the issue date in Seoul, too.
-    let r = db
-        .query_one(
+    let query = db
+        .prepare_cached(
             "SELECT epoch,enabled,(statement_timestamp() AT TIME ZONE 'Asia/Seoul')::date::text,
         coalesce((SELECT published_at::text FROM articles WHERE live IS NOT NULL AND NOT in_trash
           AND published_at<=statement_timestamp() ORDER BY published_at DESC LIMIT 1),'')
         FROM reader_freshness WHERE singleton",
-            &[],
         )
         .await
         .map_err(|_| BUSY)?;
+    let r = db.query_one(&query, &[]).await.map_err(|_| BUSY)?;
     Ok(Stamp {
         epoch: r.get(0),
         enabled: r.get(1),

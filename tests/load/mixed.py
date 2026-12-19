@@ -1,0 +1,362 @@
+"""Run via infra/vultr/measure.py only. No command-line host, ports or source data."""
+
+import json
+import math
+import os
+import random
+import shutil
+import struct
+import subprocess
+import sys
+import threading
+import time
+import zlib
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPConnection
+from pathlib import Path
+from time import monotonic
+
+# The program runs on stdin. Do not invoke a host crash reporter on a failed assertion.
+sys.excepthook = sys.__excepthook__
+ROOT = Path.cwd()
+sys.path[:0] = [str(ROOT / "tests/dev"), str(ROOT / "tools/transfer")]
+from http_check import check, req, upload
+from target import Target
+
+
+def setup(t, stories, comments):
+    assert t.sql("SELECT count(*) FROM articles") == "0" and t.sql("SELECT count(*) FROM media") == "0"
+    photo = upload(pattern(0), name="sample0.png")
+    asset = int(photo["id"])
+    t.sql(f"""BEGIN;
+    SET LOCAL statement_timeout='100s';
+    INSERT INTO articles(id,live_path,published_at)
+      SELECT i,'/car/fixture-'||i||'/',now()-i*interval '7 hours'
+      FROM generate_series(1,{stories}) AS i;
+    WITH blocks AS (
+     SELECT jsonb_agg(CASE WHEN j IN (5,10,15,20) THEN
+       jsonb_build_object('kind','image','asset',{asset},'alt','편집 시험','caption','독립 자료 '||j)
+       ELSE jsonb_build_object('kind','paragraph','html',repeat('비공개 성능 시험에 쓰는 합성 기사입니다. 편집자가 작업하는 동안 일반 화면의 표시 시간을 확인합니다. ',2)||j) END ORDER BY j) AS body
+       FROM generate_series(1,23) AS j)
+    INSERT INTO versions(article_id,rev,saved_at,doc,action)
+      SELECT id,1,published_at,jsonb_build_object('title','속도 시험 '||id,'author','담당기자 '||(id%11),
+      'category','car','categories',jsonb_build_array('car'),'slug','fixture-'||id,
+      'tags',jsonb_build_array('market'||(id%100),'theme'||(id%300),'key'||id),
+      'featured',{asset},'blocks',body),'import' FROM articles CROSS JOIN blocks;
+    INSERT INTO paths SELECT live_path,id,true FROM articles;
+    UPDATE articles SET head=1,live=1;
+    INSERT INTO reader_comments(id,article_id,author,content,posted,status)
+     SELECT i,((i-1)%{stories})+1,'시험 독자','댓글 확인 '||i,now()-i*interval '1 hour','approved'
+     FROM generate_series(1,{comments}) AS i;
+    COMMIT; ANALYZE;""")
+    assert int(t.sql("SELECT count(*) FROM published")) == stories
+    return photo
+
+
+def pattern(seed):
+    # A deterministic, moderately compressible 1500 px editor fixture.
+    def chunk(label, data):
+        return struct.pack(">I", len(data)) + label + data + struct.pack(">I", zlib.crc32(label + data))
+
+    w, h = 1500, 900
+    rng = random.Random(513 + seed)
+    rows = [b"\0" + rng.randbytes(w * 3) for _ in range(180)]
+    body = b"".join(row for row in rows for _ in range(5))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(body, 1))
+        + chunk(b"IEND", b"")
+    )
+
+
+def percent(samples, f=0.95):
+    return round(sorted(samples)[max(0, math.ceil(len(samples) * f) - 1)], 2) if samples else None
+
+
+def resource():
+    memory = Path("/proc/meminfo")
+    if not memory.is_file():
+        return None
+    fields = dict(
+        (k.strip(":"), int(v)) for k, v, *_ in [l.split() for l in memory.read_text().splitlines()]
+    )
+    disk = shutil.disk_usage(ROOT)
+    return [
+        round(100 * fields["MemAvailable"] / fields["MemTotal"], 1),
+        round(100 * disk.free / disk.total, 1),
+    ]
+
+
+def cpu():
+    path = Path("/proc/stat")
+    if not path.is_file():
+        return None
+    return list(map(int, path.read_text().splitlines()[0].split()[1:9]))
+
+
+def main():
+    assert __debug__ and sys.argv[1:] in (["full"], ["sample"], ["probe"])
+    full = sys.argv[1] in ("full", "probe")
+    probe = sys.argv[1] == "probe"
+    assert os.environ["ECON_LOOP_PORT"] == "4281" and os.environ["ECON_INTEGRATION_TEST"] == "disposable"
+    t = Target("disposable")
+    assert (
+        subprocess.check_output(["site/ops/compose.sh", "port", "gateway", "4280"], text=True).strip()
+        == "127.0.0.1:4281"
+    )
+    assert not full or (
+        ROOT.parent == Path("/opt/econ-rust/releases")
+        and Path("/opt/econ-rust/.dev-identity").read_text().strip() == "econ-rust-private-v1"
+    )
+    safety = resource()
+    assert not full or min(safety) >= 30
+    stories, comments = (10389, 56799) if full else (500, 2800)
+    print("Seeding synthetic project", stories, comments, flush=True)
+    photo = setup(t, stories, comments)
+    print("Seeded", stories, comments, "resource %", resource(), flush=True)
+    intervals = [(210, 220), (445, 455), (690, 700)] if full else [(6, 8)]
+    edit_at = [(30, 31), (207, 208), (447, 448), (688, 689), (827, 828)] if full else [(3, 3)]
+    seconds = 900 if full else 18
+    if probe:
+        seconds = 45
+        intervals = [(34, 38)]
+        edit_at = [(30, 31)]
+        for addr in [
+            "/api/articles?status=published&page=1",
+            "/feed/",
+            "/feed/atom/",
+            "/feed/csfeed/",
+            "/tag/market1/",
+            "/?s=market23",
+            "/post-sitemap1.xml",
+            "/car/fixture-8/",
+            "/news-sitemap.xml",
+        ]:
+            started = monotonic()
+            check("GET", addr, headers={})
+            print("Single", addr, round((monotonic() - started) * 1000, 1), flush=True)
+    workers = threading.local()
+    samples = defaultdict(list)
+    flags = Counter()
+    arrivals = []
+    tasks = []
+    resources = []
+    gate = threading.BoundedSemaphore(32)
+    stop = threading.Event()
+    lock = threading.Lock()
+
+    def load(n, burst, due):
+        tick = monotonic()
+        k = (n * 37) % 100
+        ident = ((n * 3) % 12) + 1 if n % 5 else ((n * 211) % stories) + 1
+        addr = "/car/fixture-" + str(ident) + "/"
+        if k < 30:
+            kind, p = "media", photo["thumb"] if n % 3 else photo["url"]
+        elif k < 52:
+            kind, p = "tag", f"/tag/market{(n // 5) % 100}/"
+        elif k < 69:
+            kind, p = "article", addr
+        elif k < 77:
+            kind, p = "amp", addr + "?amp=1"
+        elif k < 82:
+            kind, p = "comment", addr + "comment-page-1/"
+        elif k < 90:
+            kind, p = "index", "/category/car/" if n % 2 else "/"
+        elif k < 94:
+            kind, p = "search", f"/?s=market{n % 100}"
+        elif k < 97:
+            kind, p = "feed", ("/feed/", "/feed/atom/", "/feed/csfeed/")[n % 3]
+        elif k < 99:
+            kind, p = "sitemap", ("/news-sitemap.xml" if n % 2 else "/post-sitemap1.xml")
+        else:
+            kind, p = "desk", "/api/articles?status=published&page=1"
+        try:
+            if not hasattr(workers, "socket"):
+                workers.socket = HTTPConnection("127.0.0.1", 4281, timeout=8)
+            c = workers.socket
+            c.request("GET", p)
+            response = c.getresponse()
+            data = response.read()
+            elapsed = (monotonic() - tick) * 1000
+            assert (
+                response.status == 200 and data and "no-store" in response.getheader("cache-control", "")
+            )
+            status = response.getheader("x-reader-cache", "other")
+            if probe and (elapsed > 500 or kind == "desk"):
+                print("Service ms", kind, n, round(elapsed), flush=True)
+            with lock:
+                samples["all"].append(elapsed)
+                samples[kind].append(elapsed)
+                samples["burst" if burst else "normal"].append(elapsed)
+                if kind != "media":
+                    samples["dynamic"].append(elapsed)
+                    samples["dynamicBurst" if burst else "dynamicNormal"].append(elapsed)
+                flags[status] += 1
+                arrivals.append((tick - due) * 1000)
+        except Exception:
+            stop.set()
+            print(
+                "Unexpected response",
+                kind,
+                n,
+                locals().get("response").status if "response" in locals() else "transport",
+                flush=True,
+            )
+            raise
+        finally:
+            gate.release()
+
+    def editing(i):
+        try:
+            started = monotonic()
+            photos = [upload(pattern(i * 6 + j + 1), name=f"news-{i}-{j}.png") for j in range(6)]
+            draft = dict(
+                title="작성 중 " + str(i),
+                author="편집 담당",
+                category="car",
+                tags=["market1"],
+                slug=f"new-{i}",
+                featured=photos[0]["id"],
+                blocks=[dict(kind="paragraph", html="모의 발행")]
+                + [dict(kind="image", asset=p["id"], alt="설명") for p in photos],
+            )
+            article = check("POST", "/api/articles", req(draft))
+            public = dict(draft, title=f"발행확인-{i}-완료")
+            tick = monotonic()
+            live = check("POST", "/api/articles", req(public, "publish", article))
+            path = live["livePath"]
+            for target in [path, path + "?amp=1", "/", "/category/car/", "/feed/", "/news-sitemap.xml"]:
+                assert public["title"].encode() in check("GET", target, headers={}), (
+                    "reflection",
+                    target,
+                )
+            now = monotonic()
+            with lock:
+                samples["editorMs"].append((now - started) * 1000)
+                samples["publicationMs"].append((now - tick) * 1000)
+        except Exception:
+            stop.set()
+            raise
+
+    def trace():
+        while not stop.wait(1.5):
+            q = t.sql("""SELECT CASE WHEN query LIKE '%FROM desk_items%' THEN 'desk'
+              WHEN query LIKE '%WITH anchor%' THEN 'related'
+              WHEN query LIKE '%visible_comments%' THEN 'comments'
+              WHEN query LIKE '%FROM public_index%' THEN 'index'
+              WHEN query LIKE '%FROM sitemap%' THEN 'sitemap'
+              WHEN query LIKE '%FROM reader_freshness%' THEN 'stamp'
+              ELSE 'other' END,
+              coalesce(wait_event_type,'CPU'),count(*),round(max(extract(epoch from clock_timestamp()-query_start))::numeric,2)
+              FROM pg_stat_activity WHERE datname='econdev' AND state='active' AND pid<>pg_backend_pid()
+              GROUP BY 1,2""")
+            with lock:
+                print(
+                    "DB sample",
+                    round(monotonic() - begin, 2),
+                    resource(),
+                    q.replace("\n", ","),
+                    len(samples["all"]),
+                    percent(samples["dynamic"]),
+                    flush=True,
+                )
+
+    begin = monotonic()
+    if probe:
+        threading.Thread(target=trace, daemon=True).start()
+    count = 0
+    prior = cpu()
+    pressure = []
+    with (
+        ThreadPoolExecutor(max_workers=22) as reading,
+        ThreadPoolExecutor(max_workers=2) as editing_pool,
+    ):
+        for sec in range(seconds):
+            if stop.is_set():
+                break
+            now = cpu()
+            if prior and now:
+                delta = [b - a for a, b in zip(prior, now)]
+                total = max(1, sum(delta))
+                pressure.append(
+                    (
+                        round(100 * (total - delta[3] - delta[4] - delta[7]) / total, 1),
+                        round(100 * delta[4] / total, 1),
+                        round(100 * delta[7] / total, 1),
+                    )
+                )
+            prior = now
+            if sec % 5 == 0:
+                r = resource()
+                if r:
+                    resources.append(r)
+                    if full and min(r) < 20:
+                        raise RuntimeError("VM reserve floor reached")
+            if sec % 30 == 0 or (sec, sec + 10) in intervals:
+                with lock:
+                    print(
+                        "At",
+                        sec,
+                        "seconds, completed",
+                        len(samples["all"]),
+                        "dynamic p95 ms",
+                        percent(samples["dynamic"]),
+                        flush=True,
+                    )
+            for i, s in enumerate(v for pair in edit_at for v in pair):
+                if s == sec:
+                    tasks.append(editing_pool.submit(editing, i))
+            burst = any(a <= sec < b for a, b in intervals)
+            rate = (190 if full else 70) if burst else 35
+            for j in range(rate):
+                due = begin + sec + j / rate
+                delay = due - monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+                if stop.is_set():
+                    break
+                if not gate.acquire(timeout=2):
+                    raise RuntimeError("Private queue saturated")
+                tasks.append(reading.submit(load, count, burst, due))
+                count += 1
+        for task in tasks:
+            task.result()
+    stop.set()
+    duration = monotonic() - begin
+    assert len(samples["all"]) == count and len(samples["publicationMs"]) == len(edit_at) * 2
+    info = check("GET", "/api/operations")
+    reserve = [min(x) for x in zip(*resources)] if resources else []
+    outcome = {key: [len(v), percent(v), percent(v, 0.99)] for key, v in samples.items()}
+    print("Counts, p95 and p99 ms", json.dumps(outcome, sort_keys=True), flush=True)
+    print(
+        "Cache",
+        dict(flags),
+        "reserve %",
+        reserve,
+        "arrival lag p95 ms",
+        percent(arrivals),
+        "seconds",
+        round(duration, 2),
+        "responses",
+        info["responses"],
+        flush=True,
+    )
+    if pressure:
+        print(
+            "Host busy, IO wait and steal % [p95,max]",
+            [[percent(v), max(v)] for v in zip(*pressure)],
+            flush=True,
+        )
+    assert info["responses"]["errors"] == 0 and info["failedJobs"] == 0, "response or publication error"
+    assert percent(samples["dynamic"]) <= 300, "dynamic read p95 above 300ms"
+    assert max(samples["publicationMs"]) < 60000, "new article not visible in 60s"
+    assert not full or min(reserve) >= 25, "memory or disk below 25%"
+    assert duration < seconds + 5, "total runtime exceeded budget"
+    assert not full or percent(arrivals) < 100, "arrival lag p95 above 100ms"
+    print("Private mixed request and editing rehearsal OK", flush=True)
+
+
+if __name__ == "__main__":
+    main()

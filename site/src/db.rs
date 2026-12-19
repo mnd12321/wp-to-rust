@@ -57,21 +57,27 @@ pub(crate) async fn index(
     {
         return Err("검색 조건을 확인해 주세요.".into());
     }
+    // Counts and bylines cover the same authorized set even on an empty page.
+    // Defer wide columns, schedule holds and thumbnails until after pagination.
     let result=db.query_one(r#"
-    WITH scoped AS NOT MATERIALIZED (SELECT d.*,(SELECT permission_hold FROM articles WHERE id=d.id) permission_hold FROM desk_items d WHERE staff_article(d.id,$7,$8)),
-       chosen AS (
-        SELECT id,version,status,live,due,changed_at,live_path,title,category,author,featured,media_hold,permission_hold
-          FROM scoped
-          WHERE (CASE WHEN $1::text IN ('','all') THEN status!='trash' ELSE status=$1 END)
+    WITH scoped AS MATERIALIZED (
+        SELECT d.id,d.status,d.author,d.changed_at,
+            (CASE WHEN $1::text IN ('','all') THEN status!='trash' ELSE status=$1 END)
             AND ($2::text='' OR searchable LIKE lower($2))
             AND ($3::text='' OR category=$3)
             AND ($4::text='' OR to_char(changed_at AT TIME ZONE 'Asia/Seoul','YYYY-MM')=$4)
-            AND ($5::text='' OR author=$5)
+            AND ($5::text='' OR author=$5) AS matches
+          FROM desk_items d
+         WHERE $7::text IS NULL OR
+            (d.id IN (SELECT article_id FROM article_owners WHERE account=$7::text::uuid)
+             AND staff_article(d.id,$7,$8))
     ), shown AS (
-        SELECT chosen.*,m.thumb
-          FROM (SELECT * FROM chosen ORDER BY changed_at DESC,id DESC LIMIT 24 OFFSET $6) chosen
-          LEFT JOIN media m ON m.id=chosen.featured
-    ) SELECT jsonb_build_object('total',(SELECT count(*) FROM chosen),
+        SELECT d.*,m.thumb,a.permission_hold
+          FROM (SELECT id FROM scoped WHERE matches ORDER BY changed_at DESC,id DESC LIMIT 24 OFFSET $6) chosen
+          JOIN desk_items d ON d.id=chosen.id
+          JOIN articles a ON a.id=chosen.id
+          LEFT JOIN media m ON m.id=d.featured
+    ) SELECT jsonb_build_object('total',(SELECT count(*) FROM scoped WHERE matches),
       'counts',(SELECT coalesce(jsonb_object_agg(status,n),'{}') FROM
                   (SELECT status,count(*) n FROM scoped GROUP BY status) z),
       'authors',(SELECT coalesce(jsonb_agg(author ORDER BY author),'[]') FROM
