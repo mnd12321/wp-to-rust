@@ -332,10 +332,9 @@ pub async fn view(State(s): State<Site>, uri: Uri) -> Result<Response> {
     ) {
         return syndication::feed(&db, plain.rsplit('/').next().unwrap()).await;
     }
-    if matches!(
-        path,
-        "/sitemap_index.xml" | "/news-sitemap.xml" | "/author-sitemap.xml"
-    ) || (path.starts_with("/post-sitemap") && path.ends_with(".xml"))
+    if matches!(path, "/sitemap_index.xml" | "/author-sitemap.xml")
+        || ((path.starts_with("/post-sitemap") || path.starts_with("/news-sitemap"))
+            && path.ends_with(".xml"))
     {
         return crate::sitemap::serve(&db, path).await;
     }

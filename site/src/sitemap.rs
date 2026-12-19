@@ -12,6 +12,14 @@ const XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
 const SM: &str = "http://www.sitemaps.org/schemas/sitemap/0.9";
 // The captured site includes 201 articles per shard. The homepage is an extra row on shard one.
 const PER_PAGE: i64 = 201;
+const PER_NEWS: i64 = 1000;
+fn number(path: &str, prefix: &str) -> Result<u32> {
+    path.strip_prefix(prefix)
+        .and_then(|s| s.strip_suffix(".xml"))
+        .filter(|s| !s.starts_with('0') && s.bytes().all(|x| x.is_ascii_digit()))
+        .and_then(|s| s.parse::<u32>().ok())
+        .ok_or_else(Fault::not_found)
+}
 fn utc(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Secs, false)
 }
@@ -47,22 +55,60 @@ async fn index(db: &Client) -> Result<String> {
     if author_date.is_some() {
         entry(&mut out, "sitemap", "/author-sitemap.xml", author_date);
     }
-    let newest=db.query_one("SELECT max(updated) FROM sitemap_entries WHERE published_at BETWEEN now()-interval '2 days' AND now()",&[]).await?.get(0);
-    entry(&mut out, "sitemap", "/news-sitemap.xml", newest);
+    let news = db
+        .query(
+            r#"WITH ordered AS (
+      SELECT (row_number() OVER(ORDER BY published_at DESC,id DESC)-1)/$1::bigint+1 AS batch,updated
+      FROM sitemap_news(statement_timestamp())
+    ) SELECT batch,max(updated) FROM ordered GROUP BY batch ORDER BY batch"#,
+            &[&PER_NEWS],
+        )
+        .await?;
+    // Retain the submitted address, even after the final story expires.
+    entry(
+        &mut out,
+        "sitemap",
+        "/news-sitemap.xml",
+        news.first().map(|r| r.get(1)),
+    );
+    for row in news.iter().skip(1) {
+        let n: i64 = row.get(0);
+        entry(
+            &mut out,
+            "sitemap",
+            &format!("/news-sitemap{n}.xml"),
+            row.get(1),
+        );
+    }
     out.push_str("</sitemapindex>");
     Ok(out)
 }
-async fn news(db: &Client, out: &mut String) -> Result<()> {
-    for row in db
+async fn news(db: &Client, path: &str, out: &mut String) -> Result<()> {
+    let n = if path == "/news-sitemap.xml" {
+        1
+    } else {
+        let page = number(path, "/news-sitemap")?;
+        if page == 1 {
+            return Err(Fault::not_found());
+        }
+        page
+    };
+    let offset = (i64::from(n) - 1) * PER_NEWS;
+    let rows = db
         .query(
-            r#"SELECT s.path,s.published_at,v.doc->>'title'
-   FROM sitemap_entries s JOIN versions v ON (v.article_id,v.rev)=(s.id,s.live)
-   WHERE s.published_at BETWEEN now()-interval '2 days' AND now()
-   ORDER BY s.published_at DESC,s.id DESC LIMIT 1000"#,
-            &[],
+            r#"WITH page AS MATERIALIZED (
+      SELECT * FROM sitemap_news(statement_timestamp())
+      ORDER BY published_at DESC,id DESC LIMIT $1 OFFSET $2
+    ) SELECT s.path,s.published_at,v.doc->>'title'
+    FROM page s JOIN versions v ON (v.article_id,v.rev)=(s.id,s.live)
+    ORDER BY s.published_at DESC,s.id DESC"#,
+            &[&PER_NEWS, &offset],
         )
-        .await?
-    {
+        .await?;
+    if n > 1 && rows.is_empty() {
+        return Err(Fault::not_found());
+    }
+    for row in rows {
         let path = e(row.get(0));
         let t = utc(row.get(1));
         let title = e(row.get(2));
@@ -71,12 +117,7 @@ async fn news(db: &Client, out: &mut String) -> Result<()> {
     Ok(())
 }
 async fn articles(db: &Client, path: &str, out: &mut String) -> Result<()> {
-    let n = path
-        .strip_prefix("/post-sitemap")
-        .and_then(|s| s.strip_suffix(".xml"))
-        .filter(|s| !s.starts_with('0') && s.bytes().all(|x| x.is_ascii_digit()))
-        .and_then(|s| s.parse::<u32>().ok())
-        .ok_or_else(Fault::not_found)?;
+    let n = number(path, "/post-sitemap")?;
     if n == 1 {
         let last = db
             .query_one("SELECT max(updated) FROM sitemap_entries", &[])
@@ -133,7 +174,7 @@ pub async fn serve(db: &Client, path: &str) -> Result<Response> {
             r#"{XML}<urlset xmlns="{SM}" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">"#
         );
         match path {
-            "/news-sitemap.xml" => news(db, &mut out).await?,
+            p if p.starts_with("/news-sitemap") => news(db, path, &mut out).await?,
             "/author-sitemap.xml" => {
                 for row in db
                     .query(

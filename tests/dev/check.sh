@@ -71,3 +71,5 @@ python3 tests/dev/legacy_check.py
 python3 tests/dev/vault_check.py
 python3 tests/dev/reader_check.py
 python3 tests/dev/sitemap_check.py
+
+python3 tests/dev/news_check.py

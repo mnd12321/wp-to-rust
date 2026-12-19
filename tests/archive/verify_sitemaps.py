@@ -2,6 +2,8 @@
 
 import argparse
 from datetime import datetime
+from email.utils import parsedate_to_datetime
+import json
 from pathlib import Path
 from statistics import median
 import sys
@@ -12,6 +14,7 @@ BASE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(BASE / "tools/transfer"), str(BASE / "tests/dev")]
 from sitemaps import ORIGIN, SAVED, sample, snapshot
 from media_http import get
+from target import Target
 
 
 def fetch(path, port):
@@ -22,6 +25,37 @@ def fetch(path, port):
 
 def date(v):
     return datetime.fromisoformat(v)
+
+
+def audit_news():
+    # Recreate the date of the captured sitemap index without overriding the HTTP clock.
+    headers = (SAVED / "sitemap_index.xml.headers").read_text().splitlines()
+    at = parsedate_to_datetime(
+        next(h.split(": ", 1)[1] for h in headers if h.lower().startswith("date: "))
+    )
+    assert at.tzinfo is not None
+    rows = (
+        Target("disposable")
+        .sql(f"""
+      SET ROLE newsroom;
+      SELECT json_build_array(s.path,s.published_at,v.doc->>'title')
+        FROM sitemap_news('{at.isoformat()}'::timestamptz) s
+        JOIN versions v ON (v.article_id,v.rev)=(s.id,s.live)
+        ORDER BY s.published_at DESC,s.id DESC;
+    """)
+        .splitlines()
+    )
+    nodes = list(XML.parse(SAVED / "news-sitemap.xml").getroot())
+    assert len(nodes) == len(rows) > 0
+    for node, row in zip(nodes, rows, strict=True):
+        path, published, title = json.loads(row)
+        assert node.findtext("{*}loc") == ORIGIN + path
+        story = node.find("{*}news")
+        assert date(story.findtext("{*}publication_date")) == date(published)
+        assert story.findtext("{*}title") == title
+        assert story.findtext("{*}publication/{*}name") == "이콘밍글"
+        assert story.findtext("{*}publication/{*}language") == "ko"
+    print(len(nodes), "archived news publication dates, titles and canonical URLs OK")
 
 
 def main():
@@ -85,6 +119,8 @@ def main():
     assert {item.findtext("{*}loc") for item in authors} <= published
     assert max(item.findtext("{*}lastmod") for item in authors) == links[ORIGIN + "/author-sitemap.xml"]
     print(len(authors), "verified author addresses OK")
+    if full:
+        audit_news()
 
 
 if __name__ == "__main__":
