@@ -347,6 +347,7 @@ pub(crate) fn connected(
         Layout {
             amp,
             preview,
+            info: context.info,
             tools: true,
             channels,
             byline: Some(byline),

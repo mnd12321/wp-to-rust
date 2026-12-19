@@ -45,6 +45,15 @@ async fn index(db: &Client) -> Result<String> {
             row.get(if n == 1 { 2 } else { 1 }),
         );
     }
+    let info = db
+        .query_one(
+            "SELECT (SELECT max(modified) FROM info_pages),(SELECT modified FROM info_location)",
+            &[],
+        )
+        .await?;
+    if let Some(last) = info.get::<_, Option<DateTime<Utc>>>(0) {
+        entry(&mut out, "sitemap", "/page-sitemap.xml", Some(last));
+    }
     let author_date: Option<DateTime<Utc>> = db
         .query_one("SELECT max(updated) FROM sitemap_byline", &[])
         .await?
@@ -76,6 +85,9 @@ async fn index(db: &Client) -> Result<String> {
             &format!("/news-sitemap{n}.xml"),
             row.get(1),
         );
+    }
+    if let Some(last) = info.get::<_, Option<DateTime<Utc>>>(1) {
+        entry(&mut out, "sitemap", "/local-sitemap.xml", Some(last));
     }
     out.push_str("</sitemapindex>");
     Ok(out)
@@ -163,7 +175,55 @@ async fn articles(db: &Client, path: &str, out: &mut String) -> Result<()> {
     }
     Ok(())
 }
+async fn information(db: &Client, out: &mut String) -> Result<()> {
+    let rows = db
+        .query(
+            "SELECT path,modified,image FROM info_pages ORDER BY modified DESC,path",
+            &[],
+        )
+        .await?;
+    let first = rows.first().ok_or_else(Fault::not_found)?;
+    entry(out, "url", "/", Some(first.get(1)));
+    for row in rows {
+        let path = e(row.get(0));
+        let last = utc(row.get(1));
+        write!(
+            out,
+            "<url><loc>{ORIGIN}{path}</loc><lastmod>{last}</lastmod>"
+        )
+        .unwrap();
+        if let Some(src) = row.get::<_, Option<&str>>(2) {
+            write!(
+                out,
+                "<image:image><image:loc>{ORIGIN}{}</image:loc></image:image>",
+                e(src)
+            )
+            .unwrap()
+        }
+        out.push_str("</url>");
+    }
+    Ok(())
+}
 pub async fn serve(db: &Client, path: &str) -> Result<Response> {
+    if path.ends_with(".xsl") {
+        return Ok(crate::syndication::xml(
+            include_str!("sitemap.xsl").into(),
+            "text/xsl",
+        ));
+    }
+    if path == "/locations.kml" {
+        let row = db
+            .query_opt("SELECT kml FROM info_location WHERE singleton", &[])
+            .await?
+            .ok_or_else(Fault::not_found)?;
+        let raw: &str = row.get(0);
+        // Keep a private browser from following the archived production stylesheet URL.
+        let kml = raw.replace("//econmingle.com/main-sitemap.xsl", "/main-sitemap.xsl");
+        return Ok(crate::syndication::xml(
+            kml,
+            "application/vnd.google-earth.kml+xml",
+        ));
+    }
     let body = if path == "/sitemap_index.xml" {
         index(db).await?
     } else {
@@ -172,6 +232,14 @@ pub async fn serve(db: &Client, path: &str) -> Result<Response> {
         );
         match path {
             p if p.starts_with("/news-sitemap") => news(db, path, &mut out).await?,
+            "/page-sitemap.xml" => information(db, &mut out).await?,
+            "/local-sitemap.xml" => {
+                let row = db
+                    .query_opt("SELECT modified FROM info_location WHERE singleton", &[])
+                    .await?
+                    .ok_or_else(Fault::not_found)?;
+                entry(&mut out, "url", "/locations.kml", Some(row.get(0)));
+            }
             "/author-sitemap.xml" => {
                 for row in db
                     .query(
@@ -188,5 +256,16 @@ pub async fn serve(db: &Client, path: &str) -> Result<Response> {
         out.push_str("</urlset>");
         out
     };
-    Ok(crate::syndication::xml(body, "application/xml"))
+    let kind = if path.starts_with("/news-") {
+        "news"
+    } else if path.starts_with("/video-") {
+        "video"
+    } else {
+        "main"
+    };
+    let style = format!(r#"{XML}<?xml-stylesheet type="text/xsl" href="/{kind}-sitemap.xsl"?>"#);
+    Ok(crate::syndication::xml(
+        body.replacen(XML, &style, 1),
+        "application/xml",
+    ))
 }

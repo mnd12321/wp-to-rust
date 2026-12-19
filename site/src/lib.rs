@@ -6,6 +6,7 @@ pub mod domain;
 mod download;
 mod edition;
 mod files;
+mod info;
 pub mod media;
 mod pages;
 pub mod render;
@@ -169,6 +170,22 @@ pub fn app(pool: Pool) -> Router {
         )
         .route("/desk", get(editor))
         .route("/desk/{*rest}", get(editor))
+        .route(
+            "/api/contact-test",
+            post(info::check_contact).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route(
+            "/static/contact.js",
+            get(|| async {
+                (
+                    [(
+                        axum::http::header::CONTENT_TYPE,
+                        "text/javascript; charset=utf-8",
+                    )],
+                    include_str!("contact.js"),
+                )
+            }),
+        )
         .route("/api/search-preview", post(search::preview))
         .route("/api/articles", get(db::index).post(db::save))
         .route("/api/articles/{id}", get(db::one))

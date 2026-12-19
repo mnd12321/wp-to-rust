@@ -29,12 +29,14 @@ pub struct Profile {
 }
 #[derive(Default)]
 pub struct Context {
+    pub info: bool,
     pub profile: Option<Profile>,
     pub others: Vec<Story>,
     pub tags: HashMap<String, String>,
 }
 #[derive(Default)]
 pub struct Layout<'a> {
+    pub info: bool,
     pub active: &'a str,
     pub query: &'a str,
     pub home: bool,
@@ -113,6 +115,7 @@ pub fn shell(title: &str, meta: &str, body: &str, mode: Layout<'_>) -> String {
         ""
     };
     let footer_logo = brand();
+    let info = if mode.info { crate::info::FOOTER } else { "" };
     let release = mode.channels.filter(|_| !mode.preview);
     let robots = match release {
         None => "noindex,nofollow",
@@ -144,7 +147,7 @@ pub fn shell(title: &str, meta: &str, body: &str, mode: Layout<'_>) -> String {
  {private}
  <header id="top"><div class="wrap mast">{logo}<nav aria-label="주요 메뉴">{sections}</nav>{search}</div></header>
  <main class="wrap" id="main">{body}</main>
- <footer><div class="wrap">{footer_logo}<nav aria-label="하단 메뉴"><a href="/category/economy/">경제</a><a href="/category/car/">자동차</a><a href="/feed/">RSS</a><a href="#top">맨 위로 ↑</a></nav></div></footer>
+ <footer><div class="wrap">{footer_logo}<nav aria-label="하단 메뉴"><a href="/category/economy/">경제</a><a href="/category/car/">자동차</a><a href="/feed/">RSS</a><a href="#top">맨 위로 ↑</a></nav></div>{info}</footer>
  {after}</body></html>"##,
         e(title)
     )
@@ -188,6 +191,7 @@ fn card(story: &Story, photos: &Photos, kind: &str, amp: bool, priority: bool) -
 }
 
 pub struct Collection<'a> {
+    pub info: bool,
     pub amp: bool,
     pub here: &'a str,
     pub title: &'a str,
@@ -325,6 +329,7 @@ pub fn listing(
         &head,
         &html,
         Layout {
+            info: view.info,
             home,
             amp,
             active,

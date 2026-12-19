@@ -190,3 +190,29 @@ footer .brand svg{width:22px;height:22px}
 .ad-slot{min-height:280px}
 .amp-slot{max-width:336px}
 #taboola-below-article-thumbnails{min-height:300px;margin-top:2rem}
+footer .legal{width:min(1160px,92%);margin:auto;border-top:1px solid var(--rule);padding:22px 0 30px;line-height:1.6;gap:10px 24px}
+.legal a:first-child{font-weight:750;color:var(--ink)}
+.info{max-width:780px;margin:auto}
+.info h1{margin:25px 0 30px;padding-bottom:25px;border-bottom:2px solid var(--ink);font-size:clamp(29px,4vw,42px)}
+.policy{font-size:17px;line-height:1.92;color:var(--text);letter-spacing:-.017em;word-break:keep-all;overflow-wrap:anywhere}
+.policy h2{margin:42px 0 15px;color:var(--ink);font-size:1.32em}
+.policy p,.policy figure{margin:0 0 18px}
+.policy ul,.policy ol{margin:8px 0 20px;padding-left:1.6em}
+.policy li{margin-bottom:7px}
+.policy img{width:100%;height:auto}
+.policy a{color:var(--blue);text-decoration:underline;text-underline-offset:4px}
+.policy table{width:100%;border-collapse:collapse}
+.policy th,.policy td{padding:14px;border:1px solid var(--rule);text-align:left}
+.policy th{background:var(--paper);width:32%}
+#contact-form{margin-top:30px;font-size:16px}
+#contact-form label{display:block;margin:18px 0 6px;font-weight:700}
+#contact-form input:not([type=checkbox]),#contact-form textarea{width:100%;border:1px solid #798a99;background:white;color:var(--ink);padding:10px 13px;border-radius:4px;font:inherit;line-height:1.6;resize:vertical}
+#contact-form .trial,#contact-form .terms{margin-top:18px;font-size:15px;padding:16px 20px;line-height:1.8;white-space:pre-line;background:var(--paper)}
+#contact-form .trial{border-left:3px solid var(--blue)}
+#contact-form .check{display:flex;align-items:center;gap:9px;font-weight:550;cursor:pointer;line-height:1.6}
+#contact-form input[type=checkbox]{flex-shrink:0;width:19px;height:19px;margin:0;accent-color:var(--blue)}
+#contact-form button{margin:20px 0 15px;padding:16px 30px;background:var(--blue);color:white;font-weight:700;border-radius:5px}
+#contact-form button:disabled{opacity:.7;cursor:wait}
+#contact-form textarea:focus-visible{outline:3px solid #4284dc;outline-offset:3px}
+#contact-form [role=status]{color:var(--blue);font-weight:600}
+@media(max-width:640px){.policy{font-size:16px}.policy th,.policy td{padding:9px}.info h1{padding-bottom:18px;margin:19px 0 24px}.policy h2{margin-top:32px}footer .legal{width:auto;margin-inline:18px;gap:12px 18px}#contact-form button{width:100%}}

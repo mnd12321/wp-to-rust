@@ -63,6 +63,7 @@ async fn story(
 ) -> Result<Response> {
     let s = render::unpack(&row)?;
     let mut context = Context {
+        info: crate::info::ready(db).await?,
         profile: db
             .query_opt(
                 "SELECT * FROM reader_authors WHERE byline=$1",
@@ -311,6 +312,7 @@ async fn listing(
         &stories,
         &pics,
         Collection {
+            info: crate::info::ready(db).await?,
             amp,
             here: &link(&base, page, q),
             title: &title,
@@ -379,6 +381,18 @@ async fn read(s: Site, uri: Uri) -> Result<Response> {
         return moved("/car/highest-number-of-recalls-ever-this-year/");
     }
     let db = s.pool.get().await?;
+    if matches!(path, "/" | "/index.php")
+        && let Some(raw) = params.get("page_id")
+    {
+        let id = raw.parse::<i64>().unwrap_or(0);
+        return match db
+            .query_opt("SELECT path FROM info_pages WHERE id=$1", &[&id])
+            .await?
+        {
+            Some(r) => moved(&format!("{}{suffix}", r.get::<_, &str>(0))),
+            None => Ok(missing(false)),
+        };
+    }
     if by_id {
         return match db
             .query_opt("SELECT path FROM published WHERE id=$1", &[&id])
@@ -410,9 +424,27 @@ async fn read(s: Site, uri: Uri) -> Result<Response> {
         }
         return syndication::feed(&db, plain.rsplit('/').next().unwrap()).await;
     }
-    if matches!(path, "/sitemap_index.xml" | "/author-sitemap.xml")
-        || ((path.starts_with("/post-sitemap") || path.starts_with("/news-sitemap"))
-            && path.ends_with(".xml"))
+    if let Some(&base) = crate::info::PATHS
+        .iter()
+        .find(|s| s.trim_end_matches('/') == no_amp)
+    {
+        if path != base {
+            return moved(&format!("{base}{suffix}"));
+        }
+        return crate::info::page(&db, base, amp, None).await;
+    }
+    if matches!(
+        path,
+        "/sitemap_index.xml"
+            | "/author-sitemap.xml"
+            | "/page-sitemap.xml"
+            | "/local-sitemap.xml"
+            | "/locations.kml"
+            | "/main-sitemap.xsl"
+            | "/news-sitemap.xsl"
+            | "/video-sitemap.xsl"
+    ) || ((path.starts_with("/post-sitemap") || path.starts_with("/news-sitemap"))
+        && path.ends_with(".xml"))
     {
         return crate::sitemap::serve(&db, path).await;
     }
@@ -498,6 +530,21 @@ pub async fn release_proof(pool: &deadpool_postgres::Pool) -> Result<serde_json:
         result[name] = as_html(story(&db, row.clone(), amp, Some(&config)).await?)
             .await?
             .into();
+    }
+    if crate::info::ready(&db).await? {
+        for path in crate::info::PATHS {
+            for amp in [false, true] {
+                let name = if amp {
+                    format!("{path}?amp=1")
+                } else {
+                    path.to_string()
+                };
+                result["info"][name] =
+                    as_html(crate::info::page(&db, path, amp, Some(&config)).await?)
+                        .await?
+                        .into();
+            }
+        }
     }
     Ok(result)
 }

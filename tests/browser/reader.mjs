@@ -103,6 +103,28 @@ try {
   const paths=await page.locator("main [data-story]").evaluateAll(links=>links.map(a=>a.pathname));
   await page.setViewportSize({width:360,height:800});
   for(const path of paths)await visit(path);
+  if (await page.locator("footer .legal").count()) {
+    const pages = await page.locator("footer .legal a").evaluateAll(anchors => anchors.map(a=>a.pathname));
+    assert.equal(new Set(pages).size,6);
+    for (const width of [320,768,1440]) {
+      await page.setViewportSize({width,height:860});
+      for (const path of pages) {
+        await visit(path);
+        if (width!==768) await audit();
+        if (path!=="/contact/" || port!==4281) continue;
+        const form=page.locator("#contact-form");
+        await form.locator('[name=name]').fill("모의 작성자");
+        await form.locator('[name=email]').fill(["sample","example.invalid"].join("@"));
+        await form.locator('[name=message]').fill("테스트 메시지");
+        assert(!await form.evaluate(el=>el.checkValidity()));
+        await form.locator('[name=consent]').check();
+        assert(await form.evaluate(el=>el.checkValidity()));
+        await form.locator("button").click();
+        await form.getByRole("status").filter({hasText:"입력 확인을 마쳤습니다"}).waitFor();
+        assert.equal(await form.locator('[name=message]').inputValue(),"테스트 메시지");
+      }
+    }
+  }
   assert.deepEqual(errors,[]);
   console.log("Layout and interaction OK",checks,"pages,",audited,"axe checks, largest local layout shift",worstShift);
 } finally {
