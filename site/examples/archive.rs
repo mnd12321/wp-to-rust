@@ -207,7 +207,12 @@ fn main() {
             &ids[..ids.len().min(5)]
         )
     }
-    if posts != 10388 || !failures.is_empty() {
+    let expected = if std::env::args().any(|s| s == "--combined") {
+        10389
+    } else {
+        10388
+    };
+    if posts != expected || !failures.is_empty() {
         std::process::exit(1)
     }
 }

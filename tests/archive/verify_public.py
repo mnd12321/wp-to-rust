@@ -1,0 +1,164 @@
+"""Compare every real HTTP document to its snapshot. Pipe only AMP to the local validator."""
+
+import argparse
+import gzip
+import json
+import re
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from html import unescape
+from http.client import HTTPConnection
+from itertools import islice
+from pathlib import Path
+from threading import local
+from time import monotonic
+from xml.etree import ElementTree as XML
+
+BASE = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(BASE / "tools/transfer"))
+from publication import ARCHIVE, combined_directory, media_rows, posts, read_lines
+from search import ORIGIN, PRIOR, ROOT, Head, samples, verify
+from target import Target
+
+RETIRED = re.compile(
+    r"ai-faq-generator/|ai-(?:faq|chatbot|quiz|summary)-box|\[aifaq_calculator|summary-modal-panel", re.I
+)
+FORBIDDEN = re.compile(
+    r"<(?:script|iframe)[^>]+(?:googletagmanager|googlesyndication|taboola|youtube)|<amp-(?:analytics|ad |embed |youtube)",
+    re.I,
+)
+IMAGE = re.compile(r'<figure><(?:amp-)?img src="([^"]+)" width="(\d+)" height="(\d+)" alt="([^"]*)"')
+BYLINE = re.compile(r'<a href="([^"]+)" rel="author">([^<]*)</a>')
+
+
+def fetch(client, path):
+    assert path.startswith("/") and not path.startswith("//")
+    client.request("GET", path, headers={"Accept-Encoding": "gzip"})
+    res = client.getresponse()
+    data = res.read()
+    assert res.status == 200 and res.getheader("content-type", "").startswith("text/html")
+    assert "noindex" in res.getheader("x-robots-tag", "")
+    assert "no-store" in res.getheader("cache-control", "")
+    assert res.getheader("content-security-policy")
+    if res.getheader("content-encoding") == "gzip":
+        data = gzip.decompress(data)
+    return data.decode()
+
+
+def inspect(post, amp, body, expected):
+    assert ("<html amp" in body) == amp
+    assert not RETIRED.search(body) and not FORBIDDEN.search(body)
+    assert body.count('rel="canonical"') == 1
+    assert body.count('rel="amphtml"') == int(not amp)
+    doc = post["doc"]
+    head = Head(body)
+    result = verify(
+        post,
+        {"id": post["id"], "amp": amp},
+        amp,
+        expected["pages"],
+        expected["prior"],
+        parsed=head,
+        videos=int(ORIGIN + post["path"] in expected["video"]),
+    )
+    article = head.values[0]
+    assert article["commentCount"] == expected["counts"][post["id"]]
+    author = doc["author"].strip()
+    address = expected["authors"][author]
+    assert article["author"]["@id"] == article["author"]["url"] == ORIGIN + address
+    [(href, name)] = BYLINE.findall(body)
+    assert href == address and unescape(name) == author
+    if doc.get("featured"):
+        path, width, height = expected["photos"][doc["featured"]]
+        featured = article["image"]
+        assert (featured["url"], featured["width"], featured["height"]) == (ORIGIN + path, width, height)
+    blocks = [b for b in doc["blocks"] if b["kind"] == "image"]
+    images = IMAGE.findall(body)
+    for block, (url, w, h, alt) in zip(blocks, images, strict=True):
+        assert unescape(url) == block["variant"]
+        assert [int(w), int(h)] == post["dimensions"][block["variant"]]
+        assert unescape(alt) == block["alt"]
+    return result, len(images)
+
+
+def main():
+    if not __debug__:
+        raise SystemExit("Run without -O")
+    cli = argparse.ArgumentParser()
+    cli.add_argument("port", type=int, choices=[4280, 4281])
+    cli.add_argument(
+        "--without-video",
+        action="store_true",
+        help="Only for the disposable rehearsal without media bytes",
+    )
+    args = cli.parse_args()
+    assert not args.without_video or args.port == 4281
+    Target("disposable" if args.port == 4281 else "vultr")
+    expected = {
+        "pages": dict(samples()),
+        "prior": json.loads((PRIOR / "fallback-heads.json").read_text()),
+        "authors": {p["byline"]: p["path"] for p in combined_directory() if p["kind"] == "author"},
+        "counts": {
+            p["article"]: p["total"] for p in read_lines(ARCHIVE / "confirmed-discussions.jsonl.gz")
+        },
+        "video": set()
+        if args.without_video
+        else {item.findtext("{*}loc") for item in XML.parse(ROOT / "http/video-sitemap.xml").getroot()},
+        "photos": {k: (m["path"], m["width"], m["height"]) for k, m in media_rows().items()},
+    }
+    assert len(expected["authors"]) == 11 and len(expected["counts"]) == 10389
+    assert len(expected["video"]) == (0 if args.without_video else 3)
+    sessions = local()
+    clients = []
+
+    def setup():
+        sessions.http = HTTPConnection("127.0.0.1", args.port, timeout=30)
+        clients.append(sessions.http)
+
+    def visit(post):
+        ident = post["id"]
+        checks = []
+        try:
+            for amp in (False, True):
+                html = fetch(sessions.http, post["path"] + ("?amp=1" if amp else ""))
+                checks.append(inspect(post, amp, html, expected))
+            assert checks[0] == checks[1]
+            return checks[0][1], json.dumps({"id": ident, "html": html}, ensure_ascii=False)
+        except Exception as exc:
+            raise RuntimeError(f"HTTP comparison failed for post {ident}, AMP {amp}") from exc
+
+    count = images = 0
+    start = monotonic()
+    todo = posts()
+    try:
+        with ThreadPoolExecutor(4 if args.port == 4281 else 3, initializer=setup) as pool:
+            while batch := list(islice(todo, 100)):
+                for n, line in pool.map(visit, batch):
+                    count += 1
+                    images += n
+                    print(line)
+                if count % 1000 == 0:
+                    print(
+                        "Matched",
+                        count,
+                        "pairs",
+                        round(monotonic() - start),
+                        "s",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+    finally:
+        for client in clients:
+            client.close()
+    assert count == 10389
+    print(
+        count * 2,
+        "HTTP documents, metadata, bylines and",
+        images,
+        "inline images per format OK",
+        file=sys.stderr,
+    )
+
+
+if __name__ == "__main__":
+    main()

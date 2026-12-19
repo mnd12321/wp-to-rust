@@ -1,16 +1,19 @@
 """Validate both SSR heads against the private, offline article and SEO snapshots."""
 
+import argparse
 import csv
-from datetime import datetime
-from html import escape
-from html.parser import HTMLParser
 import gzip
 import json
 import os
-from pathlib import Path
 import re
 import sys
 import tempfile
+from contextlib import ExitStack
+from datetime import datetime
+from html import escape
+from html.parser import HTMLParser
+from itertools import chain
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2] / ".local"
 OUT = ROOT / "dev/archive"
@@ -67,10 +70,10 @@ def samples():
         yield tags["canonical"], tags
 
 
-def verify(post, row, amp, old, prior):
+def verify(post, row, amp, old, prior, *, parsed=None, videos=0):
     assert row["id"] == post["id"] and row["amp"] is amp
     doc = post["doc"]
-    head = Head(row["html"])
+    head = parsed or Head(row["html"])
     tags = head.tags
     url = ORIGIN + post["path"]
     assert tags["canonical"] == tags["og:url"] == url
@@ -90,7 +93,8 @@ def verify(post, row, amp, old, prior):
         assert (source["description"] != description) is post["searchReview"]
     if str(post["id"]) in prior:
         assert (description != prior[str(post["id"])]["description"]) is post["searchReview"]
-    article, crumbs = head.values
+    article, crumbs, *extras = head.values
+    assert len(extras) == videos and all(v["@type"] == "VideoObject" for v in extras)
     assert article["@type"] == "NewsArticle" and article["@id"] == url + "#richSnippet"
     assert article["headline"] == doc["title"].strip()
     assert article["description"] == description
@@ -139,6 +143,9 @@ def report(queue, ledger):
 def main():
     if not __debug__:
         raise SystemExit("Run without -O")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--combined", action="store_true")
+    args = parser.parse_args()
     old = dict(samples())
     assert len(old) == 9
     prior = json.loads((PRIOR / "fallback-heads.json").read_text())
@@ -146,8 +153,10 @@ def main():
         ledger = list(csv.reader(handle))[1:]
     urls, ids, queue = set(), set(), {}
     rows = iter(sys.stdin.buffer)
-    with gzip.open(OUT / "posts.jsonl.gz") as src:
-        for raw in src:
+    with ExitStack() as handles:
+        roots = [OUT, OUT / "delta"] if args.combined else [OUT]
+        src = (handles.enter_context(gzip.open(root / "posts.jsonl.gz")) for root in roots)
+        for raw in chain.from_iterable(src):
             post = json.loads(raw)
             ident = post["id"]
             try:
@@ -162,7 +171,7 @@ def main():
             if post["searchReview"]:
                 queue[ident] = (*result[0], post["path"])
     assert next(rows, None) is None
-    assert len(urls) == len(ids) == 10388 and set(old) <= urls
+    assert len(urls) == len(ids) == (10389 if args.combined else 10388) and set(old) <= urls
     assert len(prior) == 88 and set(map(int, prior)) <= ids
     report(queue, ledger)
     print(

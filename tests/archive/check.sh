@@ -10,11 +10,17 @@ case ${1-} in
   "") ;;
   *) echo "check.sh [--amp|--heads|--release-amp]" >&2; exit 2;;
 esac
+if (( $# > 2 )) || [[ $# -eq 2 && $2 != --combined ]]; then
+  echo "Expected optional --combined as second argument" >&2
+  exit 2
+fi
+if [[ ${2-} == --combined ]]; then args+=(--combined); fi
 {
   if [[ ${1-} == --release-amp ]]; then
     PYTHONPATH=tools/transfer python3 -c 'import channels,json; print(json.dumps(channels.extract()))'
   fi
   gzip -dc "$template/posts.jsonl.gz"
+  if [[ ${2-} == --combined ]]; then gzip -dc "$template/delta/posts.jsonl.gz"; fi
 } |
   docker run -i --rm --network none --read-only --pull=never --memory 768m --cap-drop=ALL --user 65534:65534 \
     --entrypoint /check -v "$PWD/.local/dev/build/debug/examples/archive:/check:ro" \

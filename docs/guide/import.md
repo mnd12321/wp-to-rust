@@ -16,4 +16,11 @@
 - 새로 추가된 글과 사진이 두 번째에 모두 0건이어야 한다. `python3 tests/archive/verify_sitemaps.py combined 4280`과 `python3 tests/archive/verify_feeds.py --combined --port 4280`으로 대조한다. [안내와 영상](discovery.md) 및 [광고](channels.md) 검사를 잇는다.
 - `tests/archive/press_replay.py`는 열 편의 표본을 불러온 4281 임시 프로젝트에서만 실행한다. 전체 자료의 관계 검증용 가상 파일 기록을 만든다. 이 DB를 배포하거나 파일 검증 근거로 쓰지 않는다.
 
+## 출력 전수 비교
+
+- `tests/archive/check.sh --heads --combined | python3 tests/archive/search.py --combined`로 기본·증분 기사 두 형식의 메타 정보와 저장된 비교 자료를 검사한다.
+- `tests/archive/check.sh --release-amp --combined | node tests/amp/archive.mjs --release --combined`는 저장된 매체 설정으로 발행 후보 AMP를 검사한다. 단독 실행해 HTML을 출력하거나 외부에 보내지 않는다.
+- `python3 tests/archive/verify_public.py 4280 | node tests/amp/archive.mjs --combined --private-http`는 영상·댓글까지 등록한 터널에서 두 형식과 본문 사진·기자·검색 정보를 비교한다. `set -o pipefail`로 양쪽 실패를 확인한다. `python3 tests/archive/verify_routes.py --combined --port 4280`은 숫자형 기존 글 주소와 AMP 이동을 확인한다.
+- 4281 임시 이관 시험에서 영상 실물이 없으면 `verify_public.py 4281 --without-video`를 쓴다. 이 결과는 영상 검증에서 제외한다.
+
 검수 표식은 자동 승인하지 않는다. 편집자 검수와 실제 운영 직전의 최종 변경분 대조는 별도 절차다.
