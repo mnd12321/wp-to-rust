@@ -16,3 +16,4 @@ node tests/browser/outline.mjs
 node tests/browser/discover.mjs
 node tests/browser/korean.mjs
 node tests/browser/connection.mjs
+node tests/browser/batch-photos.mjs
