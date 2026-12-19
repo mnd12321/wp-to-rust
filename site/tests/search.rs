@@ -88,6 +88,43 @@ fn focus_snippet_uses_visible_text_and_preserves_explicit_metadata() {
 }
 
 #[test]
+fn preserve_editor_keywords_and_independent_article_tags() {
+    let mut story = example();
+    for amp in [false, true] {
+        for focus in ["자동차 & 반도체,서울", "", "   "] {
+            story.doc.focus = focus.to_owned();
+            let html = article(&story, &Photos::new(), amp, false);
+            let graph = html
+                .split(r#"<script type="application/ld+json">"#)
+                .nth(1)
+                .unwrap();
+            let item: Value =
+                serde_json::from_str(graph.split("</script>").next().unwrap()).unwrap();
+            assert!(html.contains(r#"<meta property="article:tag" content="경기">"#));
+            assert!(html.contains(r#"<meta property="article:tag" content="금리">"#));
+            if focus.trim().is_empty() {
+                assert!(!html.contains(r#"name="keywords""#));
+                assert!(item.get("keywords").is_none());
+            } else {
+                assert_eq!(item["keywords"], focus);
+                assert!(html.contains(r#"name="keywords" content="자동차 &amp; 반도체,서울""#));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_line_break_must_not_join_words_or_numbers_in_search_descriptions() {
+    let mut d = example().doc;
+    for br in ["<br>", "<br/><br/>", "<BR />", "<br class='break'>"] {
+        d.blocks[0].html = format!("12{br}34 그리고 다음{br}문장");
+        assert_eq!(description(&d), "12 34 그리고 다음 문장");
+    }
+    d.blocks[0].html = "한글&lt;br&gt;예문 <strong>자동</strong>차".into();
+    assert_eq!(description(&d), "한글<br>예문 자동차");
+}
+
+#[test]
 fn never_cut_an_ordinary_korean_word_in_half() {
     let mut d = example().doc;
     d.blocks[0].html = "가".repeat(157) + " 마지막 문장";

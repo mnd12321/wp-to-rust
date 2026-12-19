@@ -42,7 +42,21 @@ pub(crate) fn preferred_paragraph(
         .enumerate()
         .filter(|(_, b)| b.kind == "paragraph")
     {
-        let value = text_only(&block.html)
+        // Canonicalize line break tags before stripping markup. Adjacent lines
+        // can contain separate numbers. Escaped examples must stay literal.
+        let separated;
+        let html = if block
+            .html
+            .as_bytes()
+            .windows(3)
+            .any(|s| s.eq_ignore_ascii_case(b"<br"))
+        {
+            separated = crate::domain::clean_html(&block.html).replace("<br>", " ");
+            &separated
+        } else {
+            &block.html
+        };
+        let value = text_only(html)
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
@@ -184,11 +198,12 @@ pub(crate) fn article_with_comments(
     if !amp {
         write!(result, r#"<link rel="amphtml" href="{link}?amp=1">"#).unwrap()
     }
-    if !d.focus.is_empty() {
+    let keywords = d.focus.trim();
+    if !keywords.is_empty() {
         write!(
             result,
             r#"<meta name="keywords" content="{}">"#,
-            e(&d.focus)
+            e(keywords)
         )
         .unwrap()
     }
@@ -242,7 +257,10 @@ pub(crate) fn article_with_comments(
     let mut schema = json!({"@context":"https://schema.org","@type":"NewsArticle","@id":format!("{url}#richSnippet"),
         "url":url,"headline":d.title,"name":d.title,"inLanguage":"ko-KR","description":text,"image":picture,
         "datePublished":posted,"dateModified":modified,"mainEntityOfPage":page,"publisher":org,"copyrightHolder":company,"copyrightYear":year,"isPartOf":{"@id":page["@id"]},
-        "author":author,"articleSection":category,"keywords":d.tags});
+        "author":author,"articleSection":category});
+    if !keywords.is_empty() {
+        schema["keywords"] = json!(keywords);
+    }
     let crumbs = json!({"@context":"https://schema.org","@type":"BreadcrumbList","@id":format!("{url}#breadcrumb"),
     "itemListElement":[
       {"@type":"ListItem","position":1,"name":"홈","item":format!("{ORIGIN}/")},
