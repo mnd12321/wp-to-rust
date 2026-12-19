@@ -1,5 +1,5 @@
 // Run exclusively under verify_analytics.py. Throwaway profiles, loopback
-// only, synthetic headline, no local credentials or unfiltered console logs.
+// only, synthetic content or an in-memory public reader response. Never persist raw data.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { networkInterfaces } from "node:os";
@@ -23,7 +23,9 @@ async function inspect(name,order,mode){
     if(interactions)await page.setViewportSize({width:mode==="mobile"?390:1440,height:860});
     const numbers=[0,0,0,0,0,0,0];
     page.on("pageerror",()=>numbers[6]++);
-    const origin="https://econmingle.com"+(name==="home"?"/":"/economy/synthetic-feed-check/");
+    const full=input.full;
+    const origin="https://econmingle.com"+(name==="home"?"/":(full?.path||"/economy/synthetic-feed-check/"));
+    const loaded={ads:0,taboola:0,push:0,js:0,author:0,location:0};
     let tags=input[name];
     if(mode==="legacy")tags=tags.replace("'send_to':'"+input.ga+"',","");
     if(mode==="single"){
@@ -42,13 +44,25 @@ async function inspect(name,order,mode){
       const u=new URL(req.url());
       if(req.isNavigationRequest()&&req.url()===origin&&!navigated){
         navigated=true;
+        if(full)return route.fulfill({contentType:"text/html; charset=utf-8",body:full[name]});
         return route.fulfill({contentType:"text/html",body:
           '<!doctype html><meta charset="utf-8"><title>가상 방문</title><script>window._taboola=[]</script>'+tags+
           (interactions? `<style>${input.interaction.css}</style><script defer src="/static/reader.js"></script>
           <main style="padding-top:2400px"><section style="height:210px" id="comments"><button id="ssb-share-btn"><svg width="18" height="18"><rect width="18" height="18"/></svg>공유</button></section>
           <aside data-related="true" class="bottom-rel-content-wrap" style="height:210px"><a class="card rail" href="/economy/next-fixture/"><span>추천 기사</span></a></aside></main>`:"<main>시험 페이지</main>")+end});
       }
-      if(interactions && u.pathname==="/static/reader.js"){
+      if(full && req.resourceType()==="script"){
+        const ads="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client="+full.client;
+        const taboola="https://cdn.taboola.com/libtrc/"+full.publisher+"/loader.js";
+        const push="https://cdn.taboola.com/webpush/publishers/"+full.push+"/taboola-push-sdk.js";
+        if(u.href===ads)loaded.ads++;
+        if(u.href===taboola)loaded.taboola++;
+        if(u.href===push)loaded.push++;
+        if([ads,taboola,push].includes(u.href))
+          return route.fulfill({contentType:"application/javascript",body:"",headers:{"access-control-allow-origin":"*"}});
+      }
+      if((interactions||full) && u.href==="https://econmingle.com/static/reader.js"){
+        loaded.js++;
         if(order==="late-reader")await delay(800);
         return route.fulfill({contentType:"application/javascript",body:input.interaction.js});
       }
@@ -72,6 +86,8 @@ async function inspect(name,order,mode){
           const get=k=>p.get(k)||u.searchParams.get(k);
           if(get("tid")!==input.ga||!get("en"))continue;
           const event=get("en");
+          if(full&&event==="view_post"&&get("ep.author_name")===full.author) loaded.author++;
+          if(full&&event==="page_view"&&get("dl")===origin) loaded.location++;
           if(interactions){
             const i=input.interaction.events.indexOf(event);
             if(i>=0)events[i]++;
@@ -85,13 +101,40 @@ async function inspect(name,order,mode){
     if(interactions){
       await page.locator("#comments").scrollIntoViewIfNeeded();
       await delay(600);
-      await page.locator("#ssb-share-btn svg").click({timeout:3000});
-      await page.locator("aside a span").click({timeout:3000,noWaitAfter:true});
+      if(full){
+        await page.locator("#ssb-share-btn").click({timeout:3000});
+        const rail=page.locator("aside[data-related] a.card.rail").first();
+        // Read through the rail before returning to the first link. The
+        // visibility rule observes the whole set of recommendations.
+        await page.locator("aside[data-related]").evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+        await delay(600);
+        await rail.evaluate(el=>el.addEventListener("click",ev=>ev.preventDefault(),{once:true}));
+        await rail.click({timeout:3000});
+      }else{
+        await page.locator("#ssb-share-btn svg").click({timeout:3000});
+        await page.locator("aside a span").click({timeout:3000,noWaitAfter:true});
+      }
     }
     // Allow GA's batching timer to flush, then simulate leaving the page.
     await delay(2600);
+    if(full){
+      const tagsOK=await page.evaluate(({article,client,slot})=>{
+        const ad=document.querySelectorAll("ins.adsbygoogle");
+        const queue=window._taboola;
+        if(!Array.isArray(queue)||queue[0]?.article!=="auto"||queue.at(-1)?.flush!==true)return false;
+        if(!article)return !ad.length&&queue.length===2;
+        return ad.length===1 && ad[0].dataset.adClient===client && ad[0].dataset.adSlot===slot &&
+          window.adsbygoogle?.length===1 && queue.length===3 && queue[1].container==="taboola-below-article-thumbnails" &&
+          queue[1].placement==="Below Article Thumbnails" && queue[1].target_type==="mix" &&
+          queue[1].mode==="alternating-thumbnails-a" && document.querySelectorAll("#"+queue[1].container).length===1;
+      },{article:name==="article",client:full.client,slot:full.slot});
+      if(!tagsOK)numbers[6]++;
+    }
     await page.evaluate(()=>window.dispatchEvent(new Event("pagehide")));
     await delay(400);
+    if(full&&Object.entries(loaded).some(([k,n])=>n!==(k==="author"?Number(name==="article"):1))){
+      numbers[6]++;
+    }
     if(interactions){
       console.log(mode,order,...events,numbers[3],numbers[4],numbers[6]);
       return events[0]>0&&events[1]===0&&events[2]===0&&events[3]===Number(mode==="mobile")&&events[4]===Number(mode==="mobile")&&events[5]===1&&events[6]===1&&numbers[3]===1&&numbers[4]===1&&numbers[6]===0;

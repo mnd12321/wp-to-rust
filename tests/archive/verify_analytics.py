@@ -83,7 +83,9 @@ def main():
     p.add_argument("--target", choices=["vultr", "disposable"], required=True)
     p.add_argument("--compare", action="store_true")
     p.add_argument("--interactions", action="store_true")
+    p.add_argument("--full-page", action="store_true")
     args = p.parse_args()
+    require(not args.full_page or (args.interactions and not args.compare))
     config = extract()
     proof = render(Target(args.target))
     ga = config["analytics"]
@@ -105,6 +107,32 @@ def main():
     payload["analytics"] = script(vendor, "/gtag/js?id=" + ga)
     if args.interactions:
         payload["interaction"] = interactions(payload["bootstrap"], proof["article"])
+    if args.full_page:
+        from reader_http_check import render as origin
+        from search import Head
+
+        article = proof["article"]
+        path = proof["path"]
+        require(re.fullmatch(r"/[a-z]+/[a-zA-Z0-9._~%-]+/", path))
+        head = Head(article)
+        require(head.tags["canonical"] == "https://econmingle.com" + path and len(article) < 3000000)
+        # Use the projected reader's JavaScript, including the threaded replies.
+        (reader,) = origin(Target(args.target), [{"path": "/static/reader.js"}])
+        require(
+            reader["status"] == 200
+            and reader["text"]
+            == (BASE / "site/src/reader.js").read_text()
+            + "\n"
+            + (BASE / "site/src/replies.js").read_text()
+        )
+        payload["interaction"]["js"] = reader["text"]
+        payload["full"] = dict(
+            article=article,
+            home=proof["home"],
+            path=path,
+            author=head.tags["twitter:data1"],
+            **{k: config[k] for k in ("client", "slot", "publisher", "push")},
+        )
     core = (BASE / "tests/browser/node_modules/playwright-core").resolve(strict=True)
     check = (BASE / "tests/browser/analytics.mjs").resolve(strict=True)
     require(
@@ -166,6 +194,11 @@ def main():
             "Interaction columns: scroll, desktop impression and click, mobile impression and click, share, comments impression, page view, article event, script errors."
         )
     require(run.returncode == 0)
+    if args.full_page:
+        require(len(run.stdout.decode().splitlines()) == 14)
+        print(
+            "Actual reader DOM, article author, GA destinations, AdSense and Taboola request URLs, slot and queue order OK"
+        )
     print(
         "Networkless replay OK. Columns: direct loaders, container loaders, other Google scripts, page views, article events, other events, script errors."
     )
