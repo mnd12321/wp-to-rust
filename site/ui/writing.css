@@ -97,6 +97,7 @@
 #editor .history-list button[aria-pressed=true]{background:var(--sky);color:var(--blue)}
 .history-list span{font-size:12px}
 .compare{display:grid;grid-template-columns:1fr 1fr;min-width:0;flex:1;overflow:auto}
+.compare:focus-visible{outline:2px solid #2770d8;outline-offset:-3px}
 .compare>section{padding:22px 25px;min-width:0;overflow-wrap:anywhere}
 .compare>section+section{border-left:1px solid var(--line);background:#f9fbfd}
 #editor .compare h3{font-size:14px;color:var(--blue);margin-bottom:14px}

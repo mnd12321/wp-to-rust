@@ -20,8 +20,13 @@ export async function studio(test) {
       viewport:{width:1366,height:930}
     });
     let writes=0;
-    let fail=0;
-    await context.route("**/*", route=>{
+    let fail=0,mediaRefresh;
+    const holdLibrary=()=>{
+      let release;
+      mediaRefresh=new Promise(resolve=>{release=resolve});
+      return ()=>{mediaRefresh=null;release()};
+    };
+    await context.route("**/*", async route=>{
       const request=route.request();
       const url=new URL(request.url());
       if(["data:","blob:"].includes(url.protocol))return route.continue();
@@ -29,6 +34,7 @@ export async function studio(test) {
         issues.add("External request");
         return route.abort();
       }
+      if(url.pathname==="/api/media"&&request.method()==="GET"&&mediaRefresh)await mediaRefresh;
       if(url.pathname==="/api/media"&&request.method()==="POST"){
         writes++;
         if(fail===writes) return route.fulfill({status:503,json:{error:"일시적인 저장 오류"}});
@@ -66,7 +72,7 @@ export async function studio(test) {
       if(!res.ok)throw Error("API read failed");
       return res.json();
     },path);
-    await test({page,context,json,audit,width,issues,uploads:()=>writes,failNth:n=>{fail=writes+n}});
+    await test({page,context,json,audit,width,issues,holdLibrary,uploads:()=>writes,failNth:n=>{fail=writes+n}});
     assert.deepEqual([...issues],[]);
   }finally{await browser.close()}
 }

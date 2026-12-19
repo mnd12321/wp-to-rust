@@ -16,7 +16,7 @@ export function Preview({id,onClose}){
  </Modal>
 }
 export function Compare({ours,theirs,label="서버 원고"}){
- return <div className="compare">{[["현재 원고",ours],[label,theirs]].map(([t,d])=><section key={t}>
+ return <div className="compare" role="region" aria-label="원고 비교" tabIndex={0}>{[["현재 원고",ours],[label,theirs]].map(([t,d])=><section key={t}>
    <h3>{t}</h3><strong>{d.title||"제목 없음"}</strong><small>{d.author} · {sections[d.category]} · {d.slug}</small>
    <p>{viewText(d)}</p><hr/><small>대표 이미지 {d.featured||"없음"} · {d.tags?.join(", ")}</small><p>{d.excerpt}</p><p>{d.seoTitle}<br/>{d.seoDescription}</p>
  </section>)}</div>

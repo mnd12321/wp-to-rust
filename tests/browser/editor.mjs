@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { studio, fixtures } from "./studio.mjs";
 
-await studio(async({page,context,json,audit,width,uploads,failNth})=>{
+await studio(async({page,context,json,audit,width,uploads,failNth,holdLibrary})=>{
   const by=(role,name,from=page)=>from.getByRole(role,{name,exact:true});
   const button=(name,from)=>by("button",name,from);
   const click=async (name,from)=>button(name,from).click();
@@ -34,7 +34,14 @@ await studio(async({page,context,json,audit,width,uploads,failNth})=>{
   await media.locator('input[type=file]').setInputFiles(pictures);
   await media.getByText("업로드 5 / 6",{exact:true}).waitFor();
   assert(await button("본문에 삽입",media).isDisabled());
-  await click("실패한 사진 다시 시도",media);
+  // Hold the refreshed photo index after retry. The old five results must not be selectable.
+  const unblock=holdLibrary();
+  try{
+    await click("실패한 사진 다시 시도",media);
+    await media.getByText("6장 선택됨",{exact:true}).waitFor();
+    await media.getByText("불러오는 중",{exact:true}).waitFor();
+    assert.equal(await media.locator(".media-grid").count(),0);
+  }finally{unblock()}
   await media.locator(".media-grid").waitFor();
   assert.equal(uploads(),7);
   assert.equal(await media.locator(".media-grid button[aria-pressed=true]").count(),6);
@@ -140,6 +147,19 @@ await studio(async({page,context,json,audit,width,uploads,failNth})=>{
   await page.getByRole("button",{name:/^수정 이력/}).click();
   const history=by("dialog","수정 이력");
   await history.getByRole("button",{name:new RegExp("^"+live.version+"판 · 발행")}).click();
+  await button(live.version+"판 복원",history).waitFor();
+  const compare=by("region","원고 비교",history);
+  const previousViewport=page.viewportSize();
+  await page.setViewportSize({width:1000,height:490});
+  await compare.focus();
+  assert.equal(await compare.evaluate(el=>document.activeElement===el&&el.tabIndex===0&&el.scrollHeight>el.clientHeight),true);
+  await page.keyboard.press("End");
+  await page.waitForFunction(()=>{
+    const el=document.activeElement;
+    return el?.getAttribute("aria-label")==="원고 비교" && el.scrollTop>0 &&
+      el.scrollHeight-el.scrollTop-el.clientHeight<2;
+  });
+  await page.setViewportSize(previousViewport);
   await audit("history");
   await click(live.version+"판 복원",history);
   await history.waitFor({state:"hidden"});

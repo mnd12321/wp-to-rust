@@ -15,16 +15,18 @@ export async function api(path,{method="GET",body,signal}={}){
  }
  return data;
 }
-export function useResource(path,revision=0){
+export function useResource(path,revision=0,{keepPrevious=true}={}){
  const [state,set]=useState({busy:true});
  useEffect(()=>{
    if(!path){set({});return;}
    let live=true;
    const ctrl=new AbortController();
-   set(prev=>({data:prev.data,busy:true}));
-   api(path,{signal:ctrl.signal}).then(data=>live&&set({data})).catch(e=>live&&set({error:e.message}));
+   set(prev=>({path,revision,data:keepPrevious?prev.data:undefined,busy:true}));
+   api(path,{signal:ctrl.signal}).then(data=>live&&set({path,revision,data})).catch(e=>live&&set({path,revision,error:e.message}));
    return ()=>{live=false;ctrl.abort()};
- },[path,revision]);
+ },[path,revision,keepPrevious]);
+ // The first render after an upload precedes the effect that refreshes the results.
+ if(!keepPrevious&&(path!==state.path||revision!==state.revision))return {busy:true};
  return state;
 }
 export function Brand(){

@@ -56,7 +56,7 @@ export function Library({mode="library",onSelect,onClose,files=[],onUpdate}){
  };
  const close=()=>{if(!detail.current?.dirty||confirm("저장하지 않은 사진 정보를 버리고 닫을까요?"))onClose()};
  const req=new URLSearchParams({q,month,page});
- const {data,error,busy:loading}=useResourceSafe("media?"+req,refresh);
+ const {data,error,busy:loading}=useResourceSafe("media?"+req,refresh,{keepPrevious:false});
  const items=data?.items||[];
  const select=async item=>{
    if(committing||busy||!(await flush()))return;
