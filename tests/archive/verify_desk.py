@@ -1,16 +1,16 @@
 """List latency and reply equivalence for the private, isolated archive rehearsal."""
 
+import gzip
+import json
+import subprocess
+import sys
+from contextlib import closing
 from datetime import datetime
 from http.client import HTTPConnection
-import json
+from pathlib import Path
 from statistics import median
 from time import perf_counter
 from urllib.parse import urlencode
-from contextlib import closing
-from pathlib import Path
-import gzip
-import sys
-import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/transfer"))
@@ -36,6 +36,9 @@ def main():
     items.sort(reverse=True)
     grouped = {
         "all": ({}, items),
+        "published": ({"status": "published"}, items),
+        "middle": ({"status": "published", "page": 101}, items),
+        "empty": ({"status": "scheduled"}, []),
         "title/author/tag": (
             {"q": "서울"},
             [r for r in items if "서울" in " ".join([r[2], r[4], *r[5]])],

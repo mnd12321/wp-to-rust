@@ -93,15 +93,14 @@ async fn sharing_card(db: &Client, story: &render::Story) -> Result<Option<serde
     let Some(cover) = story.doc.featured else {
         return Ok(None);
     };
-    let Some(row) = db
-        .query_opt(
+    let lookup = db
+        .prepare_cached(
             "SELECT s.picture_path,s.picture_width,s.picture_height,p.mime
         FROM wp_search_reference s JOIN wp_image_routes p ON s.picture_hash=p.path_hash
         WHERE s.article_id=$1 AND s.featured=$2 AND p.action='keep'",
-            &[&story.id, &cover],
         )
-        .await?
-    else {
+        .await?;
+    let Some(row) = db.query_opt(&lookup, &[&story.id, &cover]).await? else {
         return Ok(None);
     };
     Ok(Some(serde_json::json!({
@@ -109,6 +108,48 @@ async fn sharing_card(db: &Client, story: &render::Story) -> Result<Option<serde
         "width":row.get::<_,i32>(1),"height":row.get::<_,i32>(2),
         "encodingFormat":row.get::<_,String>(3),"caption":story.doc.title,
     })))
+}
+
+async fn author_byline(db: &Client, byline: &str) -> Result<Option<Profile>> {
+    let query = db
+        .prepare_cached("SELECT * FROM reader_authors WHERE byline=$1")
+        .await?;
+    Ok(db.query_opt(&query, &[&byline]).await?.map(profile))
+}
+
+async fn tag_slugs(db: &Client, names: &[String]) -> Result<HashMap<String, String>> {
+    if names.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let query = db
+        .prepare_cached("SELECT name,slug FROM reader_tags WHERE name=ANY($1)")
+        .await?;
+    Ok(db
+        .query(&query, &[&names])
+        .await?
+        .into_iter()
+        .map(|row| (row.get(0), row.get(1)))
+        .collect())
+}
+
+// Limit each candidate set independently. Only public revisions contribute.
+async fn related_cards(db: &Client, id: i64) -> Result<Vec<render::Story>> {
+    let query=db.prepare_cached("
+   WITH anchor AS (SELECT tags,section FROM public_index WHERE id=$1), picks AS (
+       (SELECT i.id,i.published_at,1 AS score FROM public_index i,anchor a
+        WHERE i.id<>$1 AND i.tags && a.tags ORDER BY i.published_at DESC,i.id DESC LIMIT 5)
+       UNION ALL
+       (SELECT i.id,i.published_at,2 FROM public_index i,anchor a
+        WHERE i.id<>$1 AND i.section=a.section ORDER BY i.published_at DESC,i.id DESC LIMIT 5)
+       UNION ALL
+       (SELECT id,published_at,3 FROM public_index WHERE id<>$1 ORDER BY published_at DESC,id DESC LIMIT 5)
+   ), best AS (SELECT id,min(score) score FROM picks GROUP BY id)
+   SELECT p.* FROM best b JOIN published p ON p.id=b.id ORDER BY b.score,p.published_at DESC,p.id DESC LIMIT 5").await?;
+    db.query(&query, &[&id])
+        .await?
+        .iter()
+        .map(render::unpack_card)
+        .collect()
 }
 
 async fn story(
@@ -119,51 +160,33 @@ async fn story(
     channels: Option<&Channels>,
 ) -> Result<Response> {
     let s = render::unpack(&row)?;
-    let (info, publisher) = crate::publisher::load(db).await?;
-    let mut context = Context {
+    // Pipeline independent reads over this same connection. Only the prepared
+    // SQL is reused. Every request still checks and reads the current rows.
+    let ((info, publisher), sharing_card, discussion, clips, figures, profile, tags, mut others) =
+        tokio::try_join!(
+            crate::publisher::load(db),
+            sharing_card(db, &s),
+            crate::discussion::load(db, s.id, comment_page, None),
+            crate::video::load(db, &s),
+            crate::figures::load(db, std::slice::from_ref(&s)),
+            author_byline(db, &s.doc.author),
+            tag_slugs(db, &s.doc.tags),
+            related_cards(db, s.id)
+        )?;
+    others.push(s);
+    let photos = render::photos(db, &others).await?;
+    let s = others.pop().expect("requested story was appended");
+    let context = Context {
         publisher,
-        sharing_card: sharing_card(db, &s).await?,
-        discussion: Some(crate::discussion::load(db, s.id, comment_page, None).await?),
-        clips: crate::video::load(db, &s).await?,
-        figures: crate::figures::load(db, std::slice::from_ref(&s)).await?,
+        sharing_card,
+        discussion: Some(discussion),
+        clips,
+        figures,
         info,
-        profile: db
-            .query_opt(
-                "SELECT * FROM reader_authors WHERE byline=$1",
-                &[&s.doc.author],
-            )
-            .await?
-            .map(profile),
-        ..Context::default()
+        profile,
+        tags,
+        others,
     };
-    for r in db
-        .query(
-            "SELECT name,slug FROM reader_tags WHERE name=ANY($1)",
-            &[&s.doc.tags],
-        )
-        .await?
-    {
-        context.tags.insert(r.get(0), r.get(1));
-    }
-    // Limit each candidate set independently. No private revision can enter these results.
-    let mut items = vec![s];
-    for other in db.query("
-   WITH anchor AS (SELECT tags,section FROM public_index WHERE id=$1), picks AS (
-       (SELECT i.id,i.published_at,1 AS score FROM public_index i,anchor a
-        WHERE i.id<>$1 AND i.tags && a.tags ORDER BY i.published_at DESC,i.id DESC LIMIT 5)
-       UNION ALL
-       (SELECT i.id,i.published_at,2 FROM public_index i,anchor a
-        WHERE i.id<>$1 AND i.section=a.section ORDER BY i.published_at DESC,i.id DESC LIMIT 5)
-       UNION ALL
-       (SELECT id,published_at,3 FROM public_index WHERE id<>$1 ORDER BY published_at DESC,id DESC LIMIT 5)
-   ), best AS (SELECT id,min(score) score FROM picks GROUP BY id)
-   SELECT p.* FROM best b JOIN published p ON p.id=b.id ORDER BY b.score,p.published_at DESC,p.id DESC LIMIT 5",
-   &[&items[0].id]).await?{
-    items.push(render::unpack_card(&other)?)
- }
-    let photos = render::photos(db, &items).await?;
-    let s = items.remove(0);
-    context.others = items;
     Ok(Html(render::connected(
         &s, &photos, amp, false, &context, channels,
     ))
@@ -209,19 +232,28 @@ pub(crate) fn contains_text(q: &str) -> String {
     value.push('%');
     value
 }
-fn date_archive(parts: &[&str]) -> bool {
-    if parts.is_empty()
-        || parts.len() > 3
-        || parts[0].len() != 4
-        || !parts.iter().all(|p| p.bytes().all(|c| c.is_ascii_digit()))
+// Bind a real date and a constant calendar interval. Keep the indexed
+// publication column unmodified and interpret both ends in Seoul time.
+fn archive_window(parts: &[&str]) -> Option<(jiff::civil::Date, &'static str)> {
+    let span = match parts.len() {
+        1 => "1 year",
+        2 => "1 month",
+        3 => "1 day",
+        _ => return None,
+    };
+    if parts[0].len() != 4
         || parts[1..].iter().any(|s| s.len() != 2)
+        || !parts.iter().all(|s| s.bytes().all(|c| c.is_ascii_digit()))
     {
-        return false;
+        return None;
     }
-    let y = parts[0].parse().unwrap_or_default();
-    let m = parts.get(1).unwrap_or(&"1").parse().unwrap_or_default();
-    let d = parts.get(2).unwrap_or(&"1").parse().unwrap_or_default();
-    jiff::civil::Date::new(y, m, d).is_ok()
+    let y = parts[0].parse().ok()?;
+    if y == 0 {
+        return None;
+    }
+    let m = parts.get(1).unwrap_or(&"01").parse().ok()?;
+    let d = parts.get(2).unwrap_or(&"01").parse().ok()?;
+    Some((jiff::civil::Date::new(y, m, d).ok()?, span))
 }
 fn tag_slug(s: &str) -> Option<String> {
     let slug = s.replace('-', " ");
@@ -293,7 +325,8 @@ async fn listing(
     }
     let mut cat = "";
     let mut tag = String::new();
-    let mut period = String::new();
+    let mut period = None;
+    let mut interval = "1 day";
     let mut writer = None;
     let mut title = match parts.as_slice() {
         [] => "최신 기사".to_owned(),
@@ -305,11 +338,11 @@ async fn listing(
             let Some(fallback) = tag_slug(slug) else {
                 return Ok(missing(false, channels));
             };
+            let query = db
+                .prepare_cached("SELECT name FROM reader_tags WHERE slug=$1")
+                .await?;
             let label = db
-                .query_opt(
-                    "SELECT name FROM reader_tags WHERE slug=$1",
-                    &[&slug.to_ascii_lowercase()],
-                )
+                .query_opt(&query, &[&slug.to_ascii_lowercase()])
                 .await?
                 .map(|r| r.get::<_, String>(0))
                 .unwrap_or(fallback);
@@ -331,11 +364,14 @@ async fn listing(
             writer = Some(p);
             name
         }
-        _ if date_archive(&parts) => {
-            period = parts.join("-");
+        _ => {
+            let Some((start, span)) = archive_window(&parts) else {
+                return Ok(missing(false, channels));
+            };
+            period = Some(start);
+            interval = span;
             format!("{} 기사", parts.join("."))
         }
-        _ => return Ok(missing(false, channels)),
     };
     if !q.is_empty() {
         title = format!("‘{q}’ 검색 결과")
@@ -367,12 +403,14 @@ async fn listing(
       AND CASE WHEN $3::text='' THEN true
                WHEN char_length(lower($9::text))<=2 THEN reader_short_terms(searchable) COLLATE \"C\" @> ARRAY[lower($9)]
                ELSE searchable LIKE lower($3) END
-      AND ($4::text='' OR starts_with(to_char(published_at AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD'),$4))
+      AND ($4::date IS NULL OR (
+           published_at >= ($4::date::timestamp AT TIME ZONE 'Asia/Seoul')
+       AND published_at < (($4::date + $10::text::interval) AT TIME ZONE 'Asia/Seoul')))
       AND ($5::text='' OR byline=$5)
       AND (NOT $8::boolean OR NOT EXISTS(SELECT 1 FROM feed_rules WHERE article_id=public_index.id AND mode='remove'))
       ORDER BY published_at DESC,id DESC LIMIT $7 OFFSET $6)
    SELECT p.*,CASE WHEN $8::boolean THEN (SELECT count(*) FROM visible_comments c WHERE c.article_id=p.id) ELSE 0 END AS replies,CASE WHEN $8::boolean THEN (SELECT saved_at FROM versions v WHERE (v.article_id,v.rev)=(p.id,p.live)) END AS revision_time FROM hits h JOIN published p ON p.id=h.id AND p.live=h.live ORDER BY p.published_at DESC,p.id DESC",
-   &[&cat,&tag,&contains_text(q),&period,&byline,&((page-1)*10),&limit,&feed.is_some(),&literal]).await?;
+   &[&cat,&tag,&contains_text(q),&period,&byline,&((page-1)*10),&limit,&feed.is_some(),&literal,&interval]).await?;
     if rows.is_empty() && !(page == 1 && parts.is_empty() && q.is_empty()) &&
         (feed.is_none() || !db.query_one("SELECT EXISTS(SELECT 1 FROM public_index i JOIN feed_rules r ON i.id=r.article_id WHERE r.mode='remove' AND ($1::text='' OR i.categories @> ARRAY[$1]) AND ($2::text='' OR i.tags @> ARRAY[lower($2)]) AND ($3::text='' OR i.byline=$3))",&[&cat,&tag,&byline]).await?.get::<_,bool>(0)) {
         return Ok((StatusCode::NOT_FOUND, Html(edition::missing(false, q,channels.is_some()))).into_response());
@@ -621,7 +659,8 @@ pub(crate) async fn read(
         let Ok(key) = article_path(cat, slug) else {
             return Ok(missing(false, channels));
         };
-        let row=db.query_opt("SELECT p.* FROM paths a JOIN published p ON p.id=a.article_id WHERE a.path=$1 AND a.active",&[&key]).await?;
+        let query=db.prepare_cached("SELECT p.* FROM paths a JOIN published p ON p.id=a.article_id WHERE a.path=$1 AND a.active").await?;
+        let row = db.query_opt(&query, &[&key]).await?;
         if let Some(row) = row {
             let live = row.get::<_, &str>("path");
             if key != live || no_amp != plain || !path.ends_with('/') {
@@ -767,4 +806,38 @@ pub async fn archive_proof(pool: &deadpool_postgres::Pool, figures_only: bool) -
     }
     dest.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod calendar_test {
+    use super::archive_window;
+
+    #[test]
+    fn periods_begin_on_a_valid_seoul_date() {
+        for (text, start, span) in [
+            ("2025", "2025-01-01", "1 year"),
+            ("2024/02", "2024-02-01", "1 month"),
+            ("2024/02/29", "2024-02-29", "1 day"),
+            ("9999/12/31", "9999-12-31", "1 day"),
+        ] {
+            let parts = text.split('/').collect::<Vec<_>>();
+            let (begin, unit) = archive_window(&parts).unwrap();
+            assert_eq!(begin.to_string(), start);
+            assert_eq!(unit, span);
+        }
+        assert!(archive_window(&[]).is_none());
+        for text in [
+            "",
+            "0000",
+            "２０２４",
+            "2024/2",
+            "2023/02/29",
+            "2024/01/00",
+            "2024/02/29/00",
+            "2001/1a",
+        ] {
+            let parts = text.split('/').collect::<Vec<_>>();
+            assert!(archive_window(&parts).is_none());
+        }
+    }
 }

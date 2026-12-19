@@ -79,31 +79,56 @@ pub async fn photos(
     db: &impl deadpool_postgres::GenericClient,
     stories: &[Story],
 ) -> Result<Photos> {
-    let ids: Vec<i64> = stories.iter().flat_map(|s| s.doc.media_ids()).collect();
+    let mut ids: Vec<i64> = stories.iter().flat_map(|s| s.doc.media_ids()).collect();
     let mut map = Photos::new();
     if ids.is_empty() {
         return Ok(map);
     }
-    for r in db.query("SELECT id,path,thumb,width,height,alt,caption,credit,description,filename,mime FROM media WHERE id=ANY($1)",&[&ids]).await?{
-  let p=Photo{webp:HashMap::new(),variants:HashMap::new(),id:r.get(0),path:r.get(1),thumb:r.get(2),width:r.get(3),height:r.get(4),alt:r.get(5),caption:r.get(6),credit:r.get(7),description:r.get(8),filename:r.get(9),mime:r.get(10)};
-  map.insert(p.id,p);
- }
-    for row in db
-        .query(
+    ids.sort_unstable();
+    ids.dedup();
+
+    // Covers also appear inline and on other cards. Query each media number
+    // once and fetch the rendition map on the same connection or transaction.
+    let (base,variants) = tokio::try_join!(
+        db.prepare_cached("SELECT id,path,thumb,width,height,alt,caption,credit,description,filename,mime
+          FROM media WHERE id=ANY($1)"),
+        db.prepare_cached(
             "SELECT media_id,path,width,height,NULL::text FROM resolved_variants WHERE media_id=ANY($1)
              UNION ALL
              SELECT t.media_id,b.path,t.width,t.height,w.path FROM picture_sources t
              JOIN wp_image_routes b ON b.path_hash=t.original_hash
              JOIN wp_image_routes w ON w.path_hash=t.choice_hash AND w.path=b.path||'.webp'
-             WHERE t.media_id=ANY($1)",
-            &[&ids],
+             WHERE t.media_id=ANY($1)"
         )
-        .await?
-    {
+    )?;
+    let parameters: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&ids];
+    let (images, sizes) =
+        tokio::try_join!(db.query(&base, parameters), db.query(&variants, parameters))?;
+    for r in images {
+        let p = Photo {
+            webp: HashMap::new(),
+            variants: HashMap::new(),
+            id: r.get(0),
+            path: r.get(1),
+            thumb: r.get(2),
+            width: r.get(3),
+            height: r.get(4),
+            alt: r.get(5),
+            caption: r.get(6),
+            credit: r.get(7),
+            description: r.get(8),
+            filename: r.get(9),
+            mime: r.get(10),
+        };
+        map.insert(p.id, p);
+    }
+    for row in sizes {
         if let Some(photo) = map.get_mut(&row.get::<_, i64>(0)) {
-            if let Some(path)=row.get::<_,Option<String>>(4) {
-                photo.webp.insert(row.get(1),(path,row.get(2),row.get(3)));
-            }else{
+            if let Some(path) = row.get::<_, Option<String>>(4) {
+                photo
+                    .webp
+                    .insert(row.get(1), (path, row.get(2), row.get(3)));
+            } else {
                 photo.variants.insert(row.get(1), (row.get(2), row.get(3)));
             }
         }

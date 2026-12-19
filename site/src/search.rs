@@ -92,7 +92,8 @@ pub fn description(doc: &Document) -> String {
 // boundaries and ignoring markup, URLs in attributes, ads and retired blocks.
 fn reading_estimate(d: &Document) -> String {
     fn words(s: &str) -> usize {
-        s.split(|ch: char| !ch.is_alphabetic())
+        // Roman numerals have the Unicode alphabetic property but are numbers.
+        s.split(|ch: char| !ch.is_alphabetic() || ch.is_numeric())
             .filter(|x| !x.is_empty())
             .count()
     }

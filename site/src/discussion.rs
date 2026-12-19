@@ -45,7 +45,7 @@ pub async fn load(
     let limit = if offset.is_some() { 5_i64 } else { 10 };
     let start = offset.or_else(|| number.map(|p| (p - 1) * limit));
     // Each page counts top-level comments. Replies stay with the root on every page.
-    let rows=db.query(r#"
+    let query=db.prepare_cached(r#"
       WITH visible AS MATERIALIZED (SELECT * FROM visible_comments WHERE article_id=$1),
       counts AS (SELECT count(*) total,count(*) FILTER(WHERE parent IS NULL) roots FROM visible),
       batch AS (
@@ -58,7 +58,10 @@ pub async fn load(
         LEFT JOIN batch b ON true LEFT JOIN visible c ON b.id=c.root_id
         WHERE a.id=$1 AND a.live IS NOT NULL AND NOT a.in_trash AND a.published_at<=statement_timestamp()
         ORDER BY CASE WHEN $4 THEN b.posted END DESC,CASE WHEN $4 THEN b.id END DESC,b.posted,b.id,c.posted,c.id
-    "#,&[&article,&start,&limit,&offset.is_some()]).await?;
+    "#).await?;
+    let rows = db
+        .query(&query, &[&article, &start, &limit, &offset.is_some()])
+        .await?;
     let meta = rows.first().ok_or_else(Fault::not_found)?;
     let roots = meta.get::<_, i64>("roots");
     let pages = ((roots + limit - 1) / limit).max(1);

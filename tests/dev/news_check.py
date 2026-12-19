@@ -29,6 +29,55 @@ def listing(path):
     return found
 
 
+def archive_boundaries(db, first):
+    # Reuse five synthetic news rows and restore them for the later XML controls.
+    from reader_check import page
+
+    times = {
+        3001: "2023-12-31 14:59:59.999999+00",
+        3002: "2023-12-31 15:00:00+00",
+        3003: "2024-02-28 15:00:00+00",
+        3004: "2024-02-29 14:59:59.999999+00",
+        3005: "2024-02-29 15:00:00+00",
+    }
+
+    def assign(rows):
+        data = ",".join(f"({key},timestamptz '{value}')" for key, value in rows.items())
+        assert set(rows) == set(times)
+        db.sql(f"UPDATE articles SET published_at=x.t FROM (VALUES {data}) AS x(k,t) WHERE id=x.k")
+
+    before = {n: when.isoformat() for n, when in first if n in times}
+    assign(times)
+    try:
+        for path, numbers in [
+            ("/2023/", [3001]),
+            ("/2024/", [3005, 3004, 3003, 3002]),
+            ("/2024/01/01/", [3002]),
+            ("/2024/02/", [3004, 3003]),
+            ("/2024/02/29/", [3004, 3003]),
+            ("/2024/03/01/", [3005]),
+        ]:
+            for suffix in ("", "?amp=1"):
+                found = page(path + suffix).stories()
+                assert [address.split("?")[0] for address in found] == [
+                    f"/car/test-news-{n}/" for n in numbers
+                ]
+        for address in [
+            "/0000/",
+            "/2024/00/",
+            "/2023/02/29/",
+            "/2024/02/28/",
+            "/2024/2/",
+            "/2024/02/29/page/2/",
+            "/9999/12/31/",
+        ]:
+            check("GET", address, status=404)
+    finally:
+        assign(before)
+    assert listing(ROOT) == first
+    print("Seoul archive year, month, leap day, microsecond boundaries, AMP and 404 OK")
+
+
 def main():
     db = Target("disposable")
     db.sql("""
@@ -90,6 +139,7 @@ def main():
     db.sql("UPDATE articles SET published_at=now()-interval '48 hours' WHERE id=3000")
     check("GET", NEXT, status=404)
     assert ORIGIN + NEXT not in dict(addresses("/sitemap_index.xml"))
+    archive_boundaries(db, first)
     print("News 0, 1000, 1001, KST midnight, title escaping, expiry, scheduled, hidden and future OK")
 
 

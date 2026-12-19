@@ -147,7 +147,7 @@ fn discoverable_feeds_shortlinks_and_reading_time_use_current_visible_copy() {
     story.doc.author = "강 & 박 <기자>".into();
     for (count, label) in [(199, "1분 미만"), (200, "1분"), (399, "1분"), (400, "2분")] {
         story.doc.blocks[0].html = format!(
-            r#"<a href="https://example.com/">0123</a> {}"#,
+            r#"<a href="https://example.com/">0123</a> Ⅱ ② ½ {}"#,
             "한글 123 ".repeat(count)
         );
         for amp in [false, true] {

@@ -116,7 +116,8 @@ pub fn parse(value: Value) -> Result<Value> {
 }
 
 pub async fn load(db: &Client) -> Result<(bool, Option<Value>)> {
-    let row=db.query_one("SELECT (SELECT count(*)=6 FROM info_pages),(SELECT profile FROM publisher_identity WHERE singleton)",&[]).await?;
+    let query=db.prepare_cached("SELECT (SELECT count(*)=6 FROM info_pages),(SELECT profile FROM publisher_identity WHERE singleton)").await?;
+    let row = db.query_one(&query, &[]).await?;
     Ok((
         row.get(0),
         row.get::<_, Option<Value>>(1).map(parse).transpose()?,

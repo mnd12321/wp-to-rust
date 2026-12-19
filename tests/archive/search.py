@@ -98,7 +98,16 @@ def reading_time(doc):
             texts = (block.get("caption") or "", block.get("credit") or "")
         else:
             texts = (unescape(re.sub(r"<[^>]+>", "", block.get("html") or "")),)
-        count += sum(len(re.findall(r"[^\W\d_]+", text)) for text in texts)
+        # Python word characters also include letter numbers such as Ⅱ.
+        for text in texts:
+            for term in re.findall(r"[^\W\d_]+", text):
+                if term.isalpha():
+                    count += 1
+                else:
+                    count += sum(
+                        char.isalpha() and (not pos or not term[pos - 1].isalpha())
+                        for pos, char in enumerate(term)
+                    )
     return f"{count // 200}분" if count >= 200 else "1분 미만"
 
 
