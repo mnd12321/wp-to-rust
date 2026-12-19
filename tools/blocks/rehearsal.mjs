@@ -7,9 +7,11 @@ import {parseFragment} from "parse5";
 import {fileURLToPath} from "node:url";
 import {projectArticle,hash,makeIndex,mediaKey} from "./archive.mjs";
 import {transform} from "./transform.mjs";
+import {cleanDescription,earlierDescriptions} from "./metadata.mjs";
 process.umask(0o077);
 const base=fileURLToPath(new URL("../../.local/",import.meta.url));
 const dir=base+"dev/archive/";
+const previous=await earlierDescriptions(base);
 const src=base+"analysis/";
 const lines=path=>createInterface({input:createReadStream(path).pipe(createGunzip()),crlfDelay:Infinity});
 const plain=node=>node.nodeName==="#text"?node.value:(node.childNodes||[]).map(plain).join("");
@@ -28,7 +30,7 @@ for await(const line of lines(dir+"metadata.jsonl.gz")){
 for(const row of (await readFile(src+"published.tsv","utf8")).trim().split("\n")){
  const [id,path]=row.split("\t");urls.set(id,path);
 }
-const log={articles:0,blocks:0,images:0,emptyAds:0,protected:0,changed:0,missingFeature:0,hold:0,reviews:{},failures:{}};
+const log={articles:0,reviewSnippets:0,preservedSnippets:0,blocks:0,images:0,emptyAds:0,protected:0,changed:0,missingFeature:0,hold:0,reviews:{},failures:{}};
 const archive=createWriteStream(dir+"posts.tmp");
 const compressed=createGzip({level:3});compressed.pipe(archive);
 const review=[];
@@ -49,10 +51,18 @@ for await(const line of lines(src+"public-blocks.tsv.gz")){
      title:decode(item.title),category,categories:categories.map(t=>t.slug),author:item.author,
      slug,excerpt:decode(item.excerpt),tags:terms.filter(t=>t.kind==="post_tag").map(t=>decode(t.name)),
      featured:Number(m._thumbnail_id)||null,focus:decode(m.rank_math_focus_keyword),
-     seoDescription:m.rank_math_description==="%excerpt%"?"":decode(m.rank_math_description),
+     seoDescription:cleanDescription(decode(m.rank_math_description)),
      seoTitle:m.rank_math_title?.trim()==="%title% %page% %sep% %sitename%"?"":decode(m.rank_math_title),
      blocks:blocks.map(({source,...b},i)=>({...b,sourceKey:hash(id+"/"+i+"/"+source)}))
    };
+   const searchReview=previous.review.has(id);
+   if(searchReview){
+     if(doc.seoDescription||doc.excerpt)throw Error("unexpected override on held description");
+     log.reviewSnippets++;
+   }else if(!doc.seoDescription&&!doc.excerpt){
+     doc.seoDescription=previous.description(id,path,()=>doc.blocks.filter(b=>b.kind==="paragraph").map(b=>plain(parseFragment(b.html||""))));
+     if(doc.seoDescription)log.preservedSnippets++;
+   }
    log.articles++;log.blocks+=blocks.length;log.images+=references.length;log.changed+=Number(raw!==cleaned);
    log.emptyAds+=blocks.filter(b=>b.kind==="legacy"&&b.html==="").length;
    log.protected+=blocks.filter(b=>b.kind==="legacy"&&b.html!=="").length;
@@ -67,7 +77,7 @@ for await(const line of lines(src+"public-blocks.tsv.gz")){
       const key=mediaKey(decodeURIComponent(b.variant.slice("/wp-content/uploads/".length)));
       dimensions[b.variant]=index.dimensions.get(key);
    }
-   const record={id:Number(id),path,doc,dimensions,source:blocks.map(b=>b.source),hash:hash(cleaned),hold:warnings.length>0,
+   const record={id:Number(id),path,doc,searchReview,dimensions,source:blocks.map(b=>b.source),hash:hash(cleaned),hold:warnings.length>0,
      guid:item.guid,published:item.published,modified:item.modified};
    if(!compressed.write(JSON.stringify(record)+"\n"))await once(compressed,'drain');
  }catch(e){
@@ -82,5 +92,5 @@ log.uniqueLocal=index.used.size;
 await writeFile(dir+"review.json",JSON.stringify(review));
 await writeFile(dir+"result.json",JSON.stringify(log,null,2));
 console.log(JSON.stringify(log,(k,v)=>Array.isArray(v)?[v.length,...v.slice(0,4)]:v).slice(0,1300));
-if(Object.keys(log.failures).length||log.articles!==urls.size||log.images!==45173)process.exitCode=1;
+if(Object.keys(log.failures).length||log.reviewSnippets!==previous.review.size||log.articles!==urls.size||log.images!==45173)process.exitCode=1;
 else await rename(dir+"posts.tmp",dir+"posts.jsonl.gz");

@@ -175,7 +175,10 @@ pub fn listing(stories: &[Story], photos: &Photos, view: Collection<'_>) -> Stri
         title = "이콘밍글 - 다양한 경제 정보와 뉴스가 모여 있는 이콘밍글".into();
         let desc = "다양한 경제 정보와 뉴스가 모여 있는 이콘밍글";
         write!(head,r#"<link rel="canonical" href="{ORIGIN}/"><meta name="description" content="{desc}"><meta property="og:locale" content="ko_KR"><meta property="og:type" content="website"><meta property="og:title" content="{title}"><meta property="og:description" content="{desc}"><meta property="og:url" content="{ORIGIN}/"><meta property="og:site_name" content="이콘밍글">"#).unwrap();
-        head.push_str(&json_ld(&json!({"@context":"https://schema.org","@type":"WebSite","url":format!("{ORIGIN}/"),"name":"이콘밍글","inLanguage":"ko-KR"})));
+        let mut site = crate::search::site();
+        site["@context"] = json!("https://schema.org");
+        head.push_str(&json_ld(&site));
+        head.push_str(&crate::search::image_tags(&crate::search::brand_image()));
     } else {
         if view.page > 1 {
             title = format!("{} {}페이지 - 이콘밍글", view.title, view.page)

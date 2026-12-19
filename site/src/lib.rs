@@ -6,6 +6,7 @@ mod files;
 pub mod media;
 mod pages;
 pub mod render;
+pub mod search;
 mod store;
 mod syndication;
 pub mod transfer;
@@ -162,6 +163,7 @@ pub fn app(pool: Pool) -> Router {
         )
         .route("/desk", get(editor))
         .route("/desk/{*rest}", get(editor))
+        .route("/api/search-preview", post(search::preview))
         .route("/api/articles", get(db::index).post(db::save))
         .route("/api/articles/{id}", get(db::one))
         .route("/api/articles/{id}/versions", get(db::versions))

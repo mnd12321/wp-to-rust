@@ -1,0 +1,161 @@
+//! Search and sharing metadata. Only the canonical URL, never the preview origin, is emitted.
+use crate::{
+    domain::{Document, escape as e, section},
+    edition::{Profile, json_ld},
+    render::{ORIGIN, Photos, Story, iso, text_only},
+};
+use serde_json::{Value, json};
+use std::fmt::Write;
+const SHARE_IMAGE: &str = "/wp-content/uploads/2023/10/이콘밍글-설명.jpg";
+
+// Same preparation as draft save, without database access or revision creation.
+pub async fn preview(
+    axum::Json(mut doc): axum::Json<Document>,
+) -> crate::Result<axum::Json<Value>> {
+    doc.prepare(false)?;
+    Ok(axum::Json(
+        json!({"path":doc.path(),"title":title(&doc),"description":description(&doc)}),
+    ))
+}
+pub fn title(doc: &Document) -> &str {
+    if doc.seo_title.trim().is_empty() {
+        &doc.title
+    } else {
+        doc.seo_title.trim()
+    }
+}
+pub fn description(doc: &Document) -> String {
+    let seo = doc.seo_description.trim();
+    if !seo.is_empty() && !seo.contains("%excerpt%") {
+        return seo.to_owned();
+    }
+    if !doc.excerpt.trim().is_empty() {
+        return doc.excerpt.trim().to_owned();
+    }
+    let first = doc
+        .blocks
+        .iter()
+        .filter(|b| b.kind == "paragraph")
+        .map(|b| {
+            text_only(&b.html)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .find(|s| !s.is_empty())
+        .unwrap_or_else(|| doc.title.clone());
+    let mut chars = first.chars();
+    let mut snippet: String = chars.by_ref().take(160).collect();
+    if chars.next().is_some_and(|c| !c.is_whitespace())
+        && let Some((words, _)) = snippet.rsplit_once(' ')
+        && words.chars().count() >= 110
+    {
+        snippet = words.to_string();
+    }
+    snippet.trim().to_owned()
+}
+pub fn brand_image() -> Value {
+    let url = format!("{ORIGIN}{SHARE_IMAGE}");
+    json!({"@type":"ImageObject","@id":url,"url":url,"width":1200,"height":630,"caption":"이콘밍글","encodingFormat":"image/jpeg"})
+}
+pub fn image_tags(image: &Value) -> String {
+    let src = e(image["url"].as_str().unwrap_or_default());
+    let alternate = e(image["caption"].as_str().unwrap_or_default());
+    let mime = e(image["encodingFormat"].as_str().unwrap_or_default());
+    let mut result = format!(
+        r#"<meta property="og:image" content="{src}"><meta property="og:image:secure_url" content="{src}"><meta property="og:image:width" content="{}"><meta property="og:image:height" content="{}"><meta name="twitter:image" content="{src}">"#,
+        image["width"], image["height"]
+    );
+    if !alternate.is_empty() {
+        write!(result,r#"<meta property="og:image:alt" content="{alternate}"><meta name="twitter:image:alt" content="{alternate}">"#).unwrap();
+    }
+    if !mime.is_empty() {
+        write!(
+            result,
+            r#"<meta property="og:image:type" content="{mime}">"#
+        )
+        .unwrap()
+    }
+    result
+}
+pub fn site() -> Value {
+    json!({"@type":"WebSite","@id":format!("{ORIGIN}/#website"),"url":format!("{ORIGIN}/"),"name":"이콘밍글","inLanguage":"ko-KR",
+       "publisher":{"@type":["NewsMediaOrganization","Organization"],"@id":format!("{ORIGIN}/#organization"),"name":"이콘밍글","url":format!("{ORIGIN}/")}})
+}
+pub fn article(s: &Story, photos: &Photos, profile: Option<&Profile>, amp: bool) -> String {
+    let d = &s.doc;
+    let category = section(&d.category).unwrap_or("뉴스");
+    let url = format!("{ORIGIN}{}", s.path);
+    let text = description(d);
+    let title = e(title(d));
+    let desc = e(&text);
+    let posted = iso(s.published);
+    let modified = iso(s.updated);
+    let link = e(&url);
+    let mut result = format!(
+        r#"<link rel="canonical" href="{link}"><meta name="description" content="{desc}"><meta property="og:locale" content="ko_KR"><meta property="og:type" content="article"><meta property="og:site_name" content="이콘밍글"><meta property="og:title" content="{title}"><meta property="og:description" content="{desc}"><meta property="og:url" content="{link}"><meta property="article:section" content="{category}"><meta property="article:published_time" content="{posted}"><meta property="article:modified_time" content="{modified}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{title}"><meta name="twitter:description" content="{desc}">"#
+    );
+    if !amp {
+        write!(result, r#"<link rel="amphtml" href="{link}?amp=1">"#).unwrap()
+    }
+    if !d.focus.is_empty() {
+        write!(
+            result,
+            r#"<meta name="keywords" content="{}">"#,
+            e(&d.focus)
+        )
+        .unwrap()
+    }
+    for tag in &d.tags {
+        write!(
+            result,
+            r#"<meta property="article:tag" content="{}">"#,
+            e(tag)
+        )
+        .unwrap()
+    }
+    // A missing featured image on existing articles uses the site's recorded sharing card.
+    let picture = if let Some(pic) = d.featured.and_then(|id| photos.get(&id)) {
+        let src = format!("{ORIGIN}{}", pic.path);
+        let label = if pic.alt.is_empty() {
+            &d.title
+        } else {
+            &pic.alt
+        };
+        json!({"@type":"ImageObject","@id":src,"url":src,"width":pic.width,"height":pic.height,
+        "caption":label,"encodingFormat":pic.mime,"inLanguage":"ko-KR"})
+    } else {
+        brand_image()
+    };
+    result.push_str(&image_tags(&picture));
+    let mut author = if d.author.is_empty() {
+        json!({"@type":"Organization","name":"이콘밍글 편집국"})
+    } else {
+        json!({"@type":"Person","name":d.author})
+    };
+    if let Some(p) = profile {
+        let path = format!("{ORIGIN}{}", p.path);
+        author["url"] = json!(path);
+        author["@id"] = json!(path);
+        if !p.summary.is_empty() {
+            author["description"] = json!(p.summary)
+        }
+    }
+    let homepage = site();
+    let page = json!({"@type":"WebPage","@id":format!("{url}#webpage"),"url":url,"name":d.title,"inLanguage":"ko-KR",
+        "datePublished":posted,"dateModified":modified,"isPartOf":homepage,"primaryImageOfPage":{"@id":picture["@id"]},
+        "breadcrumb":{"@id":format!("{url}#breadcrumb")}});
+    let schema = json!({"@context":"https://schema.org","@type":"NewsArticle","@id":format!("{url}#richSnippet"),
+        "url":url,"headline":d.title,"name":d.title,"inLanguage":"ko-KR","description":text,"image":picture,
+        "datePublished":posted,"dateModified":modified,"mainEntityOfPage":page,"publisher":homepage["publisher"],
+        "author":author,"articleSection":category,"keywords":d.tags});
+    let crumbs = json!({"@context":"https://schema.org","@type":"BreadcrumbList","@id":format!("{url}#breadcrumb"),
+    "itemListElement":[
+      {"@type":"ListItem","position":1,"name":"홈","item":format!("{ORIGIN}/")},
+      {"@type":"ListItem","position":2,"name":category,"item":format!("{ORIGIN}/category/{}/",d.category)},
+      {"@type":"ListItem","position":3,"name":d.title,"item":url}
+    ]});
+    result.push_str(&json_ld(&schema));
+    result.push_str(&json_ld(&crumbs));
+    result
+}

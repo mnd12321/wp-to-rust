@@ -1,0 +1,174 @@
+"""Validate both SSR heads against the private, offline article and SEO snapshots."""
+
+import csv
+from datetime import datetime
+from html import escape
+from html.parser import HTMLParser
+import gzip
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2] / ".local"
+OUT = ROOT / "dev/archive"
+PRIOR = ROOT / "analysis"
+ORIGIN = "https://econmingle.com"
+
+
+class Head(HTMLParser):
+    def __init__(self, text):
+        super().__init__()
+        self.tags = {}
+        self.values = []
+        self.node = None
+        self.feed(text.partition("</head>")[0])
+        self.close()
+
+    def handle_starttag(self, tag, pairs):
+        info = dict(pairs)
+        if tag == "title" or (tag == "script" and info.get("type") == "application/ld+json"):
+            self.node = tag
+            self.buffer = []
+        if tag in {"meta", "link"}:
+            key = info.get("property") or info.get("name") or info.get("rel")
+            if key and key not in {"article:tag", "alternate"}:
+                self.tags.setdefault(key, info.get("content") or info.get("href"))
+
+    def handle_endtag(self, tag):
+        if tag == self.node:
+            text = "".join(self.buffer)
+            if tag == "title":
+                self.tags[tag] = text
+            else:
+                self.values.append(json.loads(text))
+            self.node = None
+
+    def handle_data(self, data):
+        if self.node:
+            self.buffer.append(data)
+
+
+def samples():
+    for name in [
+        "article",
+        "old71219",
+        "old80045",
+        "old70820",
+        "nofeature1",
+        "nofeature2",
+        "article-77027",
+        "article-81227",
+        "article-10268",
+    ]:
+        tags = Head((ROOT / "http" / f"{name}.body").read_text()).tags
+        yield tags["canonical"], tags
+
+
+def verify(post, row, amp, old, prior):
+    assert row["id"] == post["id"] and row["amp"] is amp
+    doc = post["doc"]
+    head = Head(row["html"])
+    tags = head.tags
+    url = ORIGIN + post["path"]
+    assert tags["canonical"] == tags["og:url"] == url
+    assert tags.get("amphtml") == (None if amp else url + "?amp=1")
+    assert tags["robots"] == "noindex,nofollow"
+    title = doc["seoTitle"].strip() or doc["title"].strip()
+    assert title == tags["title"] == tags["og:title"] == tags["twitter:title"]
+    description = tags["description"]
+    assert description and description == tags["og:description"] == tags["twitter:description"]
+    assert not re.search(r"%[a-z_]+%|AI로 자동 요약", title + description, re.I)
+    explicit = doc["seoDescription"].strip() or doc["excerpt"].strip()
+    if explicit:
+        assert explicit == description
+    if url in old:
+        source = old[url]
+        assert title == source["title"] == source["og:title"] == source["twitter:title"]
+        assert (source["description"] != description) is post["searchReview"]
+    if str(post["id"]) in prior:
+        assert (description != prior[str(post["id"])]["description"]) is post["searchReview"]
+    article, crumbs = head.values
+    assert article["@type"] == "NewsArticle" and article["@id"] == url + "#richSnippet"
+    assert article["headline"] == doc["title"].strip()
+    assert article["description"] == description
+    assert article["image"]["url"] == tags["og:image"] == tags["twitter:image"]
+    assert article["author"]["name"] == doc["author"].strip()
+    assert article["mainEntityOfPage"]["url"] == url
+    assert article["mainEntityOfPage"]["@id"] == url + "#webpage"
+    assert crumbs["@id"] == url + "#breadcrumb" and crumbs["itemListElement"][-1]["item"] == url
+    published, modified = [datetime.fromisoformat(post[k]) for k in ("published", "modified")]
+    assert article["datePublished"] == tags["article:published_time"]
+    assert article["dateModified"] == tags["article:modified_time"]
+    assert datetime.fromisoformat(article["datePublished"]) == published
+    assert datetime.fromisoformat(article["dateModified"]) == max(published, modified)
+    return title, description
+
+
+def report(queue, ledger):
+    """No external links, scripts, remote resources, retired text or inline event handlers."""
+    assert len(ledger) == len(queue) == 83
+    fd, name = tempfile.mkstemp(dir=OUT)
+    with os.fdopen(fd, "w") as f:
+        f.write("""<!doctype html><html lang=ko><meta charset=utf-8>
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+        <meta name=viewport content="width=device-width, initial-scale=1">
+        <title>이콘밍글 검색 설명 검토</title>
+        <style>body{font:16px/1.65 system-ui;margin:4em auto;max-width:740px;padding:0 24px;color:#152641}
+        article{border-top:1px solid #ccd6e3;padding:25px 0;break-inside:avoid}h2{font-size:19px;margin:.3em 0}
+        small{color:#416183}strong{color:#1454ae}code{display:block;overflow-wrap:anywhere;font-size:12px}
+        p{margin:.3em 0 1em}header{margin-bottom:32px}h1{letter-spacing:-.03em;line-height:1.3}
+        </style><header><strong>이콘밍글 편집실</strong><h1>검색 설명 검토 · 83건</h1>
+        <p>삭제한 영역에서 설명을 가져오던 기사입니다. 보존한 첫 문단에서 추린 문구가 내용을 잘 요약하는지 확인해 주세요.
+        글에 맞는 설명을 편집실에서 입력하면 자동 문구보다 우선합니다.</p>
+        <small>내부 검토용 · 발행 전 · 검색 유입 상위 기사를 먼저 표시합니다.</small></header>""")
+        for i, row in enumerate(ledger, 1):
+            ident = int(row[1])
+            title, snippet, path = queue[ident]
+            assert row[2] == ORIGIN + path
+            f.write(
+                f'<article id="p{ident}"><small>{i:02} / 83 · 기사 {ident} · {len(snippet)}자</small>'
+                f"<h2>{escape(title)}</h2><p>{escape(snippet)}</p><code>{escape(path)}</code></article>"
+            )
+        f.write("</html>")
+    os.replace(name, OUT / "seo-replacements.html")
+
+
+def main():
+    if not __debug__:
+        raise SystemExit("Run without -O")
+    old = dict(samples())
+    assert len(old) == 9
+    prior = json.loads((PRIOR / "fallback-heads.json").read_text())
+    with (PRIOR / "seo-review.csv").open(encoding="utf-8-sig") as handle:
+        ledger = list(csv.reader(handle))[1:]
+    urls, ids, queue = set(), set(), {}
+    rows = iter(sys.stdin.buffer)
+    with gzip.open(OUT / "posts.jsonl.gz") as src:
+        for raw in src:
+            post = json.loads(raw)
+            ident = post["id"]
+            try:
+                result = [verify(post, json.loads(next(rows)), amp, old, prior) for amp in (False, True)]
+                assert result[0] == result[1]
+            except Exception:
+                print("Head mismatch on post", ident, file=sys.stderr)
+                raise
+            assert ident not in ids
+            urls.add(ORIGIN + post["path"])
+            ids.add(ident)
+            if post["searchReview"]:
+                queue[ident] = (*result[0], post["path"])
+    assert next(rows, None) is None
+    assert len(urls) == len(ids) == 10388 and set(old) <= urls
+    assert len(prior) == 88 and set(map(int, prior)) <= ids
+    report(queue, ledger)
+    print(
+        f"{len(urls) * 2} heads, {len(old)} saved pages, {len(prior)} saved descriptions, {len(queue)} editorial reviews OK"
+    )
+
+
+if __name__ == "__main__":
+    main()

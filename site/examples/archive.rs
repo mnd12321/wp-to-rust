@@ -25,7 +25,7 @@ struct Entry {
     modified: DateTime<Utc>,
     dimensions: HashMap<String, (i32, i32)>,
 }
-fn run(mut e: Entry, export: bool) -> Result<(usize, bool), String> {
+fn run(mut e: Entry, export: bool, heads: bool) -> Result<(usize, bool), String> {
     if e.source.len() != e.doc.blocks.len() {
         return Err("block count".into());
     }
@@ -111,6 +111,13 @@ fn run(mut e: Entry, export: bool) -> Result<(usize, bool), String> {
                 return Err("missing photo in SSR".into());
             }
         }
+        if heads {
+            let head = html.split_once("<style").ok_or("head structure")?.0;
+            println!(
+                "{}",
+                serde_json::json!({"id":story.id,"amp":amp,"html":head})
+            );
+        }
         if amp && export {
             println!("{}", serde_json::json!({"id":story.id,"html":html}))
         }
@@ -121,10 +128,12 @@ fn main() {
     let mut failures = HashMap::<String, Vec<i64>>::new();
     let (mut posts, mut blocks, mut review) = (0, 0, 0);
     let export = std::env::args().any(|s| s == "--amp");
+    let heads = std::env::args().any(|s| s == "--heads");
+    assert!(!(heads && export));
     for line in io::stdin().lock().lines() {
         let e: Entry = serde_json::from_str(&line.unwrap()).expect("invalid offline record");
         let id = e.id;
-        match run(e, export) {
+        match run(e, export, heads) {
             Ok((n, hold)) => {
                 posts += 1;
                 blocks += n;

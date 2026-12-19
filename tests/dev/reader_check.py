@@ -72,7 +72,9 @@ def pair(path, port):
         assert item.one("link", rel="canonical")["href"] == canonical
         assert item.one("meta", property="og:url")["content"] == canonical
         assert item.structured[0]["@type"] == "NewsArticle"
-        assert item.structured[0]["mainEntityOfPage"]["@id"] == canonical
+        assert item.structured[0]["mainEntityOfPage"]["url"] == canonical
+        assert item.structured[0]["mainEntityOfPage"]["@id"] == canonical+"#webpage"
+        assert item.structured[0]["@id"]==canonical+"#richSnippet"
         assert item.structured[0]["datePublished"].endswith("+09:00")
         assert item.structured[0]["dateModified"].endswith("+09:00")
         assert any(s["@type"] == "BreadcrumbList" for s in item.structured)

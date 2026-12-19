@@ -43,7 +43,7 @@ for p in meta["articles"]:
             for field in ["caption", "alt"]:
                 b[field] = html.unescape(b[field])
     description = p["seo"] or ""
-    if description == "%excerpt%":
+    if description and all(token=="%excerpt%" for token in description.split()):
         description = ""
     doc = dict(
         title=html.unescape(p["title"]),

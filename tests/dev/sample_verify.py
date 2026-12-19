@@ -58,7 +58,8 @@ def main():
             published, modified = (datetime.fromisoformat(p[key]) for key in ("published", "modified"))
             assert datetime.fromisoformat(ld["datePublished"]) == published
             assert datetime.fromisoformat(ld["dateModified"]) == max(published, modified)
-            assert ld["mainEntityOfPage"]["@id"] == "https://econmingle.com" + p["path"]
+            assert ld["mainEntityOfPage"]["url"] == "https://econmingle.com" + p["path"]
+            assert ld["mainEntityOfPage"]["@id"] == "https://econmingle.com" + p["path"] + "#webpage"
             assert ("<html amp" in page) == bool(suffix)
             for b in d["blocks"]:
                 if b["kind"] != "image":

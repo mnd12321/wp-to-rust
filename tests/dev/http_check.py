@@ -159,6 +159,16 @@ def main():
             },
         ],
     }
+    preview = "/api/search-preview"
+    before = check("GET", "/api/articles")["total"]
+    check("POST", preview, doc, 403, {})
+    check("POST", preview, dict(doc, slug="bad/slug"), 422)
+    rendition = check("POST", preview, doc)
+    assert rendition["title"] == doc["title"] and rendition["description"] == "첫 검색 설명"
+    assert rendition["path"] == "/economy/" + quote(doc["slug"]).lower() + "/"
+    auto = check("POST", preview, dict(doc, seoDescription="%excerpt%", slug="", seoTitle=" 직접 쓴 제목 "))
+    assert auto == {"path": "", "title": "직접 쓴 제목", "description": "안녕하세요 첫 본문"}
+    assert check("GET", "/api/articles")["total"] == before
     cmd = req(doc)
     post = check("POST", "/api/articles", cmd)
     assert post["version"] == 1 and post["status"] == "draft"

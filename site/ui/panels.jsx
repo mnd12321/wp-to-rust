@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from "react";
 import {CalendarDays,ChevronDown,Monitor,Smartphone,ExternalLink,History,ImagePlus,Undo2,Trash2,Check,FileText,Clock,X} from "lucide-react";
-import {Field,Categories,ErrorBox,Modal,Spinner,Status,useResource,Icon} from "./common.jsx";
+import {api,Field,Categories,ErrorBox,Modal,Spinner,Status,useResource,Icon} from "./common.jsx";
 import {dateTime,renderLocalTime,sections,splitTags} from "./model.mjs";
 const viewText=doc=>doc.blocks.map(b=>b.kind==="image"?"[사진] "+[b.caption,b.credit].filter(Boolean).join(" / "):b.html?.replace(/<[^>]+>/g,"")).filter(Boolean).join("\n\n");
 const actionTitle={save:"임시 저장",publish:"발행",schedule:"예약",cancel:"예약 취소",trash:"휴지통",restore:"복구",unpublish:"비공개 전환",import:"이관"};
@@ -61,6 +61,30 @@ function Tags({doc,update}){
  const [text,set]=useState(doc.tags.join(", "));
  return <Field label="태그" placeholder="쉼표로 구분" value={text} update={str=>{set(str);update({tags:splitTags(str)})}} onBlur={()=>set(doc.tags.join(", "))}/>
 }
+function SearchPreview({doc}){
+ const [rendered,set]=useState(null);
+ useEffect(()=>{
+   const controller=new AbortController();
+   const {signal}=controller;
+   const timer=setTimeout(async()=>{
+     try{
+       const data=await api("search-preview",{method:"POST",body:doc,signal});
+       if(!signal.aborted)set({doc,data});
+     }catch(error){
+       if(!signal.aborted)set({doc,error:error.message});
+     }
+   },260);
+   return ()=>{clearTimeout(timer); controller.abort()};
+ },[doc]);
+ const current=rendered?.doc===doc?rendered:null;
+ if(current?.error)return <ErrorBox error={current.error}/>;
+ const data=current?.data;
+ return <div className="snippet" aria-busy={!data}>
+   <small>econmingle.com › {doc.category}</small>
+   <strong>{data?.title||doc.seoTitle.trim()||doc.title.trim()||"글 제목"}</strong>
+   <p>{data?(data.description||"검색 설명을 입력하세요."):"미리보기 업데이트 중…"}</p>
+ </div>
+}
 export function Settings({doc,post,patch,photo,openMedia,history,commit,close,busy}){
  const [tab,set]=useState("article");
  const live=post?.liveVersion;
@@ -90,11 +114,11 @@ export function Settings({doc,post,patch,photo,openMedia,history,commit,close,bu
     {post?.id&&<section>{live&&<button className="link" onClick={()=>commit("unpublish")} disabled={busy}>비공개로 전환</button>}<button className="link danger" disabled={busy} onClick={()=>commit("trash")}><Trash2/>휴지통으로 이동</button></section>}
    </>:<section>
      <h3>검색 결과 미리보기</h3>
-     <div className="snippet"><small>econmingle.com › {doc.category}</small><strong>{doc.seoTitle||doc.title||"글 제목"}{!doc.seoTitle&&" - 이콘밍글"}</strong><p>{doc.seoDescription||doc.excerpt||doc.blocks.find(b=>b.kind==="paragraph")?.html?.replace(/<[^>]+>/g,"")||"검색 설명을 입력하세요."}</p></div>
+     <SearchPreview doc={doc}/>
      <Field label="SEO 제목" multi rows={2} maxLength={300} value={doc.seoTitle} update={seoTitle=>patch({seoTitle})} placeholder="기본값은 글 제목" help={doc.seoTitle.length+"자"}/>
      <Field label="검색 설명" multi rows={5} maxLength={1000} value={doc.seoDescription} update={seoDescription=>patch({seoDescription})} help={doc.seoDescription.length+"자"}/>
      <Field label="핵심 키워드" maxLength={400} value={doc.focus} update={focus=>patch({focus})}/>
-     <p className="muted">미리보기는 입력한 값으로 구성됩니다. 실제 검색 결과는 달라질 수 있습니다.</p>
+     <p className="muted">검색 설명을 비워 두면 발췌나 첫 본문 문단을 사용합니다. 검색 서비스에서 보이는 문구는 달라질 수 있습니다.</p>
    </section>}
  </aside>
 }

@@ -1,10 +1,10 @@
 use crate::{
     Result,
-    domain::{Document, clean_html, clean_preserved, escape as e, plain, section, time_kst},
+    domain::{Document, clean_html, clean_preserved, escape as e, plain, time_kst},
     edition::{self, Context, Layout},
 };
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{collections::HashMap, fmt::Write};
 use tokio_postgres::Row;
 
@@ -74,22 +74,7 @@ pub fn text_only(html: &str) -> String {
         .replace("&#39;", "'")
         .replace("&amp;", "&")
 }
-pub fn description(doc: &Document) -> String {
-    for candidate in [&doc.seo_description, &doc.excerpt] {
-        if !candidate.trim().is_empty() {
-            return candidate.trim().to_owned();
-        }
-    }
-    doc.blocks
-        .iter()
-        .filter(|b| b.kind == "paragraph")
-        .map(|b| text_only(&b.html))
-        .find(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| doc.title.clone())
-        .chars()
-        .take(160)
-        .collect()
-}
+pub use crate::search::description;
 pub fn main_image<'a>(d: &Document, p: &'a Photos) -> Option<&'a Photo> {
     d.featured
         .or_else(|| d.blocks.iter().find_map(|b| b.asset))
@@ -274,62 +259,20 @@ pub(crate) fn connected(
     context: &Context,
 ) -> String {
     let d = &s.doc;
-    let title = if d.seo_title.trim().is_empty() {
-        format!("{} - 이콘밍글", d.title)
-    } else {
-        d.seo_title.clone()
-    };
-    let desc = description(d);
-    let url = format!("{ORIGIN}{}", s.path);
-    let category = section(&d.category).unwrap_or("뉴스");
+    let title = crate::search::title(d);
+    let meta = crate::search::article(s, photos, context.profile.as_ref(), amp);
+    let posted = iso(s.published);
+    let modified = iso(s.updated);
     let byline = if d.author.is_empty() {
         "이콘밍글 편집국"
     } else {
-        d.author.as_str()
+        &d.author
     };
-    let image = main_image(d, photos);
-    let posted = iso(s.published);
-    let modified = iso(s.updated);
-    let mut schema = json!({"@context":"https://schema.org","@type":"NewsArticle","@id":format!("{url}#article"),"headline":d.title,
- "datePublished":posted,"dateModified":modified,"description":desc,"mainEntityOfPage":{"@type":"WebPage","@id":url},
- "publisher":{"@type":"Organization","name":"이콘밍글","url":ORIGIN},"author":{"@type":"Person","name":byline},
- "inLanguage":"ko-KR","articleSection":category,"keywords":d.tags});
-    let mut meta = format!(
-        r#"<link rel="canonical" href="{}"><meta name="description" content="{}"><meta property="og:locale" content="ko_KR"><meta property="og:type" content="article"><meta property="og:site_name" content="이콘밍글"><meta property="og:title" content="{}"><meta property="og:description" content="{}"><meta property="og:url" content="{}"><meta property="article:published_time" content="{posted}"><meta property="article:modified_time" content="{modified}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{}"><meta name="twitter:description" content="{}">"#,
-        e(&url),
-        e(&desc),
-        e(&title),
-        e(&desc),
-        e(&url),
-        e(&title),
-        e(&desc)
-    );
-    if !amp {
-        write!(meta, r#"<link rel="amphtml" href="{}?amp=1">"#, e(&url)).unwrap()
-    }
-    if !d.focus.is_empty() {
-        write!(meta, r#"<meta name="keywords" content="{}">"#, e(&d.focus)).unwrap()
-    }
-    if let Some(pic) = image {
-        let img = format!("{ORIGIN}{}", pic.path);
-        schema["image"] =
-            json!({"@type":"ImageObject","url":img,"width":pic.width,"height":pic.height});
-        write!(meta,r#"<meta property="og:image" content="{}"><meta property="og:image:width" content="{}"><meta property="og:image:height" content="{}"><meta name="twitter:image" content="{}">"#,e(&img),pic.width,pic.height,e(&img)).unwrap()
-    }
     let author = if let Some(p) = &context.profile {
-        schema["author"]["url"] = json!(format!("{ORIGIN}{}", p.path));
         format!(r#"<a href="{}" rel="author">{}</a>"#, e(&p.path), e(byline))
     } else {
         e(byline)
     };
-    let breadcrumbs = json!({"@context":"https://schema.org","@type":"BreadcrumbList",
-    "@id":format!("{url}#breadcrumb"),"itemListElement":[
-     {"@type":"ListItem","position":1,"name":"홈","item":format!("{ORIGIN}/")},
-     {"@type":"ListItem","position":2,"name":category,"item":format!("{ORIGIN}/category/{}/",d.category)},
-     {"@type":"ListItem","position":3,"name":d.title,"item":url}
-    ]});
-    meta.push_str(&edition::json_ld(&schema));
-    meta.push_str(&edition::json_ld(&breadcrumbs));
     let tags = edition::tag_links(&d.tags, context);
     let action = if preview || amp {
         String::new()
@@ -373,7 +316,7 @@ pub(crate) fn connected(
         date(s.published)
     );
     edition::shell(
-        &title,
+        title,
         &meta,
         &content,
         Layout {
