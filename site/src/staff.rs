@@ -108,7 +108,7 @@ impl Actor {
         if let Some(key) = self.scope() {
             let count:i64=tx.query_one("SELECT count(*) FROM media m WHERE id=ANY($1) AND
                 (m.wp_source OR EXISTS (SELECT FROM media_owners WHERE media_id=m.id AND account=$2::text::uuid)
-                 OR EXISTS (SELECT FROM live_assets WHERE media_id=m.id))",&[&ids,&key]).await?.get(0);
+                 OR EXISTS (SELECT FROM public_assets WHERE media_id=m.id))",&[&ids,&key]).await?.get(0);
             if count != ids.len() as i64 {
                 return Err(Fault::not_found());
             }
@@ -203,9 +203,12 @@ pub(crate) async fn route(s: &Site, mut req: Request, next: Next) -> Result<Resp
             | "/desk/comments"
             | "/api/review"
             | "/desk/review"
+            | "/api/distribution"
+            | "/desk/distribution"
             | "/api/automation"
             | "/desk/automation"
     ) || path.starts_with("/api/comments/")
+        || path.starts_with("/api/distribution/")
         || path.starts_with("/api/automation/")
         || path.starts_with("/api/review/"))
         && !actor.moderation();

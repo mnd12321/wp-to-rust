@@ -127,14 +127,14 @@ async fn story(
     // Limit each candidate set independently. No private revision can enter these results.
     let mut items = vec![s];
     for other in db.query("
-   WITH anchor AS (SELECT tags,section FROM reader_index WHERE id=$1), picks AS (
-       (SELECT i.id,i.published_at,1 AS score FROM reader_index i,anchor a
+   WITH anchor AS (SELECT tags,section FROM public_index WHERE id=$1), picks AS (
+       (SELECT i.id,i.published_at,1 AS score FROM public_index i,anchor a
         WHERE i.id<>$1 AND i.tags && a.tags ORDER BY i.published_at DESC,i.id DESC LIMIT 5)
        UNION ALL
-       (SELECT i.id,i.published_at,2 FROM reader_index i,anchor a
+       (SELECT i.id,i.published_at,2 FROM public_index i,anchor a
         WHERE i.id<>$1 AND i.section=a.section ORDER BY i.published_at DESC,i.id DESC LIMIT 5)
        UNION ALL
-       (SELECT id,published_at,3 FROM reader_index WHERE id<>$1 ORDER BY published_at DESC,id DESC LIMIT 5)
+       (SELECT id,published_at,3 FROM public_index WHERE id<>$1 ORDER BY published_at DESC,id DESC LIMIT 5)
    ), best AS (SELECT id,min(score) score FROM picks GROUP BY id)
    SELECT p.* FROM best b JOIN published p ON p.id=b.id ORDER BY b.score,p.published_at DESC,p.id DESC LIMIT 5",
    &[&items[0].id]).await?{
@@ -312,16 +312,18 @@ async fn listing(
     let byline = writer.as_ref().map_or("", |p| p.byline.as_str());
     let limit: i64 = if feed.is_some() { 50 } else { 11 };
     let rows=db.query("WITH hits AS (
-    SELECT id,live FROM reader_index
+    SELECT id,live FROM public_index
       WHERE ($1::text='' OR categories @> ARRAY[$1])
       AND ($2::text='' OR tags @> ARRAY[lower($2)])
       AND ($3::text='' OR searchable LIKE lower($3))
       AND ($4::text='' OR starts_with(to_char(published_at AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD'),$4))
       AND ($5::text='' OR byline=$5)
+      AND (NOT $8::boolean OR NOT EXISTS(SELECT 1 FROM feed_rules WHERE article_id=public_index.id AND mode='remove'))
       ORDER BY published_at DESC,id DESC LIMIT $7 OFFSET $6)
-   SELECT p.* FROM hits h JOIN published p ON p.id=h.id AND p.live=h.live ORDER BY p.published_at DESC,p.id DESC",
-   &[&cat,&tag,&contains_text(q),&period,&byline,&((page-1)*10),&limit]).await?;
-    if rows.is_empty() && !(page == 1 && parts.is_empty() && q.is_empty()) {
+   SELECT p.*,CASE WHEN $8::boolean THEN (SELECT count(*) FROM visible_comments c WHERE c.article_id=p.id) ELSE 0 END AS replies,CASE WHEN $8::boolean THEN (SELECT saved_at FROM versions v WHERE (v.article_id,v.rev)=(p.id,p.live)) END AS revision_time FROM hits h JOIN published p ON p.id=h.id AND p.live=h.live ORDER BY p.published_at DESC,p.id DESC",
+   &[&cat,&tag,&contains_text(q),&period,&byline,&((page-1)*10),&limit,&feed.is_some()]).await?;
+    if rows.is_empty() && !(page == 1 && parts.is_empty() && q.is_empty()) &&
+        (feed.is_none() || !db.query_one("SELECT EXISTS(SELECT 1 FROM public_index i JOIN feed_rules r ON i.id=r.article_id WHERE r.mode='remove' AND ($1::text='' OR i.categories @> ARRAY[$1]) AND ($2::text='' OR i.tags @> ARRAY[lower($2)]) AND ($3::text='' OR i.byline=$3))",&[&cat,&tag,&byline]).await?.get::<_,bool>(0)) {
         return Ok((StatusCode::NOT_FOUND, Html(edition::missing(false, q))).into_response());
     }
     if let Some(mode) = feed {
@@ -436,10 +438,12 @@ async fn read(s: Site, uri: Uri, actor: Option<crate::staff::Actor>) -> Result<R
         );
     }
     let db = s.pool.get().await?;
-    if plain == "/comments/feed" {
-        return syndication::comments(&db, None).await;
+    let atom_comments = plain.ends_with("/feed/atom");
+    let tail = if atom_comments { "feed/atom/" } else { "feed/" };
+    if matches!(plain, "/comments/feed" | "/comments/feed/atom") {
+        return syndication::comments(&db, None, atom_comments).await;
     }
-    if let Some(prefix) = plain.strip_suffix("/feed")
+    if let Some(prefix) = plain.strip_suffix(if atom_comments { "/feed/atom" } else { "/feed" })
         && let Some((category, slug)) = prefix.strip_prefix('/').and_then(|p| p.split_once('/'))
         && section(category).is_some()
         && !slug.contains('/')
@@ -447,10 +451,10 @@ async fn read(s: Site, uri: Uri, actor: Option<crate::staff::Actor>) -> Result<R
     {
         let row=db.query_opt("SELECT p.id,p.path FROM paths a JOIN published p ON p.id=a.article_id WHERE a.path=$1 AND a.active",&[&key]).await?.ok_or_else(Fault::not_found)?;
         let target = row.get::<_, &str>(1);
-        if path != format!("{target}feed/") {
-            return moved(&format!("{target}feed/"), &params);
+        if path != format!("{target}{tail}") {
+            return moved(&format!("{target}{tail}"), &params);
         }
-        return syndication::comments(&db, Some((row.get(0), target))).await;
+        return syndication::comments(&db, Some((row.get(0), target)), atom_comments).await;
     }
     if no_amp.contains("/attachment/") {
         let base = no_amp.strip_suffix("/comment-page-1").unwrap_or(no_amp);
@@ -587,7 +591,7 @@ pub async fn release_proof(pool: &deadpool_postgres::Pool) -> Result<serde_json:
     let config = Channels::load(&db).await?;
     let row=db.query_opt(r#"SELECT p.*,a.path AS author_link,i.section,t.slug AS subject,
       left(p.doc->>'title',8) AS term
-      FROM published p JOIN reader_index i ON (p.id,p.live)=(i.id,i.live)
+      FROM published p JOIN public_index i ON (p.id,p.live)=(i.id,i.live)
       JOIN reader_authors a ON a.byline=i.byline
       CROSS JOIN LATERAL (SELECT slug FROM reader_tags WHERE lower(name)=ANY(i.tags) ORDER BY slug LIMIT 1) t
       WHERE EXISTS(SELECT 1 FROM jsonb_array_elements(p.doc->'blocks') b
@@ -665,7 +669,7 @@ pub async fn archive_proof(pool: &deadpool_postgres::Pool, figures_only: bool) -
     let cfg = Channels::load(&db).await?;
     let ids = db
         .query(
-            "SELECT id,live FROM articles WHERE live IS NOT NULL AND NOT in_trash
+            "SELECT id,live FROM articles WHERE live IS NOT NULL AND NOT in_trash AND published_at<=statement_timestamp()
         AND (NOT $1::bool OR id IN (SELECT article_id FROM wp_figure_blocks)) ORDER BY id",
             &[&figures_only],
         )

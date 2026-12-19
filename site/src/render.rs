@@ -90,7 +90,7 @@ pub fn date(at: DateTime<Utc>) -> String {
         .format("%Y.%m.%d %H:%M")
         .to_string()
 }
-fn img(
+pub(crate) fn img(
     f: &Photo,
     alt: &str,
     variant: Option<&str>,

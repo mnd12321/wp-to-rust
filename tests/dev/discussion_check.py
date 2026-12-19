@@ -1,6 +1,7 @@
 """Synthetic comments on the private stack. No visitor data."""
 
 import os, sys, uuid
+from xml.etree import ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -75,6 +76,12 @@ def run():
     assert check("GET", "/comments/feed", status=301) == "/comments/feed/"
     assert "첨부 댓글" in check("GET", "/comments/feed/").decode()
     assert "첨부 댓글" not in check("GET", path + "feed/").decode()
+    for link, total in [("/comments/feed/atom/",16),(path+"feed/atom/",15)]:
+        feed=ET.fromstring(check("GET",link))
+        entries=feed.findall("{*}entry")
+        assert len(entries)==total
+        assert len({entry.findtext("{*}id") for entry in entries})==total
+        assert all(entry.find("{*}content").attrib == {"type":"text"} for entry in entries)
     page = check("GET", path).decode()
     assert 'id="comment-13"' in page and 'id="comment-15"' in page and 'id="comment-2"' not in page
     assert page.index('id="comment-13"') < page.index('id="comment-14"') < page.index('id="comment-15"')
@@ -109,7 +116,7 @@ def run():
     q = check("GET", "/api/comments?status=pending")
     assert q["total"] == 2 and "가" * 100 not in check("GET", path).decode()
     assert sum(i["suspect"] for i in q["items"]) == 1
-    for source in [path, path + "?amp=1", "/feed/", "/feed/atom/", "/comments/feed/", path + "feed/"]:
+    for source in [path, path + "?amp=1", "/feed/", "/feed/atom/", "/comments/feed/", path + "feed/", "/comments/feed/atom/", path + "feed/atom/"]:
         assert "가" * 100 not in check("GET", source).decode()
     assert all(
         "가" * 100 not in msg["content"]

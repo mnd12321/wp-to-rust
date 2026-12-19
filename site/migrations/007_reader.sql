@@ -28,7 +28,11 @@ CREATE TABLE IF NOT EXISTS reader_tags (
   slug text PRIMARY KEY CHECK(slug ~ '^([a-zA-Z0-9._-]|%[0-9a-f]{2})+$' AND slug NOT IN ('.','..')),
   name text UNIQUE NOT NULL CHECK(char_length(name) BETWEEN 1 AND 150)
 );
-GRANT SELECT ON reader_index,reader_authors,reader_tags TO newsroom;
+-- A migrated row can have a live pointer before its original publication time.
+-- Keep the future row out of LIMIT, pagination and recommendations as well.
+CREATE OR REPLACE VIEW public_index WITH (security_invoker=true) AS
+ SELECT * FROM reader_index WHERE published_at<=statement_timestamp();
+GRANT SELECT ON reader_index,reader_authors,reader_tags,public_index TO newsroom;
 
 CREATE OR REPLACE FUNCTION reader_entry(
   key bigint, revision int, publish_time timestamptz, content jsonb

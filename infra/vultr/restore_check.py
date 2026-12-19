@@ -75,6 +75,7 @@ OPTIONAL = (
     "automation_history",
     "automation_results",
     "publisher_identity",
+    "distribution_changes",
 )
 
 

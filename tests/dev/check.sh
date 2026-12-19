@@ -87,5 +87,7 @@ if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/inspection.mjs;fi
 python3 tests/dev/figures_check.py
 python3 tests/dev/automation_check.py
 if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/automation.mjs;fi
+python3 tests/dev/distribution_check.py
+if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/distribution.mjs;fi
 python3 tests/dev/staff_check.py
 if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/staff.mjs;fi

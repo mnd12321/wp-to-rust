@@ -80,6 +80,10 @@ CREATE TABLE IF NOT EXISTS live_assets(
  PRIMARY KEY(article_id,media_id)
 );
 CREATE INDEX IF NOT EXISTS asset_posts ON live_assets(media_id);
+CREATE OR REPLACE VIEW public_assets WITH (security_invoker=true) AS
+ SELECT l.* FROM live_assets l JOIN articles a ON a.id=l.article_id
+ WHERE a.live IS NOT NULL AND NOT a.in_trash AND a.published_at<=statement_timestamp();
+GRANT SELECT ON public_assets TO newsroom;
 CREATE OR REPLACE FUNCTION staff_live_assets() RETURNS trigger
  LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
 BEGIN
@@ -150,7 +154,7 @@ $$;
 CREATE OR REPLACE FUNCTION staff_photo(k bigint,owner_key text)
  RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$
   SELECT owner_key IS NULL OR EXISTS(SELECT FROM media WHERE id=k AND wp_source)
-    OR EXISTS(SELECT FROM live_assets WHERE media_id=k)
+    OR EXISTS(SELECT FROM public_assets WHERE media_id=k)
     OR EXISTS(SELECT FROM media_owners WHERE media_id=k AND account=owner_key::uuid)
 $$;
 

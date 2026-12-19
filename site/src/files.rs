@@ -219,7 +219,7 @@ pub(crate) async fn store_upload(
         match owner{
             Owner::Editor(actor)=>actor.images(tx, &[existing]).await?,
             Owner::Automation{source,..}=>{
-                if tx.query_opt("SELECT 1 WHERE EXISTS(SELECT FROM live_assets WHERE media_id=$1)
+                if tx.query_opt("SELECT 1 WHERE EXISTS(SELECT FROM public_assets WHERE media_id=$1)
                   OR EXISTS (SELECT FROM automation_photos p JOIN automation_jobs j USING(article_id)
                   WHERE p.media_id=$1 AND j.source_id=$2::text::uuid)",&[&existing,&source]).await?.is_none(){
                     return Err(Fault::conflict());

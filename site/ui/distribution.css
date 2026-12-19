@@ -1,0 +1,31 @@
+.feed-list .page-title{margin-bottom:8px}
+.feed-list p{color:var(--sub)}
+.feed-tools{display:flex;justify-content:space-between;gap:12px;align-items:center;margin:24px 0 0;padding-bottom:16px;border-bottom:2px solid var(--text)}
+.feed-list .job-count{min-width:0;overflow-wrap:anywhere}
+.feed-form fieldset{margin:20px 0 16px;padding:0;border:none;min-width:0}
+.feed-form legend{font-size:15px;font-weight:700;padding:0 0 8px}
+.feed-form fieldset label{display:flex;gap:12px;padding:12px 14px;align-items:flex-start;border:1px solid var(--line);border-radius:8px;cursor:pointer;margin-bottom:6px}
+.feed-form fieldset label:has(:checked){background:var(--sky);border-color:var(--blue)}
+#editor .feed-form input[type="radio"]{margin:4px 0 0;min-height:0;padding:0;width:16px;height:16px;flex:none;appearance:auto;accent-color:var(--blue);box-shadow:none}
+#editor .feed-form input[type="radio"]::before{content:none}
+.feed-form small{display:block;font-size:13px;color:var(--sub);line-height:1.5}
+.partner-title{font-weight:700;display:grid;gap:7px}
+#editor .partner-title input{font-weight:400}
+.feed-form details,.feed-summary{margin-top:18px}
+.feed-form summary{cursor:pointer;color:var(--blue);font-weight:650}
+.feed-form li{margin-bottom:7px}
+.feed-summary{padding:12px 15px;background:var(--faint);border-radius:8px}
+@media(max-width:620px){
+ #editor .feed-tools .search{width:100%}
+ .feed-tools{align-items:stretch;flex-direction:column}
+ .feed-list .job-count{max-width:135px}
+ #editor .posts .page-title{flex-wrap:wrap;gap:8px}
+ #editor .posts .page-title h1{font-size:23px}
+}
+@media(max-width:460px){
+ .posts .page-title h1{flex-basis:100%;margin-bottom:6px}
+ .posts .page-title .stretch{display:none}
+ #editor .posts .page-title .btn{font-size:13px;min-height:38px;padding:0 10px;white-space:nowrap}
+ #editor .posts .page-title .btn svg{display:none}
+ .posts .page-title .primary{margin-left:auto}
+}

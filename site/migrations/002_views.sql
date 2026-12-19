@@ -7,7 +7,7 @@ FROM articles a INNER JOIN versions v ON (v.article_id,v.rev)=(a.id,a.head);
 CREATE OR REPLACE VIEW published WITH (security_invoker=true) AS
 SELECT a.id, a.live, a.live_path AS path, a.published_at, v.doc, greatest(a.published_at,v.saved_at) AS updated
 FROM articles a INNER JOIN versions v ON (v.article_id,v.rev)=(a.id,a.live)
-WHERE NOT a.in_trash;
+WHERE NOT a.in_trash AND a.published_at<=statement_timestamp();
 GRANT SELECT ON editor_rows,published TO newsroom;
 GRANT DELETE ON paths TO newsroom;
 COMMIT;

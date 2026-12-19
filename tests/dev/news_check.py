@@ -2,8 +2,9 @@
 
 from datetime import datetime, timedelta, timezone
 from xml.etree import ElementTree as XML
+
 from http_check import check
-from sitemap_check import addresses, ORIGIN, Target
+from sitemap_check import ORIGIN, Target, addresses
 
 ROOT = "/news-sitemap.xml"
 NEXT = "/news-sitemap2.xml"
@@ -55,6 +56,19 @@ def main():
     COMMIT;
     """)
     assert not listing(ROOT)
+    for address in (
+        "/",
+        "/?amp=1",
+        "/category/car/",
+        "/post-sitemap1.xml",
+        "/feed/",
+        "/feed/csfeed/",
+        "/feed/atom/",
+        "/category/car/feed/",
+    ):
+        assert b"test-news-4002" not in check("GET", address), address
+    check("GET", "/?p=4002", status=404)
+    check("GET", "/api/distribution/4002", status=404)
     links = dict(addresses("/sitemap_index.xml"))
     assert ORIGIN + ROOT in links and links[ORIGIN + ROOT] is None and ORIGIN + NEXT not in links
     check("GET", NEXT, status=404)

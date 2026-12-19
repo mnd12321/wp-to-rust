@@ -29,7 +29,7 @@ CREATE OR REPLACE VIEW sitemap_entries WITH (security_invoker=true) AS
  SELECT a.id,a.live,a.live_path AS path,a.published_at,v.saved_at AS sort_time,
         greatest(a.published_at,v.saved_at) AS updated
  FROM articles a JOIN versions v ON (v.article_id,v.rev)=(a.id,a.live)
- WHERE NOT a.in_trash AND a.live IS NOT NULL;
+ WHERE NOT a.in_trash AND a.live IS NOT NULL AND a.published_at<=statement_timestamp();
 CREATE OR REPLACE VIEW sitemap_byline WITH (security_invoker=true) AS
  SELECT a.path,max(p.updated) AS updated
  FROM reader_authors a JOIN reader_index r USING(byline)

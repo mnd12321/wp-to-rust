@@ -55,7 +55,7 @@ CREATE OR REPLACE VIEW visible_comments WITH (security_invoker=true) AS
         coalesce(p.parent,c.parent,c.id) AS root_id,
         CASE WHEN p.parent IS NOT NULL THEN 3 WHEN c.parent IS NOT NULL THEN 2 ELSE 1 END AS depth
  FROM reader_comments c
- JOIN articles a ON a.id=c.article_id AND a.live IS NOT NULL AND NOT a.in_trash
+ JOIN articles a ON a.id=c.article_id AND a.live IS NOT NULL AND NOT a.in_trash AND a.published_at<=statement_timestamp()
  LEFT JOIN reader_comments p ON p.id=c.parent
  LEFT JOIN reader_comments g ON g.id=p.parent
  WHERE c.attachment IS NULL AND c.status='approved' AND (c.parent IS NULL OR p.status='approved')

@@ -110,6 +110,9 @@ try{
   const editor=await user("desk","editor");
   const restricted=await user("limited","editor",true);
   for(const p of [writer,helper,restricted]){
+    await p.request("/api/distribution",403);
+    await p.request("/api/distribution/1",403);
+    await p.request("/api/distribution/1",403,"POST",{mode:"remove",headline:"",version:0,live:1});
     await p.request("/api/automation",403);
     await p.request("/api/automation/1",403);
     await p.request("/api/automation/1",403,"POST",{action:"manual",serial:1,base:1});
@@ -120,6 +123,7 @@ try{
     assert.equal((await p.request("/api/articles")).total,0);
   }
   await editor.request("/api/review");
+  await editor.request("/api/distribution");
   await editor.request("/api/automation");
   // Anonymous clients must not cache draft failures. After a staff publication
   // the same file URL is public, and hiding the draft closes it again.

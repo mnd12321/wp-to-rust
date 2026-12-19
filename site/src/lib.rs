@@ -6,6 +6,7 @@ pub use channels::Channels;
 pub mod db;
 pub use pages::{archive_proof, release_proof};
 mod discussion;
+mod distribution;
 pub mod domain;
 mod download;
 mod edition;
@@ -300,6 +301,12 @@ pub fn app(pool: Pool) -> Router {
             "/api/automation/{id}",
             get(automation_review::detail)
                 .merge(post(automation_review::resolve).layer(DefaultBodyLimit::max(1024))),
+        )
+        .route("/api/distribution", get(distribution::list))
+        .route(
+            "/api/distribution/{id}",
+            get(distribution::detail)
+                .merge(post(distribution::change).layer(DefaultBodyLimit::max(4096))),
         )
         .route("/api/review", get(review::queue))
         .route(

@@ -32,5 +32,5 @@ CREATE OR REPLACE VIEW published WITH (security_invoker=true) AS
  greatest(a.published_at,v.saved_at) AS updated
  FROM articles a JOIN versions v ON (v.article_id,v.rev)=(a.id,a.live)
  LEFT JOIN wp_reconciliation r ON r.article_id=a.id AND a.live=1 AND r.defaults<>'{}'::jsonb
- WHERE NOT a.in_trash;
+ WHERE NOT a.in_trash AND a.published_at<=statement_timestamp();
 COMMIT;

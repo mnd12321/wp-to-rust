@@ -29,7 +29,7 @@ fn safe_cdata(s: &str) -> String {
 }
 fn media_tag(p: &Photo) -> String {
     format!(
-        r#"<media:content url="{ORIGIN}{}" type="{}" width="{}" height="{}"/>"#,
+        r#"<media:content url="{ORIGIN}{}" type="{}" medium="image" width="{}" height="{}"/>"#,
         e(&p.path),
         e(&p.mime),
         p.width,
@@ -70,27 +70,97 @@ fn gallery(s: &Story, pics: &Photos) -> String {
     group.push_str("</media:group>");
     group
 }
-fn related(s: &Story, all: &[Story]) -> String {
+fn related(s: &Story, all: &[tokio_postgres::Row]) -> String {
     let mut links = String::new();
     for other in all
         .iter()
-        .filter(|t| s.id != t.id && s.doc.category == t.doc.category)
+        .filter(|t| s.id != t.get::<_, i64>("id") && s.doc.category == t.get::<_, &str>("section"))
         .take(3)
     {
+        let name: String = headline(other.get("title"))
+            .chars()
+            .filter(|c| !matches!(*c, '\u{1f000}'..='\u{1f6ff}'))
+            .collect();
         write!(
             links,
-            r#"<li><a href="{ORIGIN}{}">{}</a></li>"#,
-            e(&other.path),
-            e(&other.doc.title)
+            r#"<li><a href="{ORIGIN}{}" target="_blank" rel="noopener">{}</a></li>"#,
+            e(other.get("path")),
+            e(&name)
         )
         .unwrap();
     }
     if links.is_empty() {
         links
     } else {
-        format!("<h3>관련 기사</h3><ul>{links}</ul>")
+        format!("<h3>실시간 인기기사</h3><ul>{links}</ul>")
     }
 }
+
+// GeneratePress's feed excerpt uses the featured caption followed by twenty
+// words of text in total. Front-page search descriptions are a separate field.
+fn excerpt(s: &Story, photo: Option<&Photo>, url: &str) -> String {
+    if !s.doc.excerpt.trim().is_empty() {
+        return e(&render::text_only(&s.doc.excerpt));
+    }
+    let mut source = photo.map(|p| p.caption.clone()).unwrap_or_default();
+    for block in &s.doc.blocks {
+        if matches!(
+            block.kind.as_str(),
+            "paragraph" | "heading" | "list" | "quote"
+        ) {
+            source.push(' ');
+            source.push_str(&render::text_only(&block.html));
+            if source.split_whitespace().nth(20).is_some() {
+                break;
+            }
+        }
+    }
+    let mut words = source.split_whitespace();
+    let preview = words.by_ref().take(20).collect::<Vec<_>>().join(" ");
+    if preview.is_empty() {
+        return e(&description(&s.doc));
+    }
+    let summary = e(&headline(&preview));
+    if words.next().is_none() {
+        return summary;
+    }
+    let title = e(&headline(&s.doc.title));
+    format!(
+        r#"{summary} ... <p class="read-more-container"><a title="{title}" class="read-more button" href="{url}" aria-label="{title}에 대해 더 자세히 알아보세요">Read more</a></p>"#
+    )
+}
+
+fn terms(story: &Story, atom: bool) -> String {
+    let mut buf = String::new();
+    let mut categories = story
+        .doc
+        .categories
+        .iter()
+        .filter_map(|k| section(k))
+        .collect::<Vec<_>>();
+    if categories.is_empty()
+        && let Some(part) = section(&story.doc.category)
+    {
+        categories.push(part);
+    }
+    categories.sort_unstable();
+    let mut tags = story
+        .doc
+        .tags
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    tags.sort_unstable();
+    for text in categories.into_iter().chain(tags) {
+        if atom {
+            write!(buf, r#"<category scheme="{ORIGIN}" term="{}"/>"#, e(text)).unwrap();
+        } else {
+            write!(buf, "<category>{}</category>", e(text)).unwrap();
+        }
+    }
+    buf
+}
+
 // WordPress applies typographic punctuation in syndicated titles but keeps the
 // original characters in the editor and Google News sitemap.
 fn headline(title: &str) -> String {
@@ -112,7 +182,10 @@ fn headline(title: &str) -> String {
 pub async fn feed(db: &Client, mode: &str) -> Result<Response> {
     let rows = db
         .query(
-            "SELECT * FROM published ORDER BY published_at DESC,id DESC LIMIT 50",
+            "SELECT p.*,(SELECT count(*) FROM visible_comments c WHERE c.article_id=p.id) AS replies,(SELECT saved_at FROM versions v WHERE (v.article_id,v.rev)=(p.id,p.live)) AS revision_time,coalesce(r.headline,'') AS partner_title,
+             CASE WHEN r.mode='expire' THEN to_char((r.at-interval '1 hour') AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD\"T\"HH24:MI:SS')||'+0900' END AS partner_end
+             FROM published p LEFT JOIN feed_rules r ON p.id=r.article_id WHERE r.mode IS DISTINCT FROM 'remove'
+             ORDER BY p.published_at DESC,p.id DESC LIMIT 50",
             &[],
         )
         .await?;
@@ -140,26 +213,40 @@ pub async fn documents(
     let atom = mode == "atom";
     let partner = mode == "csfeed";
     let gallery_feed = mode == "mdfeed";
+    // The most recent posts in a section need not be in the first 50 globally.
+    let related_rows = if partner {
+        let keys: Vec<&str> = stories.iter().map(|s| s.doc.category.as_str()).collect();
+        db.query("SELECT hits.id,hits.section,p.path,p.doc->>'title' AS title FROM
+          (SELECT DISTINCT unnest($1::text[]) AS key) topic
+          CROSS JOIN LATERAL (
+            SELECT i.id,i.section,i.live,i.published_at FROM public_index i
+            WHERE i.section=topic.key AND NOT EXISTS(SELECT 1 FROM feed_rules WHERE article_id=i.id AND mode='remove')
+            ORDER BY i.published_at DESC,i.id DESC LIMIT 4
+          ) hits JOIN published p ON p.id=hits.id AND p.live=hits.live
+          ORDER BY hits.published_at DESC,hits.id DESC",&[&keys]).await?
+    } else {
+        Vec::new()
+    };
     let self_link = format!("{ORIGIN}{}", e(path));
     let name = e(label);
     let last = stories
         .iter()
         .map(|s| s.updated)
         .max()
-        .unwrap_or_else(Utc::now);
+        .unwrap_or(chrono::DateTime::<Utc>::UNIX_EPOCH);
     let description_text = "다양한 경제 정보와 뉴스가 모여 있는 이콘밍글";
     let mut out = if atom {
         format!(
-            r#"{XML}<feed xmlns="http://www.w3.org/2005/Atom"><title>{name}</title><subtitle>{description_text}</subtitle><id>{self_link}</id><link href="{self_link}" rel="self"/><link href="{ORIGIN}/" rel="alternate"/><updated>{}</updated>"#,
+            r#"{XML}<feed xmlns="http://www.w3.org/2005/Atom" xmlns:thr="http://purl.org/syndication/thread/1.0"><title>{name}</title><subtitle>{description_text}</subtitle><id>{self_link}</id><link href="{self_link}" rel="self"/><link href="{ORIGIN}/" rel="alternate"/><updated>{}</updated>"#,
             iso(last)
         )
     } else {
         format!(
-            r#"{XML}<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/"><channel><title>{name}</title><atom:link href="{self_link}" rel="self" type="application/rss+xml"/><link>{ORIGIN}</link><description>{description_text}</description><lastBuildDate>{}</lastBuildDate><language>ko-KR</language>"#,
+            r#"{XML}<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:wfw="http://wellformedweb.org/CommentAPI/" xmlns:slash="http://purl.org/rss/1.0/modules/slash/"><channel><title>{name}</title><atom:link href="{self_link}" rel="self" type="application/rss+xml"/><link>{ORIGIN}</link><description>{description_text}</description><lastBuildDate>{}</lastBuildDate><language>ko-KR</language>"#,
             last.format("%a, %d %b %Y %H:%M:%S %z")
         )
     };
-    for s in &stories {
+    for (s, row) in stories.iter().zip(rows) {
         let group = if gallery_feed {
             gallery(s, &pics)
         } else {
@@ -173,16 +260,44 @@ pub async fn documents(
         } else {
             format!("{ORIGIN}/?p={}", s.id)
         };
-        let title = e(&headline(&s.doc.title));
+        let custom = if partner {
+            row.try_get::<_, &str>("partner_title")?
+        } else {
+            ""
+        };
+        let title = if custom.is_empty() {
+            e(&headline(&s.doc.title))
+        } else {
+            e(custom)
+        };
         let author = e(&s.doc.author);
         let link = format!("{ORIGIN}{}", e(&s.path));
-        let mut content =
-            render::story_body(&s.doc, &pics, false, true, None, None, Some(&figures));
-        if partner {
-            content.push_str(&related(s, &stories));
+        let photo = s.doc.featured.and_then(|k| pics.get(&k));
+        let mut content = String::new();
+        if let Some(pic) = photo {
+            content.push_str(&render::img(pic, &pic.alt, None, false, true, true));
+            if !pic.caption.is_empty() {
+                write!(content, "<div>{}</div>", e(&pic.caption)).unwrap();
+            }
         }
+        content.push_str(&render::story_body(
+            &s.doc,
+            &pics,
+            false,
+            true,
+            None,
+            None,
+            Some(&figures),
+        ));
+        if partner {
+            content.push_str(&related(s, &related_rows));
+        }
+        let count = row.try_get::<_, i64>("replies")?;
+        let categories = terms(s, atom);
+        let summary = excerpt(s, photo, &link);
         if atom {
-            write!(out,r#"<entry><title>{title}</title><link href="{link}"/><id>{guid}</id><published>{}</published><updated>{}</updated><author><name>{author}</name></author><content type="html">{}</content></entry>"#,iso(s.published),iso(s.updated),e(&content)).unwrap();
+            let saved = row.try_get::<_, chrono::DateTime<Utc>>("revision_time")?;
+            write!(out,r##"<entry><title type="html">{title}</title><link rel="alternate" type="text/html" href="{link}"/><id>{guid}</id><published>{}</published><updated>{}</updated><author><name>{author}</name></author>{categories}<summary type="html">{}</summary><content type="html" xml:base="{link}">{}</content><link rel="replies" type="text/html" href="{link}#comments" thr:count="{count}"/><link rel="replies" type="application/atom+xml" href="{link}feed/atom/" thr:count="{count}"/><thr:total>{count}</thr:total></entry>"##,iso(s.published),iso(saved),e(&summary),e(&content)).unwrap();
             continue;
         }
         let date = if gallery_feed {
@@ -196,14 +311,17 @@ pub async fn documents(
             s.published.format("%a, %d %b %Y %H:%M:%S %z").to_string()
         };
         write!(out,r#"<item><title>{title}</title><link>{link}</link><guid isPermaLink="false">{guid}</guid><dc:creator>{author}</dc:creator><pubDate>{date}</pubDate>"#).unwrap();
-        for name in s
-            .doc
-            .categories
-            .iter()
-            .filter_map(|k| section(k))
-            .chain(s.doc.tags.iter().map(String::as_str))
-        {
-            write!(out, "<category>{}</category>", e(name)).unwrap();
+        out.push_str(&categories);
+        if !partner && !gallery_feed {
+            write!(out,"<comments>{link}#respond</comments><wfw:commentRss>{link}feed/</wfw:commentRss><slash:comments>{count}</slash:comments>").unwrap();
+        }
+        if partner && let Some(end) = row.try_get::<_, Option<&str>>("partner_end")? {
+            // Fixed at the recorded change so the validator remains stable.
+            write!(
+                out,
+                "<dcterms:valid>end={end}; scheme=W3C-DTF</dcterms:valid>"
+            )
+            .unwrap();
         }
         if gallery_feed {
             write!(
@@ -219,7 +337,7 @@ pub async fn documents(
             write!(
                 out,
                 "<description>{}</description><content:encoded>{}</content:encoded>",
-                e(&description(&s.doc)),
+                safe_cdata(&summary),
                 safe_cdata(&content)
             )
             .unwrap();
@@ -239,7 +357,7 @@ pub async fn documents(
 
 // The channel includes the old approved attachment response. Article-specific
 // feeds use the same visibility rules and page numbers as the HTML thread.
-pub async fn comments(db: &Client, scope: Option<(i64, &str)>) -> Result<Response> {
+pub async fn comments(db: &Client, scope: Option<(i64, &str)>, atom: bool) -> Result<Response> {
     let key = scope.map(|s| s.0);
     let rows=db.query(r#"
       WITH newest AS (
@@ -251,7 +369,7 @@ pub async fn comments(db: &Client, scope: Option<(i64, &str)>) -> Result<Respons
         (SELECT c.id,c.article_id,c.posted,c.author,c.content,NULL::bigint,d.guid,d.feed_url,d.headline
          FROM attachment_discussions d JOIN reader_comments c ON c.id=d.comment_id
          JOIN articles a ON a.id=c.article_id
-         WHERE $1 IS NULL AND c.status='approved' AND a.live IS NOT NULL AND NOT a.in_trash
+         WHERE $1 IS NULL AND c.status='approved' AND a.live IS NOT NULL AND NOT a.in_trash AND a.published_at<=statement_timestamp()
          ORDER BY c.posted DESC,c.id DESC LIMIT 50)
       )
       SELECT n.id,n.posted,n.author,n.content,n.feed_url,n.headline,
@@ -265,16 +383,27 @@ pub async fn comments(db: &Client, scope: Option<(i64, &str)>) -> Result<Respons
     "#,&[&key]).await?;
     let path = scope.map_or("/comments/".to_owned(), |(_, p)| e(p));
     let root = scope.map_or("/".to_owned(), |(_, p)| e(p));
-    let mut out = format!(
-        r#"{XML}<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>이콘밍글의 댓글</title><atom:link href="{ORIGIN}{path}feed/" rel="self" type="application/rss+xml"/><link>{ORIGIN}{root}</link><description>이콘밍글 독자 의견</description>"#
-    );
+    let mut out = if atom {
+        let date = rows
+            .first()
+            .map(|r| r.get::<_, chrono::DateTime<Utc>>("posted"))
+            .unwrap_or(chrono::DateTime::<Utc>::UNIX_EPOCH);
+        format!(
+            r#"{XML}<feed xmlns="http://www.w3.org/2005/Atom"><title>이콘밍글의 댓글</title><id>{ORIGIN}{path}feed/atom/</id><updated>{}</updated><link rel="self" href="{ORIGIN}{path}feed/atom/"/><link rel="alternate" href="{ORIGIN}{root}"/>"#,
+            iso(date)
+        )
+    } else {
+        format!(
+            r#"{XML}<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>이콘밍글의 댓글</title><atom:link href="{ORIGIN}{path}feed/" rel="self" type="application/rss+xml"/><link>{ORIGIN}{root}</link><description>이콘밍글 독자 의견</description>"#
+        )
+    };
     for (index, r) in rows.into_iter().enumerate() {
         let id = r.get::<_, i64>("id");
         let date = r
             .get::<_, chrono::DateTime<Utc>>("posted")
             .format("%a, %d %b %Y %H:%M:%S +0000")
             .to_string();
-        if index == 0 {
+        if !atom && index == 0 {
             write!(out, "<lastBuildDate>{date}</lastBuildDate>").unwrap();
         }
         let raw = r.get::<_, &str>("author");
@@ -298,9 +427,21 @@ pub async fn comments(db: &Client, scope: Option<(i64, &str)>) -> Result<Respons
             .get::<_, Option<String>>("guid")
             .unwrap_or_else(|| format!("{ORIGIN}/?p={}", r.get::<_, i64>("article_id"))));
         let text = e(r.get("content"));
+        if atom {
+            let stamp = iso(r.get("posted"));
+            write!(out,r#"<entry><title>{title}</title><author><name>{name}</name></author><link rel="alternate" href="{link}"/><id>{guid}#comment-{id}</id><published>{stamp}</published><updated>{stamp}</updated><content type="text">{text}</content></entry>"#).unwrap();
+            continue;
+        }
         let rich = safe_cdata(&format!("<p>{}</p>", text.replace('\n', "<br />")));
         write!(out,r#"<item><title>{title}</title><link>{link}</link><dc:creator>{name}</dc:creator><pubDate>{date}</pubDate><guid isPermaLink="false">{guid}#comment-{id}</guid><description>{text}</description><content:encoded>{rich}</content:encoded></item>"#).unwrap();
     }
-    out.push_str("</channel></rss>");
-    Ok(xml(out, "application/rss+xml"))
+    out.push_str(if atom { "</feed>" } else { "</channel></rss>" });
+    Ok(xml(
+        out,
+        if atom {
+            "application/atom+xml"
+        } else {
+            "application/rss+xml"
+        },
+    ))
 }

@@ -56,7 +56,7 @@ pub async fn load(
       SELECT coalesce(d.accepting,true) accepting,n.total,n.roots,c.id,c.parent,c.depth,c.author,c.content,c.posted
         FROM articles a CROSS JOIN counts n LEFT JOIN discussion_settings d ON d.article_id=a.id
         LEFT JOIN batch b ON true LEFT JOIN visible c ON b.id=c.root_id
-        WHERE a.id=$1 AND a.live IS NOT NULL AND NOT a.in_trash
+        WHERE a.id=$1 AND a.live IS NOT NULL AND NOT a.in_trash AND a.published_at<=statement_timestamp()
         ORDER BY CASE WHEN $4 THEN b.posted END DESC,CASE WHEN $4 THEN b.id END DESC,b.posted,b.id,c.posted,c.id
     "#,&[&article,&start,&limit,&offset.is_some()]).await?;
     let meta = rows.first().ok_or_else(Fault::not_found)?;
@@ -167,7 +167,7 @@ pub async fn submit(
         .query_opt(
             "SELECT coalesce(d.accepting,true) FROM articles a
         LEFT JOIN discussion_settings d ON d.article_id=a.id
-        WHERE a.id=$1 AND a.live IS NOT NULL AND NOT a.in_trash FOR SHARE OF a",
+        WHERE a.id=$1 AND a.live IS NOT NULL AND NOT a.in_trash AND a.published_at<=statement_timestamp() FOR SHARE OF a",
             &[&input.article],
         )
         .await?
