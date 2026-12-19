@@ -1,6 +1,7 @@
 use crate::{
     Fault, Result, Site,
     domain::{article_path, section},
+    edition::{self, Collection, Context, Profile},
     render, syndication,
 };
 use axum::{
@@ -25,7 +26,7 @@ fn missing(gone: bool) -> Response {
         } else {
             StatusCode::NOT_FOUND
         },
-        Html(render::missing(gone)),
+        Html(edition::missing(gone, "")),
     )
         .into_response()
 }
@@ -39,10 +40,56 @@ fn moved(to: &str) -> Result<Response> {
     }
     Ok((StatusCode::MOVED_PERMANENTLY, [(LOCATION, to.to_owned())]).into_response())
 }
-async fn story(db: &Client, row: tokio_postgres::Row, amp: bool, draft: bool) -> Result<Response> {
+fn profile(row: tokio_postgres::Row) -> Profile {
+    Profile {
+        path: row.get("path"),
+        byline: row.get("byline"),
+        summary: row.get("summary"),
+        desk: row.get("desk"),
+    }
+}
+
+async fn story(db: &Client, row: tokio_postgres::Row, amp: bool) -> Result<Response> {
     let s = render::unpack(&row)?;
-    let photos = render::photos(db, std::slice::from_ref(&s)).await?;
-    Ok(Html(render::article(&s, &photos, amp, draft)).into_response())
+    let mut context = Context {
+        profile: db
+            .query_opt(
+                "SELECT * FROM reader_authors WHERE byline=$1",
+                &[&s.doc.author],
+            )
+            .await?
+            .map(profile),
+        ..Context::default()
+    };
+    for r in db
+        .query(
+            "SELECT name,slug FROM reader_tags WHERE name=ANY($1)",
+            &[&s.doc.tags],
+        )
+        .await?
+    {
+        context.tags.insert(r.get(0), r.get(1));
+    }
+    // Limit each candidate set independently. No private revision can enter these results.
+    let mut items = vec![s];
+    for other in db.query("
+   WITH anchor AS (SELECT tags,section FROM reader_index WHERE id=$1), picks AS (
+       (SELECT i.id,i.published_at,1 AS score FROM reader_index i,anchor a
+        WHERE i.id<>$1 AND i.tags && a.tags ORDER BY i.published_at DESC,i.id DESC LIMIT 5)
+       UNION ALL
+       (SELECT i.id,i.published_at,2 FROM reader_index i,anchor a
+        WHERE i.id<>$1 AND i.section=a.section ORDER BY i.published_at DESC,i.id DESC LIMIT 5)
+       UNION ALL
+       (SELECT id,published_at,3 FROM reader_index WHERE id<>$1 ORDER BY published_at DESC,id DESC LIMIT 5)
+   ), best AS (SELECT id,min(score) score FROM picks GROUP BY id)
+   SELECT p.* FROM best b JOIN published p ON p.id=b.id ORDER BY b.score,p.published_at DESC,p.id DESC LIMIT 5",
+   &[&items[0].id]).await?{
+    items.push(render::unpack(&other)?)
+ }
+    let photos = render::photos(db, &items).await?;
+    let s = items.remove(0);
+    context.others = items;
+    Ok(Html(render::connected(&s, &photos, amp, false, &context)).into_response())
 }
 type Params = HashMap<String, String>;
 fn link(base: &str, page: i64, q: &str) -> String {
@@ -63,6 +110,47 @@ fn link(base: &str, page: i64, q: &str) -> String {
     };
     format!("{base}{paging}{search}")
 }
+fn contains_text(q: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    if q.is_empty() {
+        return String::new();
+    }
+    let mut value = String::from("%");
+    for c in q.nfc() {
+        if matches!(c, '\\' | '%' | '_') {
+            value.push('\\')
+        }
+        value.push(c)
+    }
+    value.push('%');
+    value
+}
+fn date_archive(parts: &[&str]) -> bool {
+    if parts.is_empty()
+        || parts.len() > 3
+        || parts[0].len() != 4
+        || !parts.iter().all(|p| p.bytes().all(|c| c.is_ascii_digit()))
+        || parts[1..].iter().any(|s| s.len() != 2)
+    {
+        return false;
+    }
+    let y = parts[0].parse().unwrap_or_default();
+    let m = parts.get(1).unwrap_or(&"1").parse().unwrap_or_default();
+    let d = parts.get(2).unwrap_or(&"1").parse().unwrap_or_default();
+    chrono::NaiveDate::from_ymd_opt(y, m, d).is_some()
+}
+fn tag_slug(s: &str) -> Option<String> {
+    let slug = s.replace('-', " ");
+    let name = percent_decode_str(&slug).decode_utf8().ok()?;
+    if name.is_empty()
+        || name.chars().count() > 150
+        || name.contains(['/', '\\'])
+        || name.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(name.into_owned())
+}
 async fn listing(db: &Client, path: &str, params: &Params) -> Result<Response> {
     let mut parts: Vec<_> = path.split('/').filter(|v| !v.is_empty()).collect();
     let mut page = 1_i64;
@@ -76,26 +164,53 @@ async fn listing(db: &Client, path: &str, params: &Params) -> Result<Response> {
         return Ok(missing(false));
     }
     let q = params.get("s").map_or("", String::as_str).trim();
+    if (params.contains_key("s") && q.is_empty())
+        || q.chars().count() > 100
+        || q.chars().any(char::is_control)
+    {
+        return Ok(missing(false));
+    }
     let mut cat = "";
     let mut tag = String::new();
     let mut period = String::new();
+    let mut writer = None;
     let mut title = match parts.as_slice() {
-        [] => "최신 기사".to_string(),
-        ["category", cat_id] if section(cat_id).is_some() => {
-            cat = cat_id;
-            format!("{} 기사", section(cat_id).unwrap())
+        [] => "최신 기사".to_owned(),
+        ["category", key] if section(key).is_some() => {
+            cat = key;
+            section(key).unwrap().to_owned()
         }
         ["tag", slug] => {
-            tag = percent_decode_str(slug)
-                .decode_utf8_lossy()
-                .replace('-', " ");
-            format!("#{tag}")
+            let Some(fallback) = tag_slug(slug) else {
+                return Ok(missing(false));
+            };
+            let label = db
+                .query_opt(
+                    "SELECT name FROM reader_tags WHERE slug=$1",
+                    &[&slug.to_ascii_lowercase()],
+                )
+                .await?
+                .map(|r| r.get::<_, String>(0))
+                .unwrap_or(fallback);
+            tag = label.clone();
+            format!("#{label}")
         }
-        [year, ..]
-            if year.len() == 4
-                && parts.len() <= 3
-                && parts.iter().all(|p| p.bytes().all(|c| c.is_ascii_digit())) =>
-        {
+        ["author", id] => {
+            let Some(p) = db
+                .query_opt(
+                    "SELECT * FROM reader_authors WHERE path=$1",
+                    &[&format!("/author/{id}/")],
+                )
+                .await?
+                .map(profile)
+            else {
+                return Ok(missing(false));
+            };
+            let name = format!("{}의 기사", p.byline);
+            writer = Some(p);
+            name
+        }
+        _ if date_archive(&parts) => {
             period = parts.join("-");
             format!("{} 기사", parts.join("."))
         }
@@ -112,15 +227,19 @@ async fn listing(db: &Client, path: &str, params: &Params) -> Result<Response> {
     if !path.ends_with('/') {
         return moved(&link(&base, page, q));
     }
-    let rows=db.query("SELECT * FROM published
-  WHERE ($1::text='' OR doc->'categories' ? $1)
-  AND ($2::text='' OR EXISTS(SELECT FROM jsonb_array_elements_text(doc->'tags') t WHERE lower(replace(t,'-',' '))=lower($2)))
-  AND ($3::text='' OR strpos(lower((doc->>'title')||' '||(doc->>'excerpt')||' '||(doc->'blocks')::text),lower($3))>0)
-  AND ($4::text='' OR starts_with(to_char(published_at AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD'),$4))
-  ORDER BY published_at DESC,id DESC LIMIT 11 OFFSET $5",&[&cat,&tag,&q,&period,&((page-1)*10)]).await?;
-    let home = page == 1 && parts.is_empty() && q.is_empty();
-    if rows.is_empty() && !home {
-        return Ok(missing(false));
+    let byline = writer.as_ref().map_or("", |p| p.byline.as_str());
+    let rows=db.query("WITH hits AS (
+    SELECT id,live FROM reader_index
+      WHERE ($1::text='' OR categories @> ARRAY[$1])
+      AND ($2::text='' OR tags @> ARRAY[lower($2)])
+      AND ($3::text='' OR searchable LIKE lower($3))
+      AND ($4::text='' OR starts_with(to_char(published_at AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD'),$4))
+      AND ($5::text='' OR byline=$5)
+      ORDER BY published_at DESC,id DESC LIMIT 11 OFFSET $6)
+   SELECT p.* FROM hits h JOIN published p ON p.id=h.id AND p.live=h.live ORDER BY p.published_at DESC,p.id DESC",
+   &[&cat,&tag,&contains_text(q),&period,&byline,&((page-1)*10)]).await?;
+    if rows.is_empty() && !(page == 1 && parts.is_empty() && q.is_empty()) {
+        return Ok((StatusCode::NOT_FOUND, Html(edition::missing(false, q))).into_response());
     }
     let stories = rows
         .iter()
@@ -138,8 +257,19 @@ async fn listing(db: &Client, path: &str, params: &Params) -> Result<Response> {
     } else {
         String::new()
     };
-    Ok(Html(render::list(
-        &stories, &pics, &title, home, &previous, &next,
+    Ok(Html(edition::listing(
+        &stories,
+        &pics,
+        Collection {
+            title: &title,
+            cat,
+            query: q,
+            page,
+            base: &base,
+            previous: &previous,
+            next: &next,
+            profile: writer.as_ref(),
+        },
     ))
     .into_response())
 }
@@ -220,7 +350,7 @@ pub async fn view(State(s): State<Site>, uri: Uri) -> Result<Response> {
             if key != live || no_amp != plain || !path.ends_with('/') {
                 return moved(&format!("{live}{suffix}"));
             }
-            return story(&db, row, amp, false).await;
+            return story(&db, row, amp).await;
         }
         return Ok(missing(false));
     }

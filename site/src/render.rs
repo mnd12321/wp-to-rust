@@ -1,6 +1,7 @@
 use crate::{
     Result,
     domain::{Document, clean_html, clean_preserved, escape as e, plain, section, time_kst},
+    edition::{self, Context, Layout},
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -129,15 +130,87 @@ fn img(
     } else {
         r#"loading="lazy""#
     };
-    let small = if width > 480 && width >= height {
-        format!(
-            r#" srcset="{root}{} 480w, {root}{src} {width}w" sizes="(max-width: 780px) 94vw, 730px""#,
-            e(&f.thumb)
-        )
-    } else {
-        String::new()
+    let sources = responsive(
+        f,
+        selected.unwrap_or(&f.path),
+        width,
+        height,
+        root,
+        "(max-width: 800px) 92vw, 758px",
+    );
+    format!(r#"<img {attr}{sources} {extra} decoding="async">"#)
+}
+fn responsive(f: &Photo, main: &str, width: i32, height: i32, root: &str, sizes: &str) -> String {
+    use std::collections::BTreeMap;
+    let mut group = BTreeMap::new();
+    let same_ratio = |w: i32, h: i32| {
+        w > 0
+            && h > 0
+            && ((i64::from(w) * i64::from(height)) - (i64::from(h) * i64::from(width))).abs()
+                <= i64::from(width.max(height))
     };
-    format!(r#"<img {attr}{small} {extra} decoding="async">"#)
+    for (path, &(w, h)) in &f.variants {
+        if w < 240 || w > width || !same_ratio(w, h) || path.contains([',', ' ']) {
+            continue;
+        }
+        if path.to_ascii_lowercase().ends_with(".webp")
+            && !main.to_ascii_lowercase().ends_with(".webp")
+        {
+            continue;
+        }
+        let key = path.as_str();
+        // Multiple sizes can share a width. Keep the wire output deterministic.
+        group
+            .entry(w)
+            .and_modify(|x: &mut &str| *x = key.min(*x))
+            .or_insert(key);
+    }
+    if f.thumb != main
+        && width > 480
+        && width >= height
+        && f.thumb.ends_with("-480.webp")
+        && !f.variants.contains_key(&f.thumb)
+    {
+        group.insert(480, &f.thumb);
+    }
+    group.insert(width, main);
+    if group.len() < 2 || main.contains([',', ' ']) {
+        return String::new();
+    }
+    let set = group
+        .into_iter()
+        .map(|(w, path)| format!("{root}{} {w}w", e(path)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(r#" srcset="{set}" sizes="{sizes}""#)
+}
+pub(crate) fn card_image(f: &Photo, kind: &str, amp: bool, priority: bool) -> String {
+    let large = kind == "lead";
+    let src = e(&f.path);
+    let (width, height) = (f.width, f.height);
+    if amp {
+        return format!(
+            r#"<amp-img src="{src}" alt="" width="{width}" height="{height}" layout="responsive"></amp-img>"#
+        );
+    }
+    let sizes = match kind {
+        "lead" => "(max-width: 860px) 92vw, (max-width: 1220px) 57vw, 700px",
+        "tile" => "(max-width: 660px) 92vw, (max-width: 1220px) 30vw, 375px",
+        "row" => "(max-width: 660px) 32vw, 260px",
+        _ => "(max-width: 660px) 31vw, 144px",
+    };
+    let sources = responsive(f, &f.path, width, height, "", sizes);
+    let extra = if priority {
+        r#"fetchpriority="high""#
+    } else if large {
+        ""
+    } else {
+        r#"loading="lazy""#
+    };
+    // The linked headline already describes these decorative thumbnails.
+    format!(
+        r#"<img src="{src}" width="{width}" height="{height}" alt=""{sources} {extra} decoding="async">"#
+    )
 }
 pub fn body(d: &Document, photos: &Photos, amp: bool, absolute: bool) -> String {
     let mut html = String::new();
@@ -189,42 +262,17 @@ pub fn body(d: &Document, photos: &Photos, amp: bool, absolute: bool) -> String 
     }
     html
 }
-const CSS: &str = include_str!("news.css");
-const AMP: &str = include_str!("amp.html");
-fn shell(title: &str, extra: &str, body: &str, amp: bool, preview: bool) -> String {
-    // The editor cannot load third-party scripts. Its static AMP preview
-    // uses native images to avoid the AMP runtime's hidden boilerplate.
-    let static_amp = amp && preview;
-    let amp = amp && !preview;
-    let flag = if amp { " amp" } else { "" };
-    let styles = if amp {
-        format!("{AMP}<style amp-custom>{CSS}</style>")
-    } else {
-        format!("<style>{CSS}</style>")
-    };
-    let label = if static_amp {
-        "AMP 정적 미리보기"
-    } else if preview {
-        "미리보기"
-    } else {
-        "개발 사이트"
-    };
-    let nav = if preview {
-        String::new()
-    } else {
-        r#"<a href="/desk">편집실로 돌아가기</a>"#.into()
-    };
-    format!(
-        r##"<!doctype html><html{flag} lang="ko"><head><meta charset="utf-8"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23165ccc'/%3E%3Cpath fill='white' d='M7 8h18l-4 4H7zm0 6h14l-4 4H7zm0 6h18l-4 4H7z'/%3E%3C/svg%3E"><meta name="viewport" content="width=device-width,minimum-scale=1,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>{}</title>{extra}{styles}</head><body>
- <div class="private"><div><span>{label} · 외부에 발행되지 않습니다</span>{nav}</div></div>
- <header><div class="mast"><a class="brand" href="/">이콘밍글</a><nav><a href="/">최신</a><a href="/category/economy/">경제</a><a href="/category/car/">자동차</a></nav></div></header>
- <main>{body}</main><footer><a class="brand" href="/">이콘밍글</a><span>개발용 기사 열람</span></footer>
- </body></html>"##,
-        e(title)
-    )
-}
 
 pub fn article(s: &Story, photos: &Photos, amp: bool, preview: bool) -> String {
+    connected(s, photos, amp, preview, &Context::default())
+}
+pub(crate) fn connected(
+    s: &Story,
+    photos: &Photos,
+    amp: bool,
+    preview: bool,
+    context: &Context,
+) -> String {
     let d = &s.doc;
     let title = if d.seo_title.trim().is_empty() {
         format!("{} - 이콘밍글", d.title)
@@ -268,79 +316,72 @@ pub fn article(s: &Story, photos: &Photos, amp: bool, preview: bool) -> String {
             json!({"@type":"ImageObject","url":img,"width":pic.width,"height":pic.height});
         write!(meta,r#"<meta property="og:image" content="{}"><meta property="og:image:width" content="{}"><meta property="og:image:height" content="{}"><meta name="twitter:image" content="{}">"#,e(&img),pic.width,pic.height,e(&img)).unwrap()
     }
-    let ld = schema
-        .to_string()
-        .replace('<', "\\u003c")
-        .replace('>', "\\u003e")
-        .replace('&', "\\u0026");
-    write!(meta, r#"<script type="application/ld+json">{ld}</script>"#).unwrap();
-    let tags = d
-        .tags
-        .iter()
-        .map(|t| format!("<span>#{}</span>", e(t)))
-        .collect::<String>();
+    let author = if let Some(p) = &context.profile {
+        schema["author"]["url"] = json!(format!("{ORIGIN}{}", p.path));
+        format!(r#"<a href="{}" rel="author">{}</a>"#, e(&p.path), e(byline))
+    } else {
+        e(byline)
+    };
+    let breadcrumbs = json!({"@context":"https://schema.org","@type":"BreadcrumbList",
+    "@id":format!("{url}#breadcrumb"),"itemListElement":[
+     {"@type":"ListItem","position":1,"name":"홈","item":format!("{ORIGIN}/")},
+     {"@type":"ListItem","position":2,"name":category,"item":format!("{ORIGIN}/category/{}/",d.category)},
+     {"@type":"ListItem","position":3,"name":d.title,"item":url}
+    ]});
+    meta.push_str(&edition::json_ld(&schema));
+    meta.push_str(&edition::json_ld(&breadcrumbs));
+    let tags = edition::tag_links(&d.tags, context);
     let action = if preview || amp {
         String::new()
     } else {
-        format!(r#"<a href="/desk/edit/{}">기사 편집</a>"#, s.id)
+        format!(
+            r#"<a class="edit-link" href="/desk/edit/{}">기사 편집</a>"#,
+            s.id
+        )
+    };
+    let controls = if preview || amp {
+        ""
+    } else {
+        edition::CONTROLS
+    };
+    let changed = if s.updated > s.published {
+        format!(
+            r#"<span>수정 <time datetime="{modified}">{}</time></span>"#,
+            date(s.updated)
+        )
+    } else {
+        String::new()
+    };
+    let trail = edition::breadcrumb(s);
+    let article = body(d, photos, amp && !preview, false);
+    let related = edition::related(
+        &context.others,
+        photos,
+        amp,
+        !article.contains("<img") && !article.contains("<amp-img"),
+    );
+    let width = if related.is_empty() {
+        "solo"
+    } else {
+        "columns"
     };
     let content = format!(
-        r#"<article><a class="kicker" href="/category/{}/">{category}</a><h1>{}</h1><div class="line"><b>{}</b><time datetime="{posted}">{}</time>{action}</div><div class="copy">{}</div><div class="tags">{tags}</div></article>"#,
-        e(&d.category),
+        r#"<div class="reading {width}"><article><div class="eyebrow">{trail}{action}</div><h1>{}</h1>
+     <div class="line"><div class="by"><b>{author}</b><div class="dates"><span>입력 <time datetime="{posted}">{}</time></span>{changed}</div></div>{controls}</div>
+     <div class="copy">{article}</div>{tags}</article>{related}</div>"#,
         e(&d.title),
-        e(byline),
-        date(s.published),
-        body(d, photos, amp && !preview, false)
+        date(s.published)
     );
-    shell(&title, &meta, &content, amp, preview)
-}
-pub fn list(
-    stories: &[Story],
-    photos: &Photos,
-    title: &str,
-    home: bool,
-    previous: &str,
-    next: &str,
-) -> String {
-    let mut html = format!(r#"<section class="listing"><h1>{}</h1>"#, e(title));
-    for (index, s) in stories.iter().enumerate() {
-        let d = &s.doc;
-        let image = main_image(d, photos)
-            .map(|p| img(p, &p.alt, None, false, false, index == 0))
-            .unwrap_or_else(|| "<div class=\"blank\">이콘밍글</div>".into());
-        write!(html,r#"<a class="story" href="{}"><div class="pic">{image}</div><div><span class="kicker">{}</span><h2>{}</h2><p>{}</p><small>{} &nbsp; {}</small></div></a>"#,
- e(&s.path),section(&d.category).unwrap_or("뉴스"),e(&d.title),e(&description(d)),e(&d.author),date(s.published)).unwrap();
-    }
-    if stories.is_empty() {
-        html.push_str(r#"<p class="empty">아직 발행한 기사가 없습니다. <a href="/desk/new">첫 글 작성</a></p>"#)
-    }
-    html.push_str("<nav class=\"pages\">");
-    for (href, label) in [(previous, "이전 페이지"), (next, "다음 페이지")] {
-        if !href.is_empty() {
-            write!(html, "<a href=\"{}\">{label}</a>", e(href)).unwrap()
-        }
-    }
-    html.push_str("</nav></section>");
-    let head = if home {
-        r#"<link rel="canonical" href="https://econmingle.com/">"#
-    } else {
-        ""
-    };
-    shell(&format!("{title} - 이콘밍글"), head, &html, false, false)
-}
-pub fn missing(gone: bool) -> String {
-    let what = if gone {
-        "삭제된 기사입니다."
-    } else {
-        "페이지를 찾을 수 없습니다."
-    };
-    shell(
-        what,
-        "",
-        &format!(
-            r#"<section class="empty"><h1>{what}</h1><a href="/">최신 기사 보기</a></section>"#
-        ),
-        false,
-        false,
+    edition::shell(
+        &title,
+        &meta,
+        &content,
+        Layout {
+            amp,
+            preview,
+            tools: true,
+            active: &d.category,
+            ..Layout::default()
+        },
     )
 }

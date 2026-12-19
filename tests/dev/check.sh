@@ -69,3 +69,4 @@ curl -fsS --noproxy '*' http://127.0.0.1:4281/economy/updated/ | grep -q '바뀐
 echo 'Restart recovery, pinned scheduled version and single event OK'
 python3 tests/dev/legacy_check.py
 python3 tests/dev/vault_check.py
+python3 tests/dev/reader_check.py

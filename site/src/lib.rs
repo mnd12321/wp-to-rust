@@ -1,6 +1,7 @@
 pub mod db;
 pub mod domain;
 mod download;
+mod edition;
 mod files;
 pub mod media;
 mod pages;
@@ -173,6 +174,18 @@ pub fn app(pool: Pool) -> Router {
         )
         .route("/api/media/{id}", put(files::edit).get(files::one))
         .route("/wp-content/uploads/{*key}", get(download::get))
+        .route(
+            "/static/reader.js",
+            get(|| async {
+                (
+                    [(
+                        axum::http::header::CONTENT_TYPE,
+                        "text/javascript; charset=utf-8",
+                    )],
+                    include_str!("reader.js"),
+                )
+            }),
+        )
         .nest_service("/static", ServeDir::new("/app/assets"))
         .fallback_service(get(pages::view).with_state(Site {
             pool: pool.clone(),

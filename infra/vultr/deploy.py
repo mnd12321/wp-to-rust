@@ -12,11 +12,11 @@ import tarfile
 BASE = Path(__file__).resolve().parents[2]
 INPUTS = {
     "site": "Cargo.toml Cargo.lock",
-    "site/src": "main.rs db.rs domain.rs files.rs media.rs store.rs download.rs transfer.rs lib.rs pages.rs render.rs syndication.rs editor.html news.css amp.html",
-    "site/migrations": "001_editor.sql 002_views.sql 003_media.sql 004_archive.sql 005_integrity.sql 006_legacy_images.sql",
+    "site/src": "main.rs db.rs domain.rs files.rs media.rs store.rs download.rs transfer.rs lib.rs pages.rs render.rs syndication.rs editor.html news.css amp.html edition.rs reader.js",
+    "site/migrations": "001_editor.sql 002_views.sql 003_media.sql 004_archive.sql 005_integrity.sql 006_legacy_images.sql 007_reader.sql",
     "site/ops": "build.sh cargo.sh compose.sh compose.yaml pg_hba.conf pg_ident.conf migrate.sh psql.sh restart.sh",
     "site/tests": "domain.rs media.rs schema.sql",
-    "tests/dev": "check.sh http_check.py media_http.py legacy_check.py vault_check.py",
+    "tests/dev": "check.sh http_check.py media_http.py legacy_check.py vault_check.py reader_check.py",
     "tools/transfer": "target.py approval.py catalog.py ingest.py assets.sql routes.sql",
 }
 ASSETS = ["site/dist/assets/desk.css", "site/dist/assets/desk.js"]

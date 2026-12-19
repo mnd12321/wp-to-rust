@@ -1,0 +1,7 @@
+{
+  "name": "econ-reader-checks",
+  "private": true,
+  "type": "module",
+  "scripts": {"test": "node reader.mjs"},
+  "devDependencies": {"axe-core": "4.12.1","playwright-core": "1.66.0"}
+}

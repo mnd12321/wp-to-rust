@@ -32,3 +32,7 @@ tests/dev/check.sh
 고정된 개발 호스트 키와 전용 SSH 설정을 로컬에 둔다. `infra/vultr/backup-dev.sh`로 DB를 보관하고 `python3 infra/vultr/deploy.py --manifest`로 배포 목록을 검토한다. `--deploy`는 개발 호스트 확인, 잠긴 의존성으로 네이티브 빌드, 임시 테스트 통과 후에만 교체한다. `infra/vultr/tunnel.sh`로 연결한다. DB 백업은 미디어 원본을 포함하지 않는다.
 
 PostgreSQL은 로컬 소켓을 사용한다. 앱은 권한을 제한한 역할로 실행한다. 지금은 개발용 SSH 터널이 접근 경계다. 실사용자 인증·권한 검증 전에는 공개하지 않는다.
+
+## 뉴스 화면 회귀 검사
+
+기존 비공개 표본이 등록된 환경에서 `python3 tests/dev/reader_check.py --sample 4280 --directory`로 일반·AMP·기자·태그를 대조한다. 표본용 웹 검사는 Chrome과 `npm --prefix tests/browser ci --ignore-scripts`가 필요하다. `npm --prefix tests/browser test -- 4280`으로 8개 화면 폭과 접근성, 검색 및 읽기 도구를 확인한다. 외부 요청은 차단하며 실제 클립보드와 인쇄 장치는 사용하지 않는다. 별도의 표본 프로젝트를 검사할 때는 포트 4281을 사용한다.
