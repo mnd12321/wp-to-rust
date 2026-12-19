@@ -100,7 +100,7 @@ impl Monitor {
             if m.recent.len() == 40 {
                 m.recent.pop_back();
             }
-            m.recent.push_front(json!({"at":chrono::Utc::now().to_rfc3339(),"id":id,"group":group,"ms":ms,"status":status.as_u16()}));
+            m.recent.push_front(json!({"at":jiff::Timestamp::now().to_string(),"id":id,"group":group,"ms":ms,"status":status.as_u16()}));
         }
         id
     }

@@ -144,7 +144,7 @@ pub async fn queue(
             "issues":row.get::<_,Value>("issues"),"photos":photos,"serial":row.get::<_,i32>("serial"),"evidence":evidence,
             "stale":prior.is_some_and(|previous|previous!=evidence),
             "choices":if checked {row.get::<_,Vec<String>>("choices")}else{vec![]},
-            "lastActionAt":row.get::<_,Option<chrono::DateTime<chrono::Utc>>>("at")
+            "lastActionAt":row.get::<_,Option<jiff::Timestamp>>("at")
         }));
     }
     Ok(Json(

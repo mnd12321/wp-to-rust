@@ -30,7 +30,7 @@ const BUSY: Fault = Fault(
 struct Stamp {
     epoch: i64,
     day: String,
-    newest: Option<chrono::DateTime<chrono::Utc>>,
+    newest: Option<jiff::Timestamp>,
     enabled: bool,
 }
 async fn stamp(s: &Site) -> Result<Stamp> {
@@ -418,7 +418,7 @@ mod tests {
             if field == "day" {
                 next.day = "02".into()
             } else {
-                next.newest = Some(chrono::DateTime::<chrono::Utc>::UNIX_EPOCH)
+                next.newest = Some(jiff::Timestamp::UNIX_EPOCH)
             }
             assert!(x.get(&next, "home").is_none());
         }

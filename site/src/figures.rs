@@ -94,7 +94,7 @@ impl Part {
                 }
                 match observed {
                     Some(at) => {
-                        chrono::DateTime::parse_from_rfc3339(at).is_ok()
+                        crate::domain::rfc3339(at)
                             && original == src
                             && source(src, EXTERNAL)
                             && key.is_none()

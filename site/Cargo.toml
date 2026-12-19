@@ -7,11 +7,11 @@ publish = false
 [dependencies]
 axum = { version="0.8", features=["multipart"] }
 tokio = { version="1", features=["macros","rt-multi-thread","time","fs","net","signal","io-util"] }
-tokio-postgres = { version="0.7", features=["with-chrono-0_4","with-serde_json-1"] }
+tokio-postgres = { version="0.7", features=["with-jiff-1","with-serde_json-1"] }
 deadpool-postgres = "0.14"
 serde = { version="1", features=["derive"] }
 serde_json = "1"
-chrono = {version="0.4",features=["serde"]}
+jiff = {version="1.1", default-features=false, features=["std","serde"]}
 ammonia = "4"
 html5ever = "0.40"
 image = { version="0.25", default-features=false, features=["jpeg","png","webp"] }
@@ -23,6 +23,9 @@ percent-encoding="2"
 unicode-normalization="0.1"
 webauthn-rs = { version="0.6", default-features=false }
 tower = {version="0.5",features=["util"]}
+
+[lints.rust]
+unsafe_code = "forbid"
 
 [profile.dev]
 debug = 0

@@ -156,7 +156,11 @@ impl Tracker {
             r.order.push_back(id);
         }
         let hit = r.hits.entry(id).or_default();
-        hit.last = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        hit.last = Some(
+            jiff::Timestamp::now()
+                .strftime("%Y-%m-%dT%H:%M:%SZ")
+                .to_string(),
+        );
         if status == StatusCode::MOVED_PERMANENTLY {
             hit.moved += 1
         } else {
@@ -227,7 +231,7 @@ fn item(row: &tokio_postgres::Row, tracker: &Tracker) -> Value {
         Value::Null
     };
     json!({"source":source,"version":row.get::<_,i32>("version"),
-     "state":state,"target":target,"changed":row.get::<_,chrono::DateTime<chrono::Utc>>("changed"),
+     "state":state,"target":target,"changed":row.get::<_,jiff::Timestamp>("changed"),
      "visits":tracker.visits(source)})
 }
 pub(crate) async fn report(
@@ -305,7 +309,7 @@ async fn inspect(tx: &Transaction<'_>, tracker: &Tracker, key: &str) -> Result<V
       FROM redirect_history h JOIN reader_redirects r ON r.id=h.rule_id
       WHERE r.source=$1 ORDER BY h.version DESC LIMIT 20",&[&key]).await?.iter().map(|r|
        json!({"version":r.get::<_,i32>(0),"enabled":r.get::<_,bool>(1),
-       "changed":r.get::<_,chrono::DateTime<chrono::Utc>>(2),"member":r.get::<_,bool>(3),"article":r.get::<_,i64>(4)})).collect::<Vec<_>>();
+       "changed":r.get::<_,jiff::Timestamp>(2),"member":r.get::<_,bool>(3),"article":r.get::<_,i64>(4)})).collect::<Vec<_>>();
     Ok(
         json!({"source":key,"occupied":occupied,"rule":rule,"history":history,"visits":tracker.visits(key)}),
     )

@@ -1,4 +1,4 @@
-use chrono::{DateTime, FixedOffset, NaiveDateTime, TimeZone, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write;
@@ -112,17 +112,73 @@ pub fn escape(text: &str) -> String {
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
 }
-pub fn time_kst() -> FixedOffset {
-    FixedOffset::east_opt(9 * 3600).unwrap()
+// WordPress and the editor use the same fixed Korean offset. Keep absolute
+// instants in Postgres, and convert to local wall time only at the boundary.
+pub const KST: jiff::tz::Offset = jiff::tz::offset(9);
+pub fn kst(at: Timestamp) -> jiff::civil::DateTime {
+    KST.to_datetime(at)
 }
-pub fn schedule_time(input: &str, now: DateTime<Utc>) -> Check<DateTime<Utc>> {
+// The archive accepts RFC 3339 with explicit seconds and a numeric offset or Z.
+// Timestamp also understands named zones and short dates, which are not wire formats here.
+pub(crate) fn rfc3339(value: &str) -> bool {
+    let raw = value.as_bytes();
+    if raw.len() < 20
+        || !value.is_ascii()
+        || raw[4] != b'-'
+        || raw[7] != b'-'
+        || !matches!(raw[10], b'T' | b't' | b' ')
+        || raw[13] != b':'
+        || raw[16] != b':'
+    {
+        return false;
+    }
+    let tail = if matches!(raw.last(), Some(b'Z' | b'z')) {
+        raw.len() - 1
+    } else if raw.len() >= 25
+        && matches!(raw[raw.len() - 6], b'+' | b'-')
+        && raw[raw.len() - 3] == b':'
+    {
+        raw.len() - 6
+    } else {
+        return false;
+    };
+    (tail == 19 || (tail > 20 && raw[19] == b'.' && raw[20..tail].iter().all(u8::is_ascii_digit)))
+        && value.parse::<Timestamp>().is_ok()
+}
+
+#[test]
+fn timestamp_metadata_needs_seconds_and_an_explicit_offset() {
+    for at in [
+        "2026-12-20T03:00:00+09:00",
+        "2026-12-19T18:00:00.123456Z",
+        "2026-12-20 03:00:00+09:00",
+    ] {
+        assert!(rfc3339(at));
+    }
+    for at in [
+        "",
+        "2026-12-20",
+        "2026-12-20T18:00Z",
+        "2026-02-29T18:00:00Z",
+        "2026-12-20T03:00:00",
+        "2026-12-20T03:00:00+0900",
+        "2026-12-20T03:00:00+09:00[Asia/Seoul]",
+    ] {
+        assert!(!rfc3339(at));
+    }
+}
+
+pub fn schedule_time(input: &str, now: Timestamp) -> Check<Timestamp> {
     let invalid = "예약할 한국 날짜와 시간을 확인해 주세요.";
-    let time = NaiveDateTime::parse_from_str(input, "%Y-%m-%dT%H:%M").map_err(|_| invalid)?;
-    let utc = time_kst()
-        .from_local_datetime(&time)
-        .single()
-        .ok_or(invalid)?
-        .to_utc();
+    const FORM: &str = "%Y-%m-%dT%H:%M";
+    if input.len() != 16 || !input.is_ascii() {
+        return Err(invalid);
+    }
+    let time = jiff::civil::DateTime::strptime(FORM, input).map_err(|_| invalid)?;
+    if time.strftime(FORM).to_string() != input {
+        return Err(invalid);
+    }
+    let utc = KST.to_timestamp(time).map_err(|_| invalid)?;
     if utc <= now {
         return Err("미래 시각으로 예약해 주세요.");
     }

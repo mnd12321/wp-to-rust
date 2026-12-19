@@ -74,6 +74,7 @@ site/ui/.cache/
 /lab/
 /tools/*.sql
 /tools/*.py
+!/tools/check_locks.py
 /tools/*.sh
 /tools/storage/README.md
 /tests/archive/public_metadata.sql

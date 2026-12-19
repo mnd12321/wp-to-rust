@@ -9,8 +9,8 @@ use axum::{
     Json,
     response::{Html, IntoResponse, Response},
 };
-use chrono::{DateTime, Utc};
 use deadpool_postgres::Client;
+use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fmt::Write};
@@ -179,8 +179,8 @@ pub async fn page(
         )
         .await?
         .ok_or_else(Fault::not_found)?;
-    let published: DateTime<Utc> = row.get(0);
-    let modified: DateTime<Utc> = row.get(1);
+    let published: Timestamp = row.get(0);
+    let modified: Timestamp = row.get(1);
     let data: Document = serde_json::from_value(row.get(2))?;
     let publisher = row
         .get::<_, Option<serde_json::Value>>(3)

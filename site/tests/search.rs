@@ -1,8 +1,8 @@
-use chrono::DateTime;
 use econmingle::{
     domain::Document,
     render::{Photos, Story, article, description},
 };
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 fn example() -> Story {
@@ -11,9 +11,7 @@ fn example() -> Story {
      "tags":["경기","금리"], "blocks":[{"kind":"paragraph","html":"<b>취재</b> &amp; 분석"}]
     }))
     .unwrap();
-    let t = DateTime::parse_from_rfc3339("2025-03-31T21:00:00+09:00")
-        .unwrap()
-        .to_utc();
+    let t = "2025-03-31T21:00:00+09:00".parse::<Timestamp>().unwrap();
     Story {
         id: 10,
         doc,

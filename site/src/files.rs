@@ -1,6 +1,6 @@
 use crate::{
     Fault, Result, Site,
-    domain::{MAX_CAPTION, time_kst, validate_text},
+    domain::{MAX_CAPTION, kst, validate_text},
     media::{self, Upload},
 };
 use crate::{staff::Actor, store};
@@ -8,7 +8,7 @@ use axum::{
     Extension, Json,
     extract::{Multipart, Path, Query, State},
 };
-use chrono::Utc;
+use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -241,10 +241,7 @@ pub(crate) async fn store_upload(
         }
         existing
     } else {
-        let month = Utc::now()
-            .with_timezone(&time_kst())
-            .format("%Y/%m")
-            .to_string();
+        let month = kst(Timestamp::now()).strftime("%Y/%m").to_string();
         let base = format!("/wp-content/uploads/{month}/{hash}");
         let url = format!("{base}.{extension}");
         let thumb = format!("{base}-480.webp");

@@ -10,8 +10,8 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
 };
-use chrono::Utc;
 use deadpool_postgres::{Manager, Pool, Transaction};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -377,7 +377,7 @@ pub(crate) async fn save_tx(
     match action {
         "publish" => apply_live(tx, id, rev, &cmd.doc.path()).await?,
         "schedule" => {
-            let due = schedule_time(&cmd.when, Utc::now())?;
+            let due = schedule_time(&cmd.when, Timestamp::now())?;
             claim(tx, id, &cmd.doc.path(), false).await?;
             tx.execute(
                 "UPDATE articles SET planned=$2,due=$3,retry_at=NULL,permission_hold=false WHERE id=$1",

@@ -5,7 +5,6 @@ use crate::{
     edition::json_ld,
     render::{ORIGIN, Story, iso},
 };
-use chrono::DateTime;
 use deadpool_postgres::Client;
 use serde::Deserialize;
 use serde_json::json;
@@ -59,7 +58,7 @@ impl Clip {
             || item
                 .date
                 .as_ref()
-                .is_some_and(|date| DateTime::parse_from_rfc3339(date).is_err())
+                .is_some_and(|date| !crate::domain::rfc3339(date))
             || !(1..=28800).contains(&item.duration)
             || !(1..=8192).contains(&item.width)
             || !(1..=8192).contains(&item.height)

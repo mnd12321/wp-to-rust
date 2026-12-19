@@ -1,10 +1,10 @@
 use crate::{
     Result,
     channels::Channels,
-    domain::{Document, clean_html, clean_preserved, escape as e, plain, time_kst},
+    domain::{Document, clean_html, clean_preserved, escape as e, kst, plain},
     edition::{self, Context, Layout},
 };
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::Value;
 use std::{collections::HashMap, fmt::Write};
 use tokio_postgres::Row;
@@ -30,8 +30,8 @@ pub struct Story {
     pub id: i64,
     pub path: String,
     pub doc: Document,
-    pub published: DateTime<Utc>,
-    pub updated: DateTime<Utc>,
+    pub published: Timestamp,
+    pub updated: Timestamp,
 }
 // Home, archive and related cards need one image and at most the first
 // visible paragraph. Never feed this projection back into an editor or feed.
@@ -127,14 +127,11 @@ pub fn main_image<'a>(d: &Document, p: &'a Photos) -> Option<&'a Photo> {
         .or_else(|| d.blocks.iter().find_map(|b| b.asset))
         .and_then(|key| p.get(&key))
 }
-pub fn iso(at: DateTime<Utc>) -> String {
-    at.with_timezone(&time_kst())
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+pub fn iso(at: Timestamp) -> String {
+    kst(at).strftime("%Y-%m-%dT%H:%M:%S+09:00").to_string()
 }
-pub fn date(at: DateTime<Utc>) -> String {
-    at.with_timezone(&time_kst())
-        .format("%Y.%m.%d %H:%M")
-        .to_string()
+pub fn date(at: Timestamp) -> String {
+    kst(at).strftime("%Y.%m.%d %H:%M").to_string()
 }
 pub(crate) fn img(
     f: &Photo,

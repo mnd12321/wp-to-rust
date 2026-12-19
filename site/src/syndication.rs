@@ -1,14 +1,14 @@
 use crate::{
     Result,
-    domain::{escape as e, section, time_kst},
+    domain::{escape as e, kst, section},
     render::{self, ORIGIN, Photo, Photos, Story, description, iso, main_image},
 };
 use axum::{
     http::header::{CONTENT_TYPE, ETAG},
     response::{IntoResponse, Response},
 };
-use chrono::Utc;
 use deadpool_postgres::Client;
+use jiff::Timestamp;
 use std::{collections::HashSet, fmt::Write};
 
 const XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
@@ -242,7 +242,7 @@ pub async fn documents(
         .iter()
         .map(|s| s.updated)
         .max()
-        .unwrap_or(chrono::DateTime::<Utc>::UNIX_EPOCH);
+        .unwrap_or(Timestamp::UNIX_EPOCH);
     let description_text = "다양한 경제 정보와 뉴스가 모여 있는 이콘밍글";
     let mut out = if atom {
         format!(
@@ -252,7 +252,7 @@ pub async fn documents(
     } else {
         format!(
             r#"{XML}<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:wfw="http://wellformedweb.org/CommentAPI/" xmlns:slash="http://purl.org/rss/1.0/modules/slash/"><channel><title>{name}</title><atom:link href="{self_link}" rel="self" type="application/rss+xml"/><link>{ORIGIN}</link><description>{description_text}</description><lastBuildDate>{}</lastBuildDate><language>ko-KR</language>"#,
-            last.format("%a, %d %b %Y %H:%M:%S %z")
+            last.strftime("%a, %d %b %Y %H:%M:%S +0000")
         )
     };
     for (s, row) in stories.iter().zip(rows) {
@@ -305,19 +305,20 @@ pub async fn documents(
         let categories = terms(s, atom);
         let summary = excerpt(s, photo, &link);
         if atom {
-            let saved = row.try_get::<_, chrono::DateTime<Utc>>("revision_time")?;
+            let saved = row.try_get::<_, Timestamp>("revision_time")?;
             write!(out,r##"<entry><title type="html">{title}</title><link rel="alternate" type="text/html" href="{link}"/><id>{guid}</id><published>{}</published><updated>{}</updated><author><name>{author}</name></author>{categories}<summary type="html">{}</summary><content type="html" xml:base="{link}">{}</content><link rel="replies" type="text/html" href="{link}#comments" thr:count="{count}"/><link rel="replies" type="application/atom+xml" href="{link}feed/atom/" thr:count="{count}"/><thr:total>{count}</thr:total></entry>"##,iso(s.published),iso(saved),e(&summary),e(&content)).unwrap();
             continue;
         }
         let date = if gallery_feed {
             iso(s.published)
         } else if partner {
-            s.published
-                .with_timezone(&time_kst())
-                .format("%a, %d %b %Y %H:%M:%S %z")
+            kst(s.published)
+                .strftime("%a, %d %b %Y %H:%M:%S +0900")
                 .to_string()
         } else {
-            s.published.format("%a, %d %b %Y %H:%M:%S %z").to_string()
+            s.published
+                .strftime("%a, %d %b %Y %H:%M:%S +0000")
+                .to_string()
         };
         write!(out,r#"<item><title>{title}</title><link>{link}</link><guid isPermaLink="false">{guid}</guid><dc:creator>{author}</dc:creator><pubDate>{date}</pubDate>"#).unwrap();
         out.push_str(&categories);
@@ -395,8 +396,8 @@ pub async fn comments(db: &Client, scope: Option<(i64, &str)>, atom: bool) -> Re
     let mut out = if atom {
         let date = rows
             .first()
-            .map(|r| r.get::<_, chrono::DateTime<Utc>>("posted"))
-            .unwrap_or(chrono::DateTime::<Utc>::UNIX_EPOCH);
+            .map(|r| r.get::<_, Timestamp>("posted"))
+            .unwrap_or(Timestamp::UNIX_EPOCH);
         format!(
             r#"{XML}<feed xmlns="http://www.w3.org/2005/Atom"><title>이콘밍글의 댓글</title><id>{ORIGIN}{path}feed/atom/</id><updated>{}</updated><link rel="self" href="{ORIGIN}{path}feed/atom/"/><link rel="alternate" href="{ORIGIN}{root}"/>"#,
             iso(date)
@@ -409,8 +410,8 @@ pub async fn comments(db: &Client, scope: Option<(i64, &str)>, atom: bool) -> Re
     for (index, r) in rows.into_iter().enumerate() {
         let id = r.get::<_, i64>("id");
         let date = r
-            .get::<_, chrono::DateTime<Utc>>("posted")
-            .format("%a, %d %b %Y %H:%M:%S +0000")
+            .get::<_, Timestamp>("posted")
+            .strftime("%a, %d %b %Y %H:%M:%S +0000")
             .to_string();
         if !atom && index == 0 {
             write!(out, "<lastBuildDate>{date}</lastBuildDate>").unwrap();

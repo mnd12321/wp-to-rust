@@ -9,8 +9,8 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
 };
-use chrono::{DateTime, Utc};
 use deadpool_postgres::Client;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt::Write;
@@ -73,7 +73,7 @@ pub async fn load(
         let Some(id) = row.get::<_, Option<i64>>("id") else {
             continue;
         };
-        let time = row.get::<_, DateTime<Utc>>("posted");
+        let time = row.get::<_, Timestamp>("posted");
         let name = row.get::<_, String>("author");
         items.push(Reply {
             id,

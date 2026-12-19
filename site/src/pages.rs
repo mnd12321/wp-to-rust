@@ -189,7 +189,7 @@ fn date_archive(parts: &[&str]) -> bool {
     let y = parts[0].parse().unwrap_or_default();
     let m = parts.get(1).unwrap_or(&"1").parse().unwrap_or_default();
     let d = parts.get(2).unwrap_or(&"1").parse().unwrap_or_default();
-    chrono::NaiveDate::from_ymd_opt(y, m, d).is_some()
+    jiff::civil::Date::new(y, m, d).is_ok()
 }
 fn tag_slug(s: &str) -> Option<String> {
     let slug = s.replace('-', " ");

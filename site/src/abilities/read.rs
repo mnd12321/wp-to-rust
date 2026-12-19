@@ -95,8 +95,8 @@ async fn get(tx: &Transaction<'_>, a: &Access, id: i64) -> Result<Value> {
     let categories: Vec<_> = d.categories.iter().filter_map(|c| section(c)).collect();
     let mut out = json!({"id":id,"version":row.get::<_,i32>("version"),"live_version":row.get::<_,Option<i32>>("live"),
      "title":d.title,"author":d.author,"status":status,"content":html,"excerpt":d.excerpt,
-     "date":s.published.with_timezone(&crate::domain::time_kst()).format("%Y-%m-%d %H:%M:%S").to_string(),
-     "modified":s.updated.with_timezone(&crate::domain::time_kst()).format("%Y-%m-%d %H:%M:%S").to_string(),
+     "date":crate::domain::kst(s.published).strftime("%Y-%m-%d %H:%M:%S").to_string(),
+     "modified":crate::domain::kst(s.updated).strftime("%Y-%m-%d %H:%M:%S").to_string(),
      "link":if s.path.is_empty(){String::new()}else{format!("{}{}",render::ORIGIN,s.path)},
      "categories":categories,"tags":d.tags,"meta":{"rank_math_description":d.seo_description,
         "rank_math_title":d.seo_title,"rank_math_focus_keyword":d.focus}});

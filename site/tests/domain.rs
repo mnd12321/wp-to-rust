@@ -1,5 +1,5 @@
-use chrono::DateTime;
 use econmingle::domain::{Document, article_path, clean_html, schedule_time};
+use jiff::Timestamp;
 use serde_json::json;
 fn doc(v: serde_json::Value) -> Document {
     serde_json::from_value(v).expect("test input")
@@ -105,13 +105,29 @@ fn deduplicates_terms_preserving_order_and_requires_media() {
     assert!(bad.prepare(false).is_err());
 }
 #[test]
+fn kst_wire_dates_preserve_leap_days_and_truncate_fractional_seconds() {
+    let now = "2028-02-28T14:59:59.999999Z".parse().unwrap();
+    let leap = schedule_time("2028-02-29T00:00", now).unwrap();
+    assert_eq!(econmingle::render::iso(now), "2028-02-28T23:59:59+09:00");
+    assert_eq!(econmingle::render::iso(leap), "2028-02-29T00:00:00+09:00");
+    assert_eq!(econmingle::render::date(leap), "2028.02.29 00:00");
+    assert_eq!(serde_json::to_value(leap).unwrap(), "2028-02-28T15:00:00Z");
+    for input in [
+        "2029-02-29T12:00",
+        "2028-04-31T00:00",
+        "2028-02-29T24:00",
+        "2028-12-31T00:00+09:00",
+        "2028-03-03T23:59:00",
+    ] {
+        assert!(schedule_time(input, now).is_err());
+    }
+}
+#[test]
 fn kst_scheduling_checks_time_and_rejects_past() {
-    let now = DateTime::parse_from_rfc3339("2026-12-19T08:00:00Z")
-        .unwrap()
-        .to_utc();
+    let now = "2026-12-19T08:00:00Z".parse::<Timestamp>().unwrap();
     assert_eq!(
-        schedule_time("2026-12-20T09:00", now).unwrap().to_rfc3339(),
-        "2026-12-20T00:00:00+00:00"
+        schedule_time("2026-12-20T09:00", now).unwrap().to_string(),
+        "2026-12-20T00:00:00Z"
     );
     assert!(schedule_time("2026-12-19T17:00", now).is_err());
     assert!(schedule_time("2026-12-20T09:00Z", now).is_err());

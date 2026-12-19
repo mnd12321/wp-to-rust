@@ -1,8 +1,8 @@
 //! Search discovery for public revisions, including original WordPress image paths.
 use crate::{Fault, Result, domain::escape as e, render::ORIGIN};
 use axum::response::Response;
-use chrono::{DateTime, SecondsFormat, Utc};
 use deadpool_postgres::Client;
+use jiff::Timestamp;
 use std::fmt::Write;
 
 const XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
@@ -17,10 +17,10 @@ fn number(path: &str, prefix: &str) -> Result<u32> {
         .and_then(|s| s.parse::<u32>().ok())
         .ok_or_else(Fault::not_found)
 }
-fn utc(t: DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(SecondsFormat::Secs, false)
+fn utc(t: Timestamp) -> String {
+    t.strftime("%Y-%m-%dT%H:%M:%S+00:00").to_string()
 }
-fn entry(out: &mut String, tag: &str, path: &str, at: Option<DateTime<Utc>>) {
+fn entry(out: &mut String, tag: &str, path: &str, at: Option<Timestamp>) {
     write!(out, "<{tag}><loc>{ORIGIN}{}</loc>", e(path)).unwrap();
     if let Some(t) = at {
         write!(out, "<lastmod>{}</lastmod>", utc(t)).unwrap()
@@ -51,10 +51,10 @@ async fn index(db: &Client) -> Result<String> {
             &[],
         )
         .await?;
-    if let Some(last) = info.get::<_, Option<DateTime<Utc>>>(0) {
+    if let Some(last) = info.get::<_, Option<Timestamp>>(0) {
         entry(&mut out, "sitemap", "/page-sitemap.xml", Some(last));
     }
-    let author_date: Option<DateTime<Utc>> = db
+    let author_date: Option<Timestamp> = db
         .query_one("SELECT max(updated) FROM sitemap_byline", &[])
         .await?
         .get(0);
@@ -89,11 +89,11 @@ async fn index(db: &Client) -> Result<String> {
     if let Some(last) = db
         .query_one("SELECT max(updated) FROM public_videos", &[])
         .await?
-        .get::<_, Option<DateTime<Utc>>>(0)
+        .get::<_, Option<Timestamp>>(0)
     {
         entry(&mut out, "sitemap", "/video-sitemap.xml", Some(last));
     }
-    if let Some(last) = info.get::<_, Option<DateTime<Utc>>>(1) {
+    if let Some(last) = info.get::<_, Option<Timestamp>>(1) {
         entry(&mut out, "sitemap", "/local-sitemap.xml", Some(last));
     }
     out.push_str("</sitemapindex>");

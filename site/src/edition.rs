@@ -1,8 +1,8 @@
 //! Server-rendered reader navigation. Every story is a real published URL.
 use crate::channels::Channels;
-use crate::domain::{escape as e, section, time_kst};
+use crate::domain::{escape as e, kst, section};
 use crate::render::{self, ORIGIN, Photos, Story};
-use chrono::{Datelike, Utc};
+use jiff::Timestamp;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Value, json};
 use std::{collections::HashMap, fmt::Write};
@@ -110,10 +110,10 @@ pub fn shell(title: &str, meta: &str, body: &str, mode: Layout<'_>) -> String {
             e(mode.query)
         )
     };
-    let now = Utc::now().with_timezone(&time_kst());
+    let now = kst(Timestamp::now());
     let day =
-        ["월", "화", "수", "목", "금", "토", "일"][now.weekday().num_days_from_monday() as usize];
-    let date = now.format("%Y.%m.%d");
+        ["월", "화", "수", "목", "금", "토", "일"][now.weekday().to_monday_zero_offset() as usize];
+    let date = now.strftime("%Y.%m.%d");
     let script = if (mode.tools || body.contains("<picture>")) && !amp && !mode.preview {
         r#"<script src="/static/reader.js" defer></script>"#
     } else {

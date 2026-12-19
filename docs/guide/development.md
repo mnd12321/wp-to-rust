@@ -16,10 +16,15 @@ npm --prefix site/ui run build
 python3 -m unittest discover -s tools/transfer
 python3 tools/storage/test_savings.py
 site/ops/cargo.sh fetch --locked
+python3 -IB tools/check_locks.py
 site/ops/cargo.sh test --locked --offline -j 2
 site/ops/build.sh
 tests/dev/check.sh
 ```
+
+`tools/check_locks.py`는 로컬 Rust 패키지의 출처·체크섬, Linux용 의존성, 프로젝트의 unsafe 금지 설정과 npm 4개 잠금 파일의 출처·무결성 필드를 확인한다. `cargo tree`와 빌드 결과를 함께 본다. `serde_with`가 선택 기능으로 선언한 `chrono`는 잠금 파일에 남아도 서버 의존성에서 제외해야 한다.
+
+- 새 배포 전 `cargo audit --file site/Cargo.lock`과 네 npm 디렉터리의 `npm audit --package-lock-only --ignore-scripts` 결과를 별도로 확인한다. [RustSec](https://rustsec.org/)·[npm](https://docs.npmjs.com/cli/v11/commands/npm-audit/) 공지의 갱신 시각, 실제로 빌드한 대상과 선택 의존성을 구분한다. 인프라·설정·로그인 권한은 이 검사 범위 밖이다.
 
 `check.sh`는 4281 포트와 프로세스별 임시 프로젝트를 사용한다. 종료 시 자신이 만든 볼륨만 정리한다. 실서버·개인 스냅숏·클라우드 계정이 필요 없다. 의존성을 받은 뒤 Rust 빌드에는 네트워크를 붙이지 않는다.
 

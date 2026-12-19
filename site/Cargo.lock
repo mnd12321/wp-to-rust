@@ -361,10 +361,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
  "windows-link",
 ]
 
@@ -782,10 +780,10 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "axum",
- "chrono",
  "deadpool-postgres",
  "html5ever",
  "image",
+ "jiff 1.1.1",
  "percent-encoding",
  "serde",
  "serde_json",
@@ -1983,8 +1981,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3902ad2ac8331c9df9985aeeb2f8b194fbbdae9d9ad5f00c33e9cf6aa1536a08"
 dependencies = [
  "bytes",
- "chrono",
  "fallible-iterator",
+ "jiff 1.1.1",
  "postgres-protocol",
  "serde_core",
  "serde_json",

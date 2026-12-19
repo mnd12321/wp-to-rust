@@ -1,11 +1,11 @@
 //! Offline check on the full public snapshot. Rehearse the editor and two SSR
 //! formats. Sizes come from the original catalog, not from invented images.
-use chrono::{DateTime, Utc};
 use econmingle::{
     Channels,
     domain::{Document, escape, retired},
     render::{self, Photo, Photos, Story},
 };
+use jiff::Timestamp;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -22,8 +22,8 @@ struct Entry {
     hash: String,
     hold: bool,
     guid: String,
-    published: DateTime<Utc>,
-    modified: DateTime<Utc>,
+    published: Timestamp,
+    modified: Timestamp,
     dimensions: HashMap<String, (i32, i32)>,
 }
 fn run(
