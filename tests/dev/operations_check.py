@@ -1,5 +1,6 @@
 """Public render exclusion, concurrent withdrawal and diagnostic privacy in a disposable DB."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -79,7 +80,39 @@ def main():
     assert public(path, Cookie="desk=simulated")[1] == "bypass"
     assert public(path + "?other=" + suffix)[1] == "bypass"
     assert public("/?s=" + suffix)[1] == "bypass"
-    for addr in ["/feed/", "/news-sitemap.xml", preview]:
+
+    def xml_reader(address, mime):
+        c = HTTPConnection("127.0.0.1", 4281, timeout=10)
+        try:
+            first = None
+            for kind in ("miss", "hit"):
+                c.request("GET", address)
+                res = c.getresponse()
+                data = res.read()
+                assert res.status == 200 and res.getheader("X-Reader-Cache") == kind, (address, kind)
+                assert res.getheader("Content-Type") == mime + "; charset=utf-8"
+                tag = res.getheader("ETag")
+                assert tag == 'W/"' + hashlib.sha256(data).hexdigest() + '"'
+                if first:
+                    assert data == first
+                else:
+                    first = data
+            c.request("GET", address, headers={"If-None-Match": tag})
+            not_modified = c.getresponse()
+            assert (
+                not_modified.status == 304
+                and not not_modified.read()
+                and not_modified.getheader("ETag") == tag
+            )
+            assert public(address, Cookie="session=private")[1] == "bypass"
+            return data
+        finally:
+            c.close()
+
+    for feed in ["/feed/", "/feed/atom/", "/feed/csfeed/"]:
+        xml_reader(feed, "application/atom+xml" if feed == "/feed/atom/" else "application/rss+xml")
+    xml_reader("/post-sitemap1.xml", "application/xml")
+    for addr in ["/feed/?amp=1", "/news-sitemap.xml", "/sitemap_index.xml", preview]:
         assert public(addr)[1] == "bypass"
     assert public("/economy/missing-" + suffix + "/", 404)[1] != "hit"
     assert public(path.rstrip("/"), 301)[1] != "hit"
@@ -96,6 +129,8 @@ def main():
     assert all(renewed["title"].encode() in data for data, _, _ in hits)
     assert sum(k == "miss" for _, k, _ in hits) == 1
     assert public(path + "?amp=1")[1] == "miss"
+    assert renewed["title"].encode() in xml_reader("/feed/", "application/rss+xml")
+    assert path.encode() in xml_reader("/post-sitemap1.xml", "application/xml")
     v = metrics()["version"]
     control("disable", v)
     assert not metrics()["enabled"] and public(path)[1] == "bypass"

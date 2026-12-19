@@ -1,9 +1,12 @@
-//! Only anonymous, query-free reader HTML and its explicit AMP variant qualify.
-//! Never keep response headers, failure bodies, a draft or a database connection.
+//! Only anonymous reader HTML, explicit AMP and selected query-free XML qualify.
+//! Retain only a typed response and its weak body validator, never cookies or a draft.
 use crate::{Fault, Result, Site, domain::section, pages, staff::Actor};
 use axum::{
     body::{Bytes, HttpBody, to_bytes},
-    http::{HeaderMap, HeaderValue, StatusCode, Uri, header::CONTENT_TYPE},
+    http::{
+        HeaderMap, HeaderValue, StatusCode, Uri,
+        header::{CONTENT_TYPE, ETAG},
+    },
     response::{Html, IntoResponse, Response},
 };
 use serde_json::{Value, json};
@@ -52,9 +55,35 @@ async fn stamp(s: &Site) -> Result<Stamp> {
         newest: r.get(3),
     })
 }
+#[derive(Clone)]
+struct Stored {
+    data: Bytes,
+    xml: Option<(&'static str, HeaderValue)>,
+}
+impl Stored {
+    fn len(&self) -> usize {
+        self.data.len()
+    }
+    fn response(self) -> Response {
+        if let Some((mime, tag)) = self.xml {
+            (
+                [(CONTENT_TYPE, HeaderValue::from_static(mime)), (ETAG, tag)],
+                self.data,
+            )
+                .into_response()
+        } else {
+            Html(self.data).into_response()
+        }
+    }
+}
+impl From<Bytes> for Stored {
+    fn from(data: Bytes) -> Self {
+        Self { data, xml: None }
+    }
+}
 struct Page {
     created: Instant,
-    body: Bytes,
+    body: Stored,
 }
 #[derive(Default)]
 struct Store {
@@ -98,7 +127,7 @@ impl Store {
             self.evictions += 1;
         }
     }
-    fn get(&mut self, stamp: &Stamp, key: &str) -> Option<Bytes> {
+    fn get(&mut self, stamp: &Stamp, key: &str) -> Option<Stored> {
         // A slow reader of a previous revision cannot roll back the current store.
         if self
             .stamp
@@ -113,7 +142,8 @@ impl Store {
         self.hits += 1;
         Some(body)
     }
-    fn put(&mut self, stamp: &Stamp, key: &str, body: Bytes, now: Instant) {
+    fn put(&mut self, stamp: &Stamp, key: &str, body: impl Into<Stored>, now: Instant) {
+        let body = body.into();
         if self.stamp.as_ref() != Some(stamp)
             || self.items.contains_key(key)
             || body.len() > MAX_ITEM
@@ -165,6 +195,37 @@ impl Cache {
             "changes":state.changes,"fenced":state.fenced,"ttl":TTL.as_secs()})
     }
 }
+// News entries expire without a write. Their index and the live news
+// sitemap must always be recomputed at the exact time of the request.
+fn xml_route(p: &str) -> Option<&'static str> {
+    match p {
+        "/feed/" | "/feed/rss2/" | "/feed/csfeed/" | "/feed/mdfeed/" => {
+            Some("application/rss+xml; charset=utf-8")
+        }
+        "/feed/atom/" => Some("application/atom+xml; charset=utf-8"),
+        _ => {
+            let page = p.strip_prefix("/post-sitemap")?.strip_suffix(".xml")?;
+            (!page.is_empty()
+                && page.len() <= 6
+                && !page.starts_with('0')
+                && page.bytes().all(|b| b.is_ascii_digit()))
+            .then_some("application/xml; charset=utf-8")
+        }
+    }
+}
+fn reusable(uri: &Uri, h: &HeaderMap) -> bool {
+    if let Some(mime) = xml_route(uri.path()) {
+        return h.len() == 2
+            && h.get(CONTENT_TYPE).is_some_and(|value| value == mime)
+            && h.get(ETAG)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|tag| tag.strip_prefix("W/\"")?.strip_suffix('"'))
+                .is_some_and(crate::transfer::valid_sha);
+    }
+    h.len() == 1
+        && h.get(CONTENT_TYPE)
+            .is_some_and(|v| v == "text/html; charset=utf-8")
+}
 fn eligible(uri: &Uri, h: &HeaderMap) -> bool {
     if uri.scheme().is_some()
         || uri.authority().is_some()
@@ -185,6 +246,9 @@ fn eligible(uri: &Uri, h: &HeaderMap) -> bool {
         return false;
     }
     let p = uri.path();
+    if xml_route(p).is_some() {
+        return uri.query().is_none();
+    }
     if p.len() > 1024
         || !p.ends_with('/')
         || p.contains("//")
@@ -227,7 +291,7 @@ pub(crate) async fn read(
         let gate = {
             let mut state = cache.lock();
             if let Some(body) = state.get(&before, key) {
-                return Ok(marked(Html(body).into_response(), "hit"));
+                return Ok(marked(body.response(), "hit"));
             }
             state.gate(&before, key).ok_or(BUSY)?
         };
@@ -235,7 +299,7 @@ pub(crate) async fn read(
             Ok(guard) => {
                 // A prior renderer may have completed between lookup and try_lock.
                 if let Some(body) = cache.lock().get(&before, key) {
-                    return Ok(marked(Html(body).into_response(), "hit"));
+                    return Ok(marked(body.response(), "hit"));
                 }
                 guard
             }
@@ -246,7 +310,7 @@ pub(crate) async fn read(
                     continue;
                 }
                 if let Some(body) = cache.lock().get(&before, key) {
-                    return Ok(marked(Html(body).into_response(), "hit"));
+                    return Ok(marked(body.response(), "hit"));
                 }
                 guard
             }
@@ -255,14 +319,9 @@ pub(crate) async fn read(
         if stamp(s).await? != before {
             continue;
         }
-        // The public renderer emits Html(String). Any new header (for example
-        // Set-Cookie or a nonce policy), large body or stream opts out.
+        // Any unexpected header (for example Set-Cookie), large body or stream opts out.
         if response.status() != StatusCode::OK
-            || response.headers().len() != 1
-            || !response
-                .headers()
-                .get(CONTENT_TYPE)
-                .is_some_and(|v| v == "text/html; charset=utf-8")
+            || !reusable(&uri, response.headers())
             || !response
                 .body()
                 .size_hint()
@@ -272,13 +331,15 @@ pub(crate) async fn read(
             cache.lock().skips += 1;
             return Ok(marked(response, "bypass"));
         }
+        let xml = xml_route(uri.path()).zip(response.headers().get(ETAG).cloned());
         let bytes = to_bytes(response.into_body(), MAX_ITEM)
             .await
             .map_err(|_| BUSY)?;
         let mut state = cache.lock();
         state.misses += 1;
-        state.put(&before, key, bytes.clone(), Instant::now());
-        return Ok(marked(Html(bytes).into_response(), "miss"));
+        let body = Stored { data: bytes, xml };
+        state.put(&before, key, body.clone(), Instant::now());
+        return Ok(marked(body.response(), "miss"));
     }
     serialized(s, uri).await
 }
@@ -374,8 +435,15 @@ mod tests {
                 &HeaderMap::new()
             ));
         }
+        for p in ["/feed/", "/feed/atom/", "/post-sitemap58.xml"] {
+            assert!(eligible(&p.parse().unwrap(), &HeaderMap::new()));
+        }
         for p in [
-            "/feed/",
+            "/feed/?amp=1",
+            "/post-sitemap-1.xml",
+            "/post-sitemap01.xml",
+            "/news-sitemap2.xml",
+            "/sitemap_index.xml",
             "/car/a/feed/",
             "/desk/",
             "/preview/65/",
