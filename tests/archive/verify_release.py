@@ -127,6 +127,7 @@ def main():
     start = monotonic()
     count = images = choices = 0
     adequate = exact_wide = common = 0
+    alternate = small = corrected = 0
     with subprocess.Popen(
         cmd, cwd=BASE, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
     ) as child:
@@ -156,6 +157,14 @@ def main():
                         exact_wide += int(w * 9 == h * 16)
                     else:
                         common += 1
+                    # inspect() verified both actual HTML variants against the retained
+                    # attachment and the independent, original social card for this story.
+                    card = truth["reference"].get(ident, {}).get("picture")
+                    if card:
+                        alternate += 1
+                        corrected += int("display" in card)
+                        width, height = card["width"], card["height"]
+                        small += int(width < 1200 or width * height <= 300_000)
                     count += 1
                     images += checks[0][1]
                     choices += row["html"].count("<picture>")
@@ -184,6 +193,15 @@ def main():
         exact_wide,
         "WP fallback cards",
         common,
+        file=sys.stderr,
+    )
+    print(
+        "Separate OG and Twitter cards",
+        alternate,
+        "below large-image dimensions",
+        small,
+        "intrinsic-size corrections",
+        corrected,
         file=sys.stderr,
     )
     print(

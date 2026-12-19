@@ -10,6 +10,11 @@
 | `/video-sitemap.xml` | 원문과 연결한 영상 블록이 현 공개본에 있을 때만 노출한다. 영상 공개일과 기사 날짜를 구분한다. 외부 재생기는 공개 후보에서만 사용한다. 개발용 일반·AMP는 자체 포스터로 대체한다. |
 | [구독·제휴](feeds.md) | RSS·Atom·기자·태그·분류·제휴 피드의 원래 경로, 식별자와 순서를 검사한다. 사진 제휴는 설명이 200자 이상인 서로 다른 본문 사진 4개 이상이 필요하다. |
 
+## 기사와 댓글의 검색 표시
+
+- [Google 토론 포럼 지침](https://developers.google.com/search/docs/appearance/structured-data/discussion-forum)에 따라 기사는 `NewsArticle`, 독자 댓글은 `Comment`로 작성한다. `verify_public.py`는 각 기사에 노출한 댓글의 작성자·본문·작성일과 전체 승인 수를 확인한다.
+- [Discover 이미지](https://developers.google.com/search/docs/appearance/google-discover)는 대표 사진 원본 규격과 OG·Twitter의 공유용 이미지 규격을 각각 확인한다. 작은 공유 사진이 있는 경우에도 원래 URL을 유지하고 구조화 데이터에는 큰 대표 사진을 쓴다. 편집자가 직접 대표 사진을 바꾸면 두 형식을 함께 갱신한다.
+
 ## 기사 검색
 
 - 현재 발행된 판에서 제목·작성자·요약·태그·문단·사진 설명을 찾는다. 하나 또는 두 글자는 NFC로 정규화한 낱글자와 이웃 글자 색인을 쓴다. 그보다 길면 기존 부분 문자열 검색을 쓴다. `%`와 `_`도 문자 그대로 찾는다.

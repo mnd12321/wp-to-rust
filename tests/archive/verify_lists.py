@@ -12,8 +12,11 @@ import sys
 import threading
 import time
 from collections import Counter, defaultdict
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 from http.client import HTTPConnection
 from pathlib import Path
+from xml.etree import ElementTree as XML
 
 BASE = "https://econmingle.com"
 OWNER = threading.local()
@@ -48,17 +51,33 @@ def sql(stmt):
     return proc.stdout.strip()
 
 
-def inventory():
+FEED_SQL = """
+SELECT json_build_array('delivery',p.id,p.path,p.doc->>'author',p.doc->>'title',
+    floor(extract(epoch from p.published_at))::bigint,coalesce(c.total,0),coalesce(r.mode='remove',false))
+FROM published p
+LEFT JOIN (SELECT article_id,count(*) AS total FROM visible_comments GROUP BY article_id) c ON c.article_id=p.id
+LEFT JOIN feed_rules r ON p.id=r.article_id;
+"""
+
+
+def inventory(feeds=False):
+    ledger = {}
     tags = {}
     byline = {}
     lists = defaultdict(list)
     epoch = None
-    for raw in sql(SQL).splitlines():
+    statement = SQL.replace("COMMIT;", FEED_SQL + "COMMIT;") if feeds else SQL
+    for raw in sql(statement).splitlines():
         code, *a = json.loads(raw)
         if code == "start":
             epoch = str(a[0])
         if code == "byline":
             byline[a[0]] = a[1]
+        if code == "delivery":
+            ident, path, name, title, stamp, count, removed = a
+            key = str(ident).encode()
+            require(key not in ledger, "duplicate post")
+            ledger[key] = None if removed else (str(ident), path, name, title, stamp, count)
         if code == "tag":
             require(a[0] not in tags, "duplicate tag")
             tags[a[0]] = "/tag/" + a[1] + "/"
@@ -73,7 +92,9 @@ def inventory():
     require(epoch and len(lists["home", "/"]) > 0, "empty snapshot")
     require(set(tags.values()) == {k for mode, k in lists if mode == "tag"}, "unlinked tags")
     require(set(byline.values()) == {k for mode, k in lists if mode == "author"}, "unlinked bylines")
-    return epoch, lists
+    if feeds:
+        require(ledger.keys() == {k for _, k in lists["home", "/"]}, "inconsistent feed snapshot")
+    return epoch, lists, ledger
 
 
 def page_url(base, number):
@@ -101,6 +122,124 @@ def cases(lists, sample):
                     links[b"next"] = page_url(base, n + 1)
                 for amp in [False, True]:
                     yield (mode, path, items[(n - 1) * 10 : n * 10], links, amp, base, len(items))
+
+
+def feed_cases(lists, ledger, sample):
+    groups = defaultdict(list)
+    for (mode, base), items in sorted(lists.items()):
+        if mode in {"tag", "category", "author"}:
+            groups[mode].append((base, items))
+    for mode, group in groups.items():
+        if sample:
+            group.sort(key=lambda it: (-len(it[1]), it[0]))
+            group = group[:5] + group[5 :: max(1, len(group) // 10)]
+        for base, items in group:
+            require(
+                re.fullmatch(r"/(?:tag|category|author)/[a-zA-Z0-9._%~-]+/", base), "invalid collection"
+            )
+            expected = []
+            for path, ident in items:
+                row = ledger[ident]
+                if row is not None:
+                    require(row[1] == path.decode("ascii"), "feed path disagrees with the inventory")
+                    expected.append(row)
+                    if len(expected) == 50:
+                        break
+            for atom in [False, True]:
+                yield mode, base + ("feed/atom/" if atom else "feed/"), expected, atom
+
+
+def syndicated_title(raw):
+    # Article rendering trims only the ends. Syndicated titles also use curly
+    # quotes and ellipses. Preserve all other whitespace and punctuation.
+    title = raw.strip().replace("...", "…")
+    title = re.sub(r"""(^|[\s(\[{—–])(["'])""", lambda m: m[1] + ("‘" if m[2] == "'" else "“"), title)
+    return title.translate(str.maketrans({'"': "”", "'": "’"}))
+
+
+def verify_feed(data, path, atom, expected):
+    """The same post ledger drives RSS and Atom. Preserve spelling of encoded slugs."""
+    doc = XML.fromstring(data)
+    ns = "{http://www.w3.org/2005/Atom}"
+    if atom:
+        require(doc.tag == ns + "feed" and doc.findtext(ns + "id") == BASE + path, "atom-id")
+        channel = doc
+    else:
+        require(
+            doc.tag == "rss" and doc.get("version") == "2.0" and len(doc.findall("channel")) == 1,
+            "rss-root",
+        )
+        channel = doc.find("channel")
+    require(
+        channel.findtext("{*}title")
+        and [n.get("href") for n in channel.findall(ns + "link[@rel='self']")] == [BASE + path],
+        "self",
+    )
+    items = channel.findall(ns + "entry" if atom else "item")
+    require(len(items) == len(expected), "membership")
+    for row, (number, route, author, title, stamp, count) in zip(items, expected, strict=True):
+        if atom:
+            ident = row.findtext(ns + "id")
+            links = [n.get("href") for n in row.findall(ns + "link[@rel='alternate']")]
+            published = datetime.fromisoformat(row.findtext(ns + "published"))
+            byline = row.findtext(ns + "author/" + ns + "name")
+            replies = row.findtext("{http://purl.org/syndication/thread/1.0}total")
+            body = row.findtext(ns + "content")
+        else:
+            ident = row.findtext("guid")
+            require(row.find("guid").get("isPermaLink") == "false", "guid")
+            links = [n.text for n in row.findall("link")]
+            published = parsedate_to_datetime(row.findtext("pubDate"))
+            byline = row.findtext("{http://purl.org/dc/elements/1.1/}creator")
+            replies = row.findtext("{http://purl.org/rss/1.0/modules/slash/}comments")
+            body = row.findtext("{http://purl.org/rss/1.0/modules/content/}encoded")
+        require(ident == f"{BASE}/?p={number}" and links == [BASE + route], "identity")
+        require(published.tzinfo and published.timestamp() == stamp, "published")
+        require(byline == author.strip() and replies == str(count), "author-comments")
+        require(row.findtext("{*}title") == syndicated_title(title), "headline")
+        require(body and body.strip(), "content")
+
+
+def visit_feed(case):
+    mode, path, expected, atom = case
+    if not hasattr(OWNER, "client"):
+        OWNER.client = HTTPConnection("127.0.0.1", 4280, timeout=12)
+    client = OWNER.client
+    try:
+        client.request("GET", path)
+        res = client.getresponse()
+        require(res.status == 200, "HTTP-" + str(res.status))
+        mime = "application/atom+xml" if atom else "application/rss+xml"
+        require(res.getheader("content-type", "").split(";")[0] == mime, "mime")
+        require(
+            "noindex" in res.getheader("x-robots-tag", "")
+            and "no-store" in res.getheader("cache-control", ""),
+            "privacy",
+        )
+        data = res.read(16_000_001)
+        require(len(data) <= 16_000_000, "size")
+        verify_feed(data, path, atom, expected)
+        return mode, atom, len(expected)
+    except Exception as e:
+        client.close()
+        reason = str(e)
+        if reason not in {
+            "atom-id",
+            "rss-root",
+            "self",
+            "membership",
+            "guid",
+            "identity",
+            "published",
+            "author-comments",
+            "headline",
+            "content",
+            "mime",
+            "privacy",
+            "size",
+        } and not re.fullmatch(r"HTTP-[0-9]{3}", reason):
+            reason = "xml-or-transport"
+        raise RuntimeError(mode + " " + ("atom " if atom else "rss ") + reason) from None
 
 
 def visit(case):
@@ -167,7 +306,7 @@ def visit(case):
         raise RuntimeError(mode + " " + ("amp " if amp else "ordinary ") + str(message)) from None
 
 
-def inside(sample, rate):
+def inside(sample, rate, feeds=False):
     require(
         os.uname().nodename.split(".")[0] == "econ-rust"
         and Path.cwd().parent == Path("/opt/econ-rust/releases"),
@@ -177,8 +316,10 @@ def inside(sample, rate):
         Path("/opt/econ-rust/.dev-identity").read_text().strip() == "econ-rust-private-v1",
         "wrong target",
     )
-    epoch, lists = inventory()
-    queue = list(cases(lists, sample))
+    epoch, lists, ledger = inventory(feeds)
+    queue = list(feed_cases(lists, ledger, sample) if feeds else cases(lists, sample))
+    worker = visit_feed if feeds else visit
+    require(queue, "empty request plan")
     print("Collections", dict(Counter(mode for mode, _ in lists)), "requests", len(queue), flush=True)
     done = Counter()
     total = 0
@@ -192,7 +333,7 @@ def inside(sample, rate):
                 remaining = ticket - time.monotonic()
                 if remaining > 0:
                     time.sleep(remaining)
-                pending.append(pool.submit(visit, c))
+                pending.append(pool.submit(worker, c))
                 ticket = max(time.monotonic(), ticket) + 1 / rate
             for index, future in enumerate(pending):
                 try:
@@ -210,30 +351,41 @@ def inside(sample, rate):
                     round(time.monotonic() - start),
                     flush=True,
                 )
-    require(all(done[key, False] == done[key, True] for key, _ in lists), "unpaired pages")
+    for mode, count in Counter(mode for mode, _ in lists).items():
+        if feeds and mode not in {"author", "category", "tag"}:
+            continue
+        require(done[mode, False] > 0 and done[mode, False] == done[mode, True], "unpaired pages")
+        if feeds and not sample:
+            require(done[mode, False] == count, "missing subscription")
     require(Path("/opt/econ-rust/current").resolve() == Path.cwd(), "build changed")
     require(
         sql("BEGIN READ ONLY; SELECT epoch FROM reader_freshness; COMMIT;") == epoch, "inventory changed"
     )
     print(
-        "Paired pages",
+        "Paired RSS and Atom" if feeds else "Paired pages",
         dict((key, n) for (key, amp), n in done.items() if not amp),
-        "cards",
+        "entries" if feeds else "cards",
         total,
         "seconds",
         round(time.monotonic() - start),
     )
-    print("Private listing membership, sharing totals, RSS links, canonical, AMP and page links OK")
+    if feeds:
+        print(
+            "Collection RSS and Atom membership, identity, publication, author, title, replies and self links OK"
+        )
+    else:
+        print("Private listing membership, sharing totals, RSS links, canonical, AMP and page links OK")
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--rate", type=int, default=25, choices=range(4, 41))
     p.add_argument("--sample", action="store_true")
+    p.add_argument("--feeds", action="store_true", help="Check collection RSS and Atom instead of HTML")
     p.add_argument("--target", required=True, choices=["vultr", "inside"])
     args = p.parse_args()
     if args.target == "inside":
-        inside(args.sample, args.rate)
+        inside(args.sample, args.rate, args.feeds)
         return
     f = Path(__file__).resolve()
     sys.path.insert(0, str(f.parents[2] / "tools/transfer"))
@@ -243,6 +395,7 @@ def main():
         "cd current\nexec python3 -IBu - --target inside --rate "
         + str(args.rate)
         + (" --sample" if args.sample else "")
+        + (" --feeds" if args.feeds else "")
     )
     require(
         subprocess.run(private_argv(runner), input=f.read_bytes(), cwd=f.parents[2]).returncode == 0,
