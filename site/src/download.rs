@@ -130,16 +130,34 @@ pub async fn get(
     let fingerprint = store::digest(normalized.as_bytes());
     let row=s.pool.get().await?.query_opt(
   "WITH matched AS (
-      SELECT object_key,mime,0 AS priority FROM wp_image_routes WHERE path_hash=$2
-      UNION ALL SELECT object_key,'video/mp4',0 FROM video_files WHERE path=ANY($1)
-      UNION ALL SELECT digest||'-full',mime,array_position($1::text[],path) FROM media
+      SELECT object_key,mime,0 AS priority,NULL::bigint AS asset FROM wp_image_routes WHERE path_hash=$2
+      UNION ALL SELECT object_key,'video/mp4',0,NULL::bigint FROM video_files WHERE path=ANY($1)
+      UNION ALL SELECT digest||'-full',mime,array_position($1::text[],path),id FROM media
         WHERE NOT wp_source AND path=ANY($1)
-      UNION ALL SELECT digest||'-thumb','image/webp',array_position($1::text[],thumb) FROM media
+      UNION ALL SELECT digest||'-thumb','image/webp',array_position($1::text[],thumb),id FROM media
         WHERE NOT wp_source AND thumb=ANY($1)
-      UNION ALL SELECT digest||'-full',mime,array_position($1::text[],path) FROM media_variants WHERE path=ANY($1)
-   ) SELECT m.object_key,m.mime,o.sha256,o.byte_count,w.object_key IS NOT NULL FROM matched m
+      UNION ALL SELECT digest||'-full',mime,array_position($1::text[],path),media_id FROM media_variants WHERE path=ANY($1)
+   ) SELECT m.object_key,m.mime,o.sha256,o.byte_count,w.object_key IS NOT NULL,CASE WHEN m.asset IS NOT NULL AND NOT EXISTS(SELECT FROM live_assets WHERE media_id=m.asset) AND NOT EXISTS(SELECT FROM media WHERE id=m.asset AND wp_source) THEN m.asset END FROM matched m
      LEFT JOIN media_objects o USING(object_key) LEFT JOIN wp_offloaded w USING(object_key) ORDER BY priority LIMIT 1",
   &[&paths,&fingerprint]).await?.ok_or_else(Fault::not_found)?;
+    if let Some(id) = row.get::<_, Option<i64>>(5) {
+        let actor = crate::staff::identity(&s, &headers)
+            .await
+            .map_err(|_| Fault::not_found())?;
+        if let Some(key) = actor.scope()
+            && s.pool
+                .get()
+                .await?
+                .query_opt(
+                    "SELECT FROM media_owners WHERE media_id=$1 AND account=$2::text::uuid",
+                    &[&id, &key],
+                )
+                .await?
+                .is_none()
+        {
+            return Err(Fault::not_found());
+        }
+    }
     let mime: &str = row.get(1);
     if !matches!(
         mime,

@@ -1,3 +1,4 @@
+import {member} from "./common.jsx";
 import React,{useState,useEffect} from "react";
 import {Plus,ExternalLink,ChevronRight,FileText,RefreshCw,Undo2,PenLine,Clock,Trash2,ArrowUpRight,ImageOff} from "lucide-react";
 import {api,Header,Status,Spinner,ErrorBox,SearchBox,Pagination,Categories,Empty,Icon} from "./common.jsx";
@@ -48,13 +49,13 @@ export default function Posts(){
     return <div key={row.id} className="row">
      <div className="story-title">{row.thumbnail?<img src={row.thumbnail} alt=""/>:<span className="img-placeholder"><ImageOff/></span>}
       <div>{trash?<strong>{row.title||"제목 없음"}</strong>:<a href={href}>{row.title||"제목 없음"}</a>}
-       <div className="row-links">{trash?<button onClick={()=>action(row,"restore")}><Undo2/>복구</button>:<><a href={href}>편집</a><a href={"/preview/"+row.id} target="_blank" rel="noopener">미리보기</a>{row.liveVersion&&<a href={row.livePath} target="_blank" rel="noopener">보기 <ArrowUpRight/></a>}<button className="danger" onClick={()=>action(row,"trash")}>휴지통</button></>}</div>
+       <div className="row-links">{trash?!member.canDelete?null:<button onClick={()=>action(row,"restore")}><Undo2/>복구</button>:<><a href={href}>편집</a><a href={"/preview/"+row.id} target="_blank" rel="noopener">미리보기</a>{row.liveVersion&&<a href={row.livePath} target="_blank" rel="noopener">보기 <ArrowUpRight/></a>}{member.canDelete&&<button className="danger" onClick={()=>action(row,"trash")}>휴지통</button>}</>}</div>
       </div>
      </div>
      <span className="category">{sections[row.category]}</span><span className="author">{row.author||"—"}</span>
-     <div><Status status={row.status}/>{row.mediaHold?<small className="bad">사진 복구 대기</small>:null}{draft?<small className="revised">수정안 있음</small>:null}</div>
+     <div><Status status={row.status}/>{row.permissionHold&&<small className="bad">예약 권한 확인 필요</small>}{row.mediaHold?<small className="bad">사진 복구 대기</small>:null}{draft?<small className="revised">수정안 있음</small>:null}</div>
      <time>{dateTime(row.scheduledAt||row.modified)}</time>
-     {trash?<Icon label="휴지통에서 복구" onClick={()=>action(row,"restore")}><Undo2/></Icon>:<a className="chevron" href={href} aria-label={(row.title||"제목 없음")+" 편집"}><ChevronRight/></a>}
+     {trash?!member.canDelete?null:<Icon label="휴지통에서 복구" onClick={()=>action(row,"restore")}><Undo2/></Icon>:<a className="chevron" href={href} aria-label={(row.title||"제목 없음")+" 편집"}><ChevronRight/></a>}
     </div>
    })}
   </section>:<Empty><FileText/><strong>{filtered?"일치하는 글이 없습니다.":filters.status==="all"?"작성한 글이 없습니다.":statuses[filters.status]+"에 해당하는 글이 없습니다."}</strong>

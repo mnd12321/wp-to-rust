@@ -33,9 +33,9 @@ function Metadata({photo,updated,busy,control,saving}){
  return <form className="metadata" onSubmit={e=>{e.preventDefault();if(!busy)save()}}>
   <h3>첨부 상세 정보</h3>
   <div className="media-detail"><img src={photo.thumb} alt={photo.alt}/><div><strong>{photo.filename}</strong><small>{photo.width} × {photo.height}px</small><small>{dateTime(photo.createdAt).slice(0,10)}</small></div></div>
-  {fields.map(([k,title])=><Field label={title} disabled={working||busy} key={k} value={values[k]} update={v=>{set(prev=>({...prev,[k]:v}));success(false)}} maxLength={k==="caption"?maxCaption:2000} multi={k==="description"||k==="caption"} rows={k==="description"?4:k==="caption"?2:undefined} help={k==="description"?"제휴용 설명 · "+(values[k]||"").length+"자":undefined}/>)}
+  {fields.map(([k,title])=><Field label={title} disabled={photo.readOnly||working||busy} key={k} value={values[k]} update={v=>{set(prev=>({...prev,[k]:v}));success(false)}} maxLength={k==="caption"?maxCaption:2000} multi={k==="description"||k==="caption"} rows={k==="description"?4:k==="caption"?2:undefined} help={k==="description"?"제휴용 설명 · "+(values[k]||"").length+"자":undefined}/>)}
   <ErrorBox error={error}/>
-  <button type="submit" className="btn light" disabled={!dirty||working||busy}>{working?"저장 중":done?"정보 저장됨":"정보 저장"}</button>
+  {photo.readOnly?<p className="notice">다른 사용자의 사진은 원본 정보를 유지합니다. 본문에서 설명을 바꿀 수 있습니다.</p>:<button type="submit" className="btn light" disabled={!dirty||working||busy}>{working?"저장 중":done?"정보 저장됨":"정보 저장"}</button>}
   {dirty&&<p className="notice">사진을 바꾸거나 삽입할 때 수정한 정보가 저장됩니다.</p>}
  </form>
 }

@@ -1,3 +1,4 @@
+import {member} from "./common.jsx";
 import React,{useEffect,useState} from "react";
 import {CalendarDays,ChevronDown,Monitor,Smartphone,ExternalLink,History,ImagePlus,Undo2,Trash2,Check,FileText,Clock,X} from "lucide-react";
 import {api,Field,Categories,ErrorBox,Modal,Spinner,Status,useResource,Icon} from "./common.jsx";
@@ -95,6 +96,7 @@ export function Settings({doc,post,patch,photo,openMedia,history,commit,close,bu
    {tab==="article"?<>
     <section className="publishing"><div><strong>상태</strong><Status status={post?.status||"draft"}/></div>
      {live&&<div><a href={post.livePath} target="_blank" rel="noopener">발행 기사 보기 <ExternalLink/></a><span>{live}판</span></div>}
+     {post?.permissionHold&&<p className="notice" role="alert">예약을 등록한 계정의 권한이 바뀌어 발행을 보류했습니다. 원고를 확인하고 다시 예약해 주세요.</p>}
      {post?.mediaHold&&<p className="notice" role="alert">사진을 읽을 수 없어 예약 발행을 보류했습니다. 복구되면 자동으로 다시 시도합니다.</p>}
      {post?.scheduledAt&&<><p><Clock/> {dateTime(post.scheduledAt)} 예약 · {post.scheduledVersion}판</p><button className="link danger" onClick={()=>commit("cancel")} disabled={busy}>예약 취소</button></>}
      {post?.id&&<button className="link" onClick={history} disabled={busy}><History/>수정 이력 {post.version}개</button>}
@@ -106,12 +108,12 @@ export function Settings({doc,post,patch,photo,openMedia,history,commit,close,bu
     <section>
      <label className="field"><span>주 카테고리</span><select value={doc.category} onChange={ev=>setCategory(ev.target.value)}><Categories/></select></label>
      <details><summary>추가 카테고리{doc.categories.length>1?" · "+(doc.categories.length-1):""}<ChevronDown/></summary><div className="checks">{Object.entries(sections).filter(([k])=>k!==doc.category).map(([k,v])=><label key={k}><input type="checkbox" checked={doc.categories.includes(k)} onChange={()=>other(k)}/>{v}</label>)}</div></details>
-     <Field label="작성자" maxLength={80} value={doc.author} update={author=>patch({author})}/>
+     <Field disabled={member.ownOnly} label="작성자" maxLength={80} value={doc.author} update={author=>patch({author})}/>
      <Tags doc={doc} update={patch}/>
      <Field label="고유주소" value={doc.slug} maxLength={640} update={slug=>patch({slug})} placeholder="저장 시 자동 생성" help={"econmingle.com/"+doc.category+"/"+(doc.slug||"…")+"/"}/>
      <Field label="발췌" multi rows={3} maxLength={2000} value={doc.excerpt} update={excerpt=>patch({excerpt})} placeholder="목록에 표시할 글 소개"/>
     </section>
-    {post?.id&&<section>{live&&<button className="link" onClick={()=>commit("unpublish")} disabled={busy}>비공개로 전환</button>}<button className="link danger" disabled={busy} onClick={()=>commit("trash")}><Trash2/>휴지통으로 이동</button></section>}
+    {post?.id&&member.canDelete&&<section>{live&&<button className="link" onClick={()=>commit("unpublish")} disabled={busy}>비공개로 전환</button>}<button className="link danger" disabled={busy} onClick={()=>commit("trash")}><Trash2/>휴지통으로 이동</button></section>}
    </>:<section>
      <h2>검색 결과 미리보기</h2>
      <SearchPreview doc={doc}/>

@@ -12,7 +12,9 @@ pub mod media;
 mod pages;
 pub mod render;
 pub mod search;
+mod session;
 mod sitemap;
+mod staff;
 mod store;
 mod syndication;
 pub mod transfer;
@@ -34,6 +36,7 @@ use tower_http::services::ServeDir;
 #[derive(Clone)]
 pub struct Site {
     pub pool: Pool,
+    pub(crate) sessions: Arc<session::Memory>,
     pub images: Arc<tokio::sync::Semaphore>,
 }
 
@@ -126,9 +129,11 @@ fn local_request(req: &Request<Body>) -> bool {
         && (read("x-econ-editor") == "1"
             || (read("x-econ-reader") == "1" && req.uri().path() == "/api/reader/comments"))
 }
-async fn guard(req: Request, next: Next) -> Response {
+async fn guard(State(site): State<Site>, req: Request, next: Next) -> Response {
     let mut res = if local_request(&req) {
-        next.run(req).await
+        staff::route(&site, req, next)
+            .await
+            .unwrap_or_else(IntoResponse::into_response)
     } else {
         (StatusCode::FORBIDDEN, "접근이 제한된 개발 환경입니다.").into_response()
     };
@@ -164,7 +169,24 @@ async fn editor() -> Html<&'static str> {
     Html(include_str!("editor.html"))
 }
 pub fn app(pool: Pool) -> Router {
+    let site = Site {
+        pool,
+        images: Arc::new(tokio::sync::Semaphore::new(1)),
+        sessions: Arc::default(),
+    };
     Router::new()
+        .route(
+            "/api/session",
+            get(session::profile).delete(session::logout),
+        )
+        .route(
+            "/api/session/start",
+            post(session::start).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/session/finish",
+            post(session::finish).layer(DefaultBodyLimit::max(65536)),
+        )
         .route("/health", get(health))
         .route("/ads.txt", get(channels::sellers))
         .route("/ads", get(channels::sellers))
@@ -236,14 +258,8 @@ pub fn app(pool: Pool) -> Router {
             }),
         )
         .nest_service("/static", ServeDir::new("/app/assets"))
-        .fallback_service(get(pages::view).with_state(Site {
-            pool: pool.clone(),
-            images: Arc::new(tokio::sync::Semaphore::new(1)),
-        }))
-        .with_state(Site {
-            pool,
-            images: Arc::new(tokio::sync::Semaphore::new(1)),
-        })
+        .fallback_service(get(pages::view).with_state(site.clone()))
+        .with_state(site.clone())
         .layer(tower_http::compression::CompressionLayer::new().gzip(true))
-        .layer(middleware::from_fn(guard))
+        .layer(middleware::from_fn_with_state(site, guard))
 }

@@ -1,11 +1,11 @@
-use crate::store;
 use crate::{
     Fault, Result, Site,
     domain::{MAX_CAPTION, time_kst, validate_text},
     media::{self, Upload},
 };
+use crate::{staff::Actor, store};
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Multipart, Path, Query, State},
 };
 use chrono::Utc;
@@ -21,7 +21,11 @@ pub struct QueryMedia {
     ids: String,
 }
 
-pub async fn index(State(s): State<Site>, Query(q): Query<QueryMedia>) -> Result<Json<Value>> {
+pub async fn index(
+    State(s): State<Site>,
+    Extension(actor): Extension<Actor>,
+    Query(q): Query<QueryMedia>,
+) -> Result<Json<Value>> {
     let ids: Vec<i64> = q
         .ids
         .split(',')
@@ -35,10 +39,12 @@ pub async fn index(State(s): State<Site>, Query(q): Query<QueryMedia>) -> Result
     let db = s.pool.get().await?;
     let row = db
         .query_one(
-            "WITH chosen AS NOT MATERIALIZED (SELECT id,created_at,item FROM media_rows
+            "WITH chosen AS NOT MATERIALIZED (SELECT id,created_at,
+        CASE WHEN $6::text IS NULL OR EXISTS(SELECT FROM media_owners WHERE media_id=media_rows.id AND account=$6::text::uuid) THEN item ELSE item || jsonb_build_object('readOnly',true) END AS item
+        FROM media_rows
       WHERE ($1::text='' OR strpos(searchable,lower($1))>0)
         AND ($2::text='' OR to_char(created_at AT TIME ZONE 'Asia/Seoul','YYYY-MM')=$2)
-        AND (cardinality($3::bigint[])=0 OR id=ANY($3))),
+        AND (cardinality($3::bigint[])=0 OR id=ANY($3)) AND staff_photo(id,$6)),
   shown AS (SELECT * FROM chosen ORDER BY created_at DESC,id DESC LIMIT $4 OFFSET $5)
   SELECT jsonb_build_object('total',(SELECT count(*) FROM chosen),'items',
    coalesce((SELECT jsonb_agg(item ORDER BY created_at DESC,id DESC) FROM shown),'[]'))",
@@ -48,17 +54,25 @@ pub async fn index(State(s): State<Site>, Query(q): Query<QueryMedia>) -> Result
                 &ids,
                 &limit,
                 &((q.page.clamp(1, 100000) - 1) * limit),
+                &actor.scope(),
             ],
         )
         .await?;
     Ok(Json(row.get(0)))
 }
-pub async fn one(State(s): State<Site>, Path(id): Path<i64>) -> Result<Json<Value>> {
+pub async fn one(
+    State(s): State<Site>,
+    Extension(actor): Extension<Actor>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>> {
     let row = s
         .pool
         .get()
         .await?
-        .query_opt("SELECT item FROM media_rows WHERE id=$1", &[&id])
+        .query_opt(
+            "SELECT CASE WHEN $2::text IS NULL OR EXISTS(SELECT FROM media_owners WHERE media_id=media_rows.id AND account=$2::text::uuid) THEN item ELSE item || jsonb_build_object('readOnly',true) END FROM media_rows WHERE id=$1 AND staff_photo(id,$2)",
+            &[&id, &actor.scope()],
+        )
         .await?
         .ok_or_else(Fault::not_found)?;
     Ok(Json(row.get(0)))
@@ -74,6 +88,7 @@ pub struct Details {
 }
 pub async fn edit(
     State(s): State<Site>,
+    Extension(actor): Extension<Actor>,
     Path(id): Path<i64>,
     Json(d): Json<Details>,
 ) -> Result<Json<Value>> {
@@ -83,13 +98,26 @@ pub async fn edit(
     }
     let mut db = s.pool.get().await?;
     let tx = db.transaction().await?;
+    actor.current(&tx).await?;
+    if let Some(owner) = actor.scope()
+        && tx
+            .query_opt(
+                "SELECT 1 FROM media_owners WHERE media_id=$1 AND account=$2::text::uuid",
+                &[&id, &owner],
+            )
+            .await?
+            .is_none()
+    {
+        return Err(Fault::not_found());
+    }
+    actor.log(&tx, "photo_edited", id).await?;
     let updated=tx.execute("UPDATE media SET alt=$3,caption=$4,credit=$5,description=$6,version=version+1 WHERE id=$1 AND version=$2",
   &[&id,&d.version,&d.alt,&d.caption,&d.credit,&d.description]).await?;
     if updated != 1 {
         return Err(Fault::conflict());
     }
     let row = tx
-        .query_one("SELECT item FROM media_rows WHERE id=$1", &[&id])
+        .query_one("SELECT CASE WHEN $2::text IS NULL OR EXISTS(SELECT FROM media_owners WHERE media_id=media_rows.id AND account=$2::text::uuid) THEN item ELSE item || jsonb_build_object('readOnly',true) END FROM media_rows WHERE id=$1", &[&id,&actor.scope()])
         .await?;
     tx.commit().await?;
     Ok(Json(row.get(0)))
@@ -111,7 +139,11 @@ fn valid_filename(name: &str, mime: &str) -> bool {
             ("image/jpeg", "jpg" | "jpeg") | ("image/png", "png") | ("image/webp", "webp")
         )
 }
-pub async fn upload(State(s): State<Site>, mut input: Multipart) -> Result<Json<Value>> {
+pub async fn upload(
+    State(s): State<Site>,
+    Extension(actor): Extension<Actor>,
+    mut input: Multipart,
+) -> Result<Json<Value>> {
     let error = "사진을 한 장씩 12MB 이하로 선택해 주세요.";
     let permit = s.images.clone().acquire_owned().await.map_err(|_| error)?;
     let file = input.next_field().await.map_err(|_| error)?.ok_or(error)?;
@@ -144,6 +176,7 @@ pub async fn upload(State(s): State<Site>, mut input: Multipart) -> Result<Json<
     .map_err(|_| error)??;
     let mut db = s.pool.get().await?;
     let tx = db.transaction().await?;
+    actor.current(&tx).await?;
     tx.execute(
         "SELECT pg_advisory_xact_lock(hashtextextended($1,1))",
         &[&hash],
@@ -156,7 +189,9 @@ pub async fn upload(State(s): State<Site>, mut input: Multipart) -> Result<Json<
         )
         .await?
     {
-        row.get::<_, i64>(0)
+        let existing: i64 = row.get(0);
+        actor.images(&tx, &[existing]).await?;
+        existing
     } else {
         let month = Utc::now()
             .with_timezone(&time_kst())
@@ -167,11 +202,20 @@ pub async fn upload(State(s): State<Site>, mut input: Multipart) -> Result<Json<
         let thumb = format!("{base}-480.webp");
         store::install(&tx, &format!("{hash}-full"), &full).await?;
         store::install(&tx, &format!("{hash}-thumb"), &thumbnail).await?;
-        tx.query_one("INSERT INTO media(filename,digest,path,thumb,mime,width,height) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id",
-      &[&name,&hash,&url,&thumb,&mime,&(width as i32),&(height as i32)]).await?.get::<_,i64>(0)
+        let created=tx.query_one("INSERT INTO media(filename,digest,path,thumb,mime,width,height) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id",
+      &[&name,&hash,&url,&thumb,&mime,&(width as i32),&(height as i32)]).await?.get::<_,i64>(0);
+        if actor.account.is_some() {
+            tx.execute(
+                "INSERT INTO media_owners(media_id,account) VALUES($1,$2::text::uuid)",
+                &[&created, &actor.account],
+            )
+            .await?;
+        }
+        actor.log(&tx, "photo_uploaded", created).await?;
+        created
     };
     let row = tx
-        .query_one("SELECT item FROM media_rows WHERE id=$1", &[&id])
+        .query_one("SELECT CASE WHEN $2::text IS NULL OR EXISTS(SELECT FROM media_owners WHERE media_id=media_rows.id AND account=$2::text::uuid) THEN item ELSE item || jsonb_build_object('readOnly',true) END FROM media_rows WHERE id=$1", &[&id,&actor.scope()])
         .await?;
     tx.commit().await?;
     Ok(Json(row.get(0)))

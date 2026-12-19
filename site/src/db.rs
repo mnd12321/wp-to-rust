@@ -2,10 +2,11 @@ pub use crate::store::enroll_legacy;
 use crate::{
     Fault, Result, Site,
     domain::{Document, schedule_time},
+    staff::{self, Actor},
     store,
 };
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, Query, State},
     http::StatusCode,
 };
@@ -28,9 +29,9 @@ pub fn pool() -> Pool {
         .unwrap()
 }
 const ONE: &str = r#"SELECT jsonb_build_object('id',id,'version',version,'liveVersion',live,'scheduledVersion',planned,
- 'scheduledAt',due,'mediaHold',(SELECT retry_at IS NOT NULL FROM articles a WHERE a.id=editor_rows.id),'livePath',CASE WHEN live IS NOT NULL THEN live_path END,
+ 'scheduledAt',due,'mediaHold',(SELECT retry_at IS NOT NULL AND NOT permission_hold FROM articles a WHERE a.id=editor_rows.id),'permissionHold',(SELECT permission_hold FROM articles a WHERE a.id=editor_rows.id),'livePath',CASE WHEN live IS NOT NULL THEN live_path END,
  'status',status,'modified',changed_at,'publishedAt',published_at,'doc',doc)
- FROM editor_rows WHERE id=$1"#;
+ FROM editor_rows WHERE id=$1 AND staff_article(id,$2,$3)"#;
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Filters {
@@ -41,8 +42,9 @@ pub struct Filters {
     pub month: String,
     pub author: String,
 }
-pub async fn index(
+pub(crate) async fn index(
     State(site): State<Site>,
+    Extension(actor): Extension<Actor>,
     Query(filters): Query<Filters>,
 ) -> Result<Json<Value>> {
     let db = site.pool.get().await?;
@@ -55,9 +57,10 @@ pub async fn index(
         return Err("검색 조건을 확인해 주세요.".into());
     }
     let result=db.query_one(r#"
-    WITH chosen AS (
-        SELECT id,version,status,live,due,changed_at,live_path,title,category,author,featured,media_hold
-          FROM desk_items
+    WITH scoped AS NOT MATERIALIZED (SELECT d.*,(SELECT permission_hold FROM articles WHERE id=d.id) permission_hold FROM desk_items d WHERE staff_article(d.id,$7,$8)),
+       chosen AS (
+        SELECT id,version,status,live,due,changed_at,live_path,title,category,author,featured,media_hold,permission_hold
+          FROM scoped
           WHERE (CASE WHEN $1::text IN ('','all') THEN status!='trash' ELSE status=$1 END)
             AND ($2::text='' OR searchable LIKE lower($2))
             AND ($3::text='' OR category=$3)
@@ -69,36 +72,48 @@ pub async fn index(
           LEFT JOIN media m ON m.id=chosen.featured
     ) SELECT jsonb_build_object('total',(SELECT count(*) FROM chosen),
       'counts',(SELECT coalesce(jsonb_object_agg(status,n),'{}') FROM
-                  (SELECT status,count(*) n FROM desk_items GROUP BY status) z),
+                  (SELECT status,count(*) n FROM scoped GROUP BY status) z),
       'authors',(SELECT coalesce(jsonb_agg(author ORDER BY author),'[]') FROM
-                (SELECT author FROM desk_heads WHERE author!='' GROUP BY author) names),
+                (SELECT author FROM scoped WHERE author!='' GROUP BY author) names),
       'items',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'title',title,'status',status,
          'version',version,'liveVersion',live,'livePath',live_path,'modified',changed_at,
-         'category',category,'author',author,'scheduledAt',due,'thumbnail',thumb,'mediaHold',media_hold)
+         'category',category,'author',author,'scheduledAt',due,'thumbnail',thumb,'mediaHold',media_hold AND NOT permission_hold,'permissionHold',permission_hold)
          ORDER BY changed_at DESC,id DESC) FROM shown),'[]'))"#,
     &[&filters.status,&crate::pages::contains_text(filters.q.trim()),&filters.category,&filters.month,
-       &filters.author,&((filters.page.clamp(1,100000)-1)*24)]).await?;
+       &filters.author,&((filters.page.clamp(1,100000)-1)*24),&actor.scope(),&actor.publish()]).await?;
     Ok(Json(result.get(0)))
 }
-pub async fn one(State(s): State<Site>, Path(id): Path<i64>) -> Result<Json<Value>> {
+pub(crate) async fn one(
+    State(s): State<Site>,
+    Extension(actor): Extension<Actor>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>> {
     let row = s
         .pool
         .get()
         .await?
-        .query_opt(ONE, &[&id])
+        .query_opt(ONE, &[&id, &actor.scope(), &actor.publish()])
         .await?
         .ok_or_else(Fault::not_found)?;
     Ok(Json(row.get(0)))
 }
-pub async fn versions(State(s): State<Site>, Path(id): Path<i64>) -> Result<Json<Value>> {
-    let rows=s.pool.get().await?.query("SELECT jsonb_build_object('version',rev,'at',saved_at,'action',action,'title',doc->>'title') FROM versions WHERE article_id=$1 ORDER BY rev DESC LIMIT 100",&[&id]).await?;
+pub(crate) async fn versions(
+    State(s): State<Site>,
+    Extension(actor): Extension<Actor>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>> {
+    let rows=s.pool.get().await?.query("SELECT jsonb_build_object('version',rev,'at',saved_at,'action',action,'title',doc->>'title') FROM versions WHERE article_id=$1 AND staff_article(article_id,$2,$3) ORDER BY rev DESC LIMIT 100",&[&id,&actor.scope(),&actor.publish()]).await?;
+    if rows.is_empty() && actor.scope().is_some() {
+        return Err(Fault::not_found());
+    }
     Ok(Json(Value::Array(rows.iter().map(|r| r.get(0)).collect())))
 }
-pub async fn prior(
+pub(crate) async fn prior(
     State(s): State<Site>,
+    Extension(actor): Extension<Actor>,
     Path((id, rev)): Path<(i64, i32)>,
 ) -> Result<Json<Value>> {
-    let row=s.pool.get().await?.query_opt("SELECT jsonb_build_object('version',rev,'doc',doc,'at',saved_at) FROM versions WHERE article_id=$1 AND rev=$2",&[&id,&rev]).await?.ok_or_else(Fault::not_found)?;
+    let row=s.pool.get().await?.query_opt("SELECT jsonb_build_object('version',rev,'doc',doc,'at',saved_at) FROM versions WHERE article_id=$1 AND rev=$2 AND staff_article(article_id,$3,$4)",&[&id,&rev,&actor.scope(),&actor.publish()]).await?.ok_or_else(Fault::not_found)?;
     Ok(Json(row.get(0)))
 }
 #[derive(Serialize, Deserialize, Debug)]
@@ -137,7 +152,7 @@ async fn event(tx: &Transaction<'_>, id: i64, rev: i32, action: &str) -> Result<
 }
 async fn apply_live(tx: &Transaction<'_>, id: i64, rev: i32, path: &str) -> Result<()> {
     claim(tx, id, path, true).await?;
-    tx.execute("UPDATE articles SET live=$2,live_path=$3,planned=NULL,due=NULL,retry_at=NULL,published_at=coalesce(published_at,now()),changed_at=now() WHERE id=$1",&[&id,&rev,&path]).await?;
+    tx.execute("UPDATE articles SET live=$2,live_path=$3,planned=NULL,due=NULL,retry_at=NULL,permission_hold=false,published_at=coalesce(published_at,now()),changed_at=now() WHERE id=$1",&[&id,&rev,&path]).await?;
     event(tx, id, rev, "published").await
 }
 async fn check_refs(tx: &Transaction<'_>, id: i64, doc: &Document) -> Result<()> {
@@ -200,13 +215,26 @@ async fn check_refs(tx: &Transaction<'_>, id: i64, doc: &Document) -> Result<()>
     }
     Ok(())
 }
-pub async fn save(State(site): State<Site>, Json(mut cmd): Json<Command>) -> Result<Json<Value>> {
+pub(crate) async fn save(
+    State(site): State<Site>,
+    Extension(actor): Extension<Actor>,
+    Json(mut cmd): Json<Command>,
+) -> Result<Json<Value>> {
+    actor.command(&cmd.action)?;
+    if actor.scope().is_some() {
+        if !cmd.doc.author.trim().is_empty() && cmd.doc.author.trim() != actor.byline {
+            return Err(staff::denied());
+        }
+        cmd.doc.author = actor.byline.clone();
+    }
     let request = uuid::Uuid::parse_str(&cmd.request)
         .map_err(|_| "요청 ID가 필요합니다.")?
         .to_string();
     let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&cmd)?));
     let mut db = site.pool.get().await?;
     let tx = db.transaction().await?;
+    actor.current(&tx).await?;
+    actor.images(&tx, &cmd.doc.media_ids()).await?;
     tx.execute(
         "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
         &[&request],
@@ -214,15 +242,18 @@ pub async fn save(State(site): State<Site>, Json(mut cmd): Json<Command>) -> Res
     .await?;
     if let Some(old) = tx
         .query_opt(
-            "SELECT input_hash,result FROM requests WHERE id=$1::text::uuid",
+            "SELECT input_hash,result,staff_id::text,coalesce(staff_epoch,0) FROM requests WHERE id=$1::text::uuid",
             &[&request],
         )
         .await?
     {
+        if old.get::<_,Option<String>>(2)!=actor.account || old.get::<_,i64>(3)!=actor.epoch {return Err(Fault::conflict());}
         if old.get::<_, String>(0) != hash {
             return Err(Fault::conflict());
         }
-        return Ok(Json(old.get(1)));
+        let prior:Value=old.get(1);
+        actor.article(&tx,prior["id"].as_i64().ok_or_else(Fault::conflict)?).await?;
+        return Ok(Json(prior));
     }
     let action = cmd.action.as_str();
     let release = matches!(action, "publish" | "schedule");
@@ -235,6 +266,7 @@ pub async fn save(State(site): State<Site>, Json(mut cmd): Json<Command>) -> Res
     let (id, base, trashed, planned, live) = match cmd.id {
         Some(id) => {
             let row=tx.query_opt("SELECT head,in_trash,planned IS NOT NULL,live IS NOT NULL FROM articles WHERE id=$1 FOR UPDATE",&[&id]).await?.ok_or_else(Fault::not_found)?;
+            actor.article(&tx, id).await?;
             (id, row.get::<_, i32>(0), row.get(1), row.get(2), row.get(3))
         }
         None => {
@@ -245,6 +277,13 @@ pub async fn save(State(site): State<Site>, Json(mut cmd): Json<Command>) -> Res
                 .query_one("INSERT INTO articles DEFAULT VALUES RETURNING id", &[])
                 .await?
                 .get(0);
+            if actor.account.is_some() {
+                tx.execute(
+                    "INSERT INTO article_owners(article_id,account) VALUES($1,$2::text::uuid)",
+                    &[&id, &actor.account],
+                )
+                .await?;
+            }
             (id, 0, false, false, false)
         }
     };
@@ -270,6 +309,10 @@ pub async fn save(State(site): State<Site>, Json(mut cmd): Json<Command>) -> Res
         &[&id, &rev, &payload, &action],
     )
     .await?;
+    if actor.account.is_some() {
+        tx.execute("INSERT INTO version_actors(article_id,rev,account,epoch) VALUES($1,$2,$3::text::uuid,$4)",&[&id,&rev,&actor.account,&actor.epoch]).await?;
+        actor.log(&tx, action, id).await?;
+    }
     tx.execute(
         "UPDATE articles SET head=$2,changed_at=now() WHERE id=$1",
         &[&id, &rev],
@@ -288,17 +331,17 @@ pub async fn save(State(site): State<Site>, Json(mut cmd): Json<Command>) -> Res
             let due = schedule_time(&cmd.when, Utc::now())?;
             claim(&tx, id, &cmd.doc.path(), false).await?;
             tx.execute(
-                "UPDATE articles SET planned=$2,due=$3,retry_at=NULL WHERE id=$1",
+                "UPDATE articles SET planned=$2,due=$3,retry_at=NULL,permission_hold=false WHERE id=$1",
                 &[&id, &rev, &due],
             )
             .await?;
         }
         "unpublish" | "trash" | "restore" => {
-            tx.execute("UPDATE articles SET live=NULL,planned=NULL,due=NULL,retry_at=NULL,in_trash=$2 WHERE id=$1",&[&id,&(action=="trash")]).await?;
+            tx.execute("UPDATE articles SET live=NULL,planned=NULL,due=NULL,retry_at=NULL,permission_hold=false,in_trash=$2 WHERE id=$1",&[&id,&(action=="trash")]).await?;
         }
         "cancel" => {
             tx.execute(
-                "UPDATE articles SET planned=NULL,due=NULL,retry_at=NULL WHERE id=$1",
+                "UPDATE articles SET planned=NULL,due=NULL,retry_at=NULL,permission_hold=false WHERE id=$1",
                 &[&id],
             )
             .await?;
@@ -306,10 +349,13 @@ pub async fn save(State(site): State<Site>, Json(mut cmd): Json<Command>) -> Res
         _ => {}
     }
     event(&tx, id, rev, action).await?;
-    let reply: Value = tx.query_one(ONE, &[&id]).await?.get(0);
+    let reply: Value = tx
+        .query_one(ONE, &[&id, &actor.scope(), &actor.publish()])
+        .await?
+        .get(0);
     tx.execute(
-        "INSERT INTO requests(id,input_hash,result) VALUES($1::text::uuid,$2,$3)",
-        &[&request, &hash, &reply],
+        "INSERT INTO requests(id,input_hash,result,staff_id,staff_epoch) VALUES($1::text::uuid,$2,$3,$4::text::uuid,$5)",
+        &[&request, &hash, &reply,&actor.account,&actor.epoch],
     )
     .await?;
     tx.commit().await?;
@@ -319,8 +365,22 @@ pub async fn publish_due(pool: &Pool) -> Result<bool> {
     let mut db = pool.get().await?;
     let tx = db.transaction().await?;
     let Some(row)=tx.query_opt("SELECT a.id,a.planned,v.doc FROM articles a JOIN versions v ON (v.article_id,v.rev)=(a.id,a.planned)
- WHERE a.due<=clock_timestamp() AND (a.retry_at IS NULL OR a.retry_at<=clock_timestamp()) AND NOT a.in_trash ORDER BY a.due,a.id LIMIT 1 FOR UPDATE OF a SKIP LOCKED",&[]).await? else {return Ok(false)};
+ WHERE NOT a.permission_hold AND a.due<=clock_timestamp() AND (a.retry_at IS NULL OR a.retry_at<=clock_timestamp()) AND NOT a.in_trash ORDER BY a.due,a.id LIMIT 1 FOR UPDATE OF a SKIP LOCKED",&[]).await? else {return Ok(false)};
     let (id, rev) = (row.get::<_, i64>(0), row.get::<_, i32>(1));
+    if !staff::reservation(&tx, id, rev).await? {
+        tx.execute(
+            "UPDATE articles SET permission_hold=true,retry_at=NULL WHERE id=$1 AND planned=$2",
+            &[&id, &rev],
+        )
+        .await?;
+        tx.execute(
+            "INSERT INTO staff_audit(action,object_id) VALUES('schedule_held',$1)",
+            &[&id],
+        )
+        .await?;
+        tx.commit().await?;
+        return Ok(true);
+    }
     let mut doc: Document = serde_json::from_value(row.get(2))?;
     doc.prepare(true)?;
     check_refs(&tx, id, &doc).await?;

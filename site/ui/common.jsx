@@ -1,8 +1,21 @@
 import React,{useState,useEffect,useRef} from "react";
 import {X, ChevronLeft, ChevronRight, LoaderCircle, Search, Image as Photo, Newspaper, MessageSquare, ArrowUpRight} from "lucide-react";
 import {statuses,sections} from "./model.mjs";
+export const member={};
+export function clearDrafts(){
+ try{for(const key of Object.keys(sessionStorage))if(key.startsWith("econ:r1:"))sessionStorage.removeItem(key)}catch{}
+}
+async function signOut(){
+ try{
+   await api("session",{method:"DELETE"});
+   member.signingOut=true;clearDrafts();
+   if("BroadcastChannel" in window){const c=new BroadcastChannel("econ-desk");c.postMessage("signed-out");c.close()}
+   location.replace("/desk/sign-in");
+ }catch{alert("로그아웃을 확인하지 못했습니다. 다시 시도해 주세요.")}
+}
 export async function api(path,{method="GET",body,signal}={}){
  const headers={};
+ if(member.id)headers['X-Econ-Actor']=member.id;
  if(method!=="GET")headers["X-Econ-Editor"]="1";
  if(body&&!(body instanceof FormData)){headers["Content-Type"]="application/json";body=JSON.stringify(body)}
  let response;
@@ -10,6 +23,7 @@ export async function api(path,{method="GET",body,signal}={}){
  catch(error){if(error.name==="AbortError")throw error;throw Error("서버에 연결할 수 없습니다. 연결을 확인한 뒤 다시 시도해 주세요.")}
  const data=await response.json().catch(()=>null);
  if(!response.ok){
+   if(response.status===401&&member.id)window.dispatchEvent(new Event("desk-expired"));
    const e=Error(data?.error||(response.status===413?"파일 크기를 확인해 주세요.":"요청을 처리할 수 없습니다. 입력 항목을 확인해 주세요."));
    e.status=response.status;throw e;
  }
@@ -39,8 +53,8 @@ export function Header({section}){
  return <header className="nav"><div className="frame"><Brand/><nav>
   <a href="/desk" aria-current={section==="posts"?"page":undefined}><Newspaper/>글</a>
   <a href="/desk/media" aria-current={section==="media"?"page":undefined}><Photo/>미디어</a>
-  <a href="/desk/comments" aria-current={section==="comments"?"page":undefined}><MessageSquare/>댓글</a>
- </nav><span className="stretch"/><DevLabel/><a href="/" className="site-link" target="_blank" rel="noopener">사이트 보기<ArrowUpRight/></a></div></header>
+  {member.canModerate&&<a href="/desk/comments" aria-current={section==="comments"?"page":undefined}><MessageSquare/>댓글</a>}
+ </nav><span className="stretch"/>{member.id?<button className="account-out" onClick={signOut}><span>{member.byline} · </span>로그아웃</button>:<DevLabel/>}<a href="/" className="site-link" target="_blank" rel="noopener">사이트 보기<ArrowUpRight/></a></div></header>
 }
 export function DevLabel(){return <span className="dev"><i/>비공개 개발 서버</span>}
 export function Status({status}){return <span className={"status "+status}><i/>{statuses[status]}</span>}

@@ -256,11 +256,17 @@ pub struct Action {
 }
 pub async fn moderate(
     State(s): State<Site>,
+    axum::Extension(actor): axum::Extension<crate::staff::Actor>,
     Path(id): Path<i64>,
     Json(cmd): Json<Action>,
 ) -> Result<Json<Value>> {
     let mut db = s.pool.get().await?;
     let tx = db.transaction().await?;
+    actor.current(&tx).await?;
+    if !actor.moderation() {
+        return Err(crate::staff::denied());
+    }
+    actor.log(&tx, "moderation", id).await?;
     let row = tx
         .query_opt(
             "SELECT status,previous,version FROM reader_comments WHERE id=$1 FOR UPDATE",

@@ -1,0 +1,16 @@
+.gate{min-height:100dvh;display:grid;place-items:center;padding:28px 16px;background:var(--faint)}
+.access-box{width:min(100%,424px);padding:38px;background:white;border:1px solid var(--line);border-radius:18px;box-shadow:0 16px 46px #18334c09}
+.access-copy{margin:36px 0 26px}
+#editor .access-copy h1{font-size:25px;font-weight:740;line-height:1.32;letter-spacing:-.04em;margin-bottom:11px}
+.access-copy p{font-size:14px;line-height:1.65;color:var(--sub);word-break:keep-all}
+#editor .access-box form{display:grid;gap:18px;margin-bottom:19px}
+#editor .access-box .field{margin:0}
+#editor .access-box input{height:44px;font-size:16px;min-width:0}
+#editor .access-box .btn{min-height:46px;font-size:15px;margin-top:3px}
+#editor .access-box .link{display:block;margin:0 auto}
+.private-note{color:var(--sub);font-size:12px;display:flex;align-items:center;justify-content:center;gap:6px;margin-top:25px;border-top:1px solid var(--line);padding-top:17px}
+#editor .private-note svg{width:14px;height:14px}
+#editor .account-out{color:var(--sub);font-size:13px;white-space:nowrap;font-weight:570}
+#editor .account-out:hover{color:var(--blue)}
+@media(max-width:900px){.account-out span{display:none}}
+@media(max-width:460px){.access-box{padding:28px 21px}.access-copy{margin:29px 0 22px}}

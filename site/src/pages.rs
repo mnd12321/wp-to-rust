@@ -378,8 +378,13 @@ pub(crate) fn unchanged(headers: &HeaderMap, tag: &str) -> bool {
         .any(|v| v == "*" || v.strip_prefix("W/").unwrap_or(v) == opaque)
 }
 
-pub async fn view(State(s): State<Site>, uri: Uri, headers: HeaderMap) -> Result<Response> {
-    let response = read(s, uri).await?;
+pub async fn view(
+    State(s): State<Site>,
+    uri: Uri,
+    headers: HeaderMap,
+    actor: Option<axum::Extension<crate::staff::Actor>>,
+) -> Result<Response> {
+    let response = read(s, uri, actor.map(|a| a.0)).await?;
     if response.status() == StatusCode::OK
         && let Some(tag) = response.headers().get(ETAG)
         && tag.to_str().is_ok_and(|t| unchanged(&headers, t))
@@ -389,7 +394,7 @@ pub async fn view(State(s): State<Site>, uri: Uri, headers: HeaderMap) -> Result
     Ok(response)
 }
 
-async fn read(s: Site, uri: Uri) -> Result<Response> {
+async fn read(s: Site, uri: Uri, actor: Option<crate::staff::Actor>) -> Result<Response> {
     let path = uri.path();
     let params: Params = form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
         .into_owned()
@@ -474,7 +479,8 @@ async fn read(s: Site, uri: Uri) -> Result<Response> {
         .strip_prefix("/preview/")
         .and_then(|k| k.parse::<i64>().ok())
     {
-        let row=db.query_opt("SELECT id,doc,coalesce(published_at,changed_at) published_at,changed_at updated,''::text AS path FROM editor_rows WHERE id=$1 AND status<>'trash'",&[&k]).await?;
+        let actor = actor.ok_or_else(crate::staff::login_required)?;
+        let row=db.query_opt("SELECT id,doc,coalesce(published_at,changed_at) published_at,changed_at updated,''::text AS path FROM editor_rows WHERE id=$1 AND status<>'trash' AND staff_article(id,$2,$3)",&[&k,&actor.scope(),&actor.publish()]).await?;
         let Some(r) = row else {
             return Ok(missing(false));
         };

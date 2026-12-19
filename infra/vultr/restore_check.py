@@ -52,6 +52,14 @@ OPTIONAL = (
     "comment_actions",
     "attachment_discussions",
     "discussion_settings",
+    "staff_control",
+    "staff_accounts",
+    "staff_keys",
+    "staff_audit",
+    "article_owners",
+    "media_owners",
+    "version_actors",
+    "live_assets",
 )
 
 
@@ -289,6 +297,11 @@ def main():
             == "t",
             "ID sequence collision",
         )
+        if "staff_control" in tables:
+            require(
+                sql("SELECT count(*) FROM staff_invites") == "0",
+                "Outstanding invites must not be restored",
+            )
         if "reader_comments" in tables:
             require(
                 sql(

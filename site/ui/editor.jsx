@@ -1,11 +1,11 @@
 import React,{useState,useRef,useEffect,useLayoutEffect} from "react";
 import {ArrowLeft,Eye,PanelRight,CloudCheck,CloudOff,LoaderCircle,Check,Clock,Monitor,FileText,AlertTriangle,ArrowUpRight,X} from "lucide-react";
 import {blank,requestFor,recover,photoIds,dateTime} from "./model.mjs";
-import {api,DevLabel,Spinner,ErrorBox,Modal,Icon,useResource} from "./common.jsx";
+import {api,member,DevLabel,Spinner,ErrorBox,Modal,Icon,useResource} from "./common.jsx";
 import {Library} from "./library.jsx";
 import {Settings,Preview,Release,HistoryPanel,Compare} from "./panels.jsx";
 import Blocks from "./blocks.jsx";
-const keyFor=p=>"econ:r1:"+(p?.id??"new");
+const keyFor=p=>"econ:r1:"+(member.id?member.id+":":"")+(p?.id??"new");
 function readDraft(post){
  try{return JSON.parse(sessionStorage.getItem(keyFor(post))||"null")}catch{return null}
 }
@@ -21,7 +21,7 @@ export default function EditorPage({id}){
  return <Editor post={data||null}/>
 }
 function Editor({post}){
- const [saved,setSaved]=useState(post),[doc,setDoc]=useState(()=>post?.doc||blank());
+ const [saved,setSaved]=useState(post),[doc,setDoc]=useState(()=>post?.doc||{...blank(),...(member.byline?{author:member.byline}:{})});
  const [dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,fail]=useState(""),[message,notice]=useState("");
  const [photos,setPhotos]=useState({}),[chooser,openMedia]=useState(null),[popup,open]=useState(null);
  const [panel,toggle]=useState(()=>window.innerWidth>=960),[epoch,reset]=useState(0),[dragging,setDrag]=useState(false);
@@ -98,7 +98,7 @@ function Editor({post}){
    if(saving.current||document.hidden)return;
    try{
     const next=await api("articles/"+server.current.id);
-    if(!saving.current&&next.version===server.current.version&&(!next.scheduledAt||next.mediaHold!==server.current.mediaHold)){
+    if(!saving.current&&next.version===server.current.version&&(!next.scheduledAt||next.permissionHold!==server.current.permissionHold||next.mediaHold!==server.current.mediaHold)){
      server.current=next;setSaved(next);
      if(!next.scheduledAt)setMessage("예약한 기사가 발행됐습니다.")
     }
@@ -147,7 +147,7 @@ function Editor({post}){
     <span className={"save-status"+(error?" bad":"")} role="status">{busy?<><LoaderCircle className="spin"/>저장 중</>:error?<><CloudOff/>저장 확인 필요</>:dirty?"저장 전":saved?<><CloudCheck/>저장됨</>:null}</span>
     <button className="btn plain" onClick={()=>request()} disabled={busy}>임시 저장</button>
     <button className="btn light" onClick={preview} disabled={busy}><Eye/>미리보기</button>
-    <button className="btn primary" onClick={()=>{fail("");open("release")}} disabled={busy}>{saved?.scheduledAt?"예약 변경":saved?.liveVersion?"업데이트":"발행"}</button>
+    {member.canPublish&&<button className="btn primary" onClick={()=>{fail("");open("release")}} disabled={busy}>{saved?.scheduledAt?"예약 변경":saved?.liveVersion?"업데이트":"발행"}</button>}
     <Icon label="글 설정 열기 또는 닫기" aria-pressed={panel} onClick={()=>toggle(!panel)}><PanelRight/></Icon>
    </header>
    {error&&!showing&&!collision&&<ErrorBox error={error}><button className="link" onClick={()=>request()}>다시 저장</button></ErrorBox>}
