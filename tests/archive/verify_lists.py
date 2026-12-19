@@ -154,7 +154,14 @@ def syndicated_title(raw):
     # quotes and ellipses. Preserve all other whitespace and punctuation.
     title = raw.strip().replace("...", "…")
     title = re.sub(r"""(^|[\s(\[{—–])(["'])""", lambda m: m[1] + ("‘" if m[2] == "'" else "“"), title)
-    return title.translate(str.maketrans({'"': "”", "'": "’"}))
+    title = title.translate(str.maketrans({'"': "”", "'": "’"}))
+    # Only map forbidden characters on the expected side. The feed bytes
+    # must be parsed unchanged, including HTML encoded inside CDATA.
+    return (
+        re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", " ", title)
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+    )
 
 
 def verify_feed(data, path, atom, expected):
@@ -200,6 +207,33 @@ def verify_feed(data, path, atom, expected):
         require(body and body.strip(), "content")
 
 
+def feed_problem(e):
+    # Do not leak content, network errors or full URLs into logs.
+    if isinstance(e, XML.ParseError):
+        line, column = e.position
+        return f"xml-{e.code}-{line}-{column}"
+    reason = str(e)
+    if reason not in {
+        "atom-id",
+        "rss-root",
+        "self",
+        "membership",
+        "guid",
+        "identity",
+        "published",
+        "author-comments",
+        "headline",
+        "content",
+        "mime",
+        "privacy",
+        "size",
+    } and not re.fullmatch(r"HTTP-[0-9]{3}", reason):
+        reason = (
+            "invalid-data" if isinstance(e, (ValueError, TypeError, AttributeError)) else "transport"
+        )
+    return reason
+
+
 def visit_feed(case):
     mode, path, expected, atom = case
     if not hasattr(OWNER, "client"):
@@ -222,23 +256,7 @@ def visit_feed(case):
         return mode, atom, len(expected)
     except Exception as e:
         client.close()
-        reason = str(e)
-        if reason not in {
-            "atom-id",
-            "rss-root",
-            "self",
-            "membership",
-            "guid",
-            "identity",
-            "published",
-            "author-comments",
-            "headline",
-            "content",
-            "mime",
-            "privacy",
-            "size",
-        } and not re.fullmatch(r"HTTP-[0-9]{3}", reason):
-            reason = "xml-or-transport"
+        reason = feed_problem(e)
         raise RuntimeError(mode + " " + ("atom " if atom else "rss ") + reason) from None
 
 

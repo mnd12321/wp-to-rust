@@ -25,6 +25,32 @@ xmlns:slash="http://purl.org/rss/1.0/modules/slash/"><channel><title>한글 – 
 
 
 class Collections(unittest.TestCase):
+    def test_issue_position_never_contains_the_article(self):
+        from verify_lists import XML, feed_problem
+
+        try:
+            XML.fromstring(b"<item>\nprivate\x08</item>")
+        except XML.ParseError as exc:
+            self.assertEqual(feed_problem(exc), "xml-4-2-7")
+        else:
+            self.fail("invalid XML accepted")
+        self.assertEqual(feed_problem(ValueError("hidden sample")), "invalid-data")
+        self.assertEqual(feed_problem(ConnectionResetError("hidden sample")), "transport")
+        self.assertEqual(feed_problem(ValueError("HTTP-503")), "HTTP-503")
+        self.assertEqual(feed_problem(ValueError("identity")), "identity")
+
+    def test_never_repair_the_received_xml_in_the_verifier(self):
+        from xml.etree.ElementTree import ParseError
+
+        for atom, doc in ((False, RSS), (True, ATOM)):
+            path = ROUTE + ("feed/atom/" if atom else "feed/")
+            doc = doc.replace("서울", "서 울")
+            row = (*ROW[:3], ROW[3].replace("서울", "서\x08울"), *ROW[4:])
+            verify_feed(doc.encode(), path, atom, [row])
+            for broken in ("악\x08성", "앞\u001f뒤", "한\uffff글"):
+                with self.assertRaises(ParseError):
+                    verify_feed(doc.replace("본문", broken).encode(), path, atom, [row])
+
     def test_filtered_first_fifty_in_both_modes(self):
         posts = [(f"/car/{k}/".encode(), str(k).encode()) for k in range(1, 71)]
         lists = {("tag", ROUTE): posts, ("home", "/"): posts, ("date", "/2025/"): posts}

@@ -13,6 +13,15 @@ use std::{collections::HashSet, fmt::Write};
 
 const XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
 pub(crate) fn xml(out: String, mime: &str) -> Response {
+    // XML 1.0 section 2.2. Filter the entire document, including CDATA, attributes,
+    // related cards and reader comments. A space cannot join digits or form
+    // an accidental CDATA terminator. Valid output keeps its allocation.
+    let forbidden = |c: char| matches!(c, '\x00'..='\x08'|'\x0b'..='\x0c'|'\x0e'..='\x1f'|'\u{fffe}'|'\u{ffff}');
+    let out = if out.contains(forbidden) {
+        out.replace(forbidden, " ")
+    } else {
+        out
+    };
     // Both the compressed and the identity representations share this validator.
     let tag = format!(r#"W/"{}""#, crate::store::digest(out.as_bytes()));
     (
@@ -24,6 +33,44 @@ pub(crate) fn xml(out: String, mime: &str) -> Response {
     )
         .into_response()
 }
+#[cfg(test)]
+mod xml_response {
+    use super::*;
+    #[tokio::test]
+    async fn only_xml_10_characters_are_emitted_and_the_tag_hashes_served_bytes() {
+        let input = "<![CDATA[한글\t\u{0008}34]]\u{001f}> \r\n🙂\u{fffe}\u{ffff}\u{fffd}]]>";
+        let expected = "<![CDATA[한글\t 34]] > \r\n🙂  \u{fffd}]]>";
+        for mime in [
+            "application/rss+xml",
+            "application/atom+xml",
+            "application/xml",
+        ] {
+            let response = xml(input.to_owned(), mime);
+            let tag = response.headers()[ETAG].clone();
+            let bytes = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            assert_eq!(&bytes[..], expected.as_bytes());
+            assert_eq!(
+                tag,
+                format!(r#"W/"{}""#, crate::store::digest(expected.as_bytes()))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn permitted_boundary_characters_and_cdata_splitting_are_preserved() {
+        let input =
+            safe_cdata("\t\n\r \u{007f}\u{0080}\u{d7ff}\u{e000}\u{fffd}\u{10000}\u{10ffff}]]>끝");
+        let response = xml(input.clone(), "application/rss+xml");
+        let bytes = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(&bytes[..], input.as_bytes());
+        assert!(input.contains("]]]]><![CDATA[>끝"));
+    }
+}
+
 fn safe_cdata(s: &str) -> String {
     format!("<![CDATA[{}]]>", s.replace("]]>", "]]]]><![CDATA[>"))
 }
