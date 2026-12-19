@@ -127,13 +127,15 @@ def visit(case):
         for attr in [b'name="twitter:title"', b'property="og:title"', b'property="og:url"']:
             require(head.count(attr) == 1, "sharing-title-url")
         feeds = [BASE + "/feed/", BASE + "/comments/feed/"]
-        if mode != "home":
+        if mode in {"category", "tag", "author"}:
             feeds.append(BASE + base + "feed/")
             field = 2 if mode == "author" else 1
             require(
                 head.count(f'<meta name="twitter:data{field}" content="{total}">'.encode()) == 1,
                 "sharing-count",
             )
+        else:
+            require(b'name="twitter:data' not in head, "sharing-count")
         require(sorted(FEED.findall(head)) == sorted(x.encode() for x in feeds), "rss")
         expect = {k: (BASE + value).encode() for k, value in links.items()}
         if not amp:
@@ -151,6 +153,11 @@ def visit(case):
         message = e.args[0] if type(e) is ValueError and e.args else "transport"
         if message not in {
             "privacy",
+            "theme-color",
+            "twitter-site",
+            "sharing-title-url",
+            "sharing-count",
+            "rss",
             "article-order",
             "title",
             "metadata",
