@@ -110,7 +110,10 @@ def main():
     if "--interruptions" in sys.argv:
         interruptions(t, [first, second])
         print("20 interrupted import transactions left zero articles")
+    epoch = "SELECT epoch FROM reader_freshness"
+    before = int(t.sql(epoch))
     assert apply(t, "articles.sql", [first]) == 1
+    assert int(t.sql(epoch)) > before
     prior = check("GET", f"/api/articles/{FIRST}")
     existing = check("GET", f"/api/articles/{FIRST}/versions/1")
     invalid = copy.deepcopy(first)
@@ -159,7 +162,9 @@ def main():
     )
     public = check("GET", first["path"]).decode()
     assert first["doc"]["title"] in public and "보존할 편집 이력" not in public
+    stable = t.sql(epoch)
     assert apply(t, "articles.sql", [first, second]) == 0
+    assert t.sql(epoch) == stable
     link = dict(id=FIRST, path="/car/an-old-title/", canonical=first["path"])
     assert apply(t, "aliases.sql", [link]) == 1
     assert apply(t, "aliases.sql", [link]) == 0

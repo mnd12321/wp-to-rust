@@ -53,7 +53,10 @@ def run():
     assert __debug__ and os.environ.get("ECON_INTEGRATION_TEST") == "disposable"
     t = Target("disposable")
     rows = dataset()
+    epoch = "SELECT epoch FROM reader_freshness"
+    original_epoch = int(t.sql(epoch))
     assert apply(t, "comments.sql", rows) == 15
+    assert int(t.sql(epoch)) > original_epoch
     link = "/car/staging-9100021/attachment/picture/"
     special = dict(
         id=30,
@@ -69,7 +72,9 @@ def run():
     )
     assert apply(t, "attachment_comment.sql", [special]) == 1
     assert apply(t, "attachment_comment.sql", [special]) == 0
+    steady = t.sql(epoch)
     assert apply(t, "comments.sql", rows) == 0
+    assert t.sql(epoch) == steady
     path = check("GET", f"/api/articles/{FIRST}")["livePath"]
     assert check("GET", link, status=301) == path
     assert check("GET", link + "comment-page-1/", status=301) == path
@@ -142,7 +147,9 @@ def run():
     assert change(trash, "restore")["status"] == "approved"
     hidden = change(dict(id=13, version=1), "trash")
     assert 'id="comment-14"' not in check("GET", path).decode()
+    steady = t.sql(epoch)
     assert apply(t, "comments.sql", rows) == 0
+    assert t.sql(epoch) == steady
     assert 'id="comment-14"' not in check("GET", path).decode()
     change(hidden, "restore")
     assert 'id="comment-14"' in check("GET", path).decode()

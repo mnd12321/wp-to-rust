@@ -35,13 +35,25 @@ DO $$BEGIN
        OR g.parent IS NOT NULL)
  THEN RAISE EXCEPTION 'Missing imported article or invalid thread'; END IF;
 END$$;
+-- Avoid statement-trigger cache flushes on a zero-row replay. The independent
+-- checks below still have to validate every existing thread and decision.
+SELECT EXISTS(SELECT FROM batch b LEFT JOIN discussion_settings d USING(article_id)
+ WHERE d.article_id IS NULL) AS needs_settings,
+ EXISTS(SELECT FROM incoming i LEFT JOIN reader_comments c USING(id)
+ WHERE c.id IS NULL) AS needs_comments \gset
+\if :needs_settings
 INSERT INTO discussion_settings(article_id,accepting,original_count)
  SELECT article_id,accepting,original_count FROM batch ON CONFLICT DO NOTHING;
+\endif
+\if :needs_comments
 WITH added AS (
  INSERT INTO reader_comments(id,article_id,parent,source_parent,author,content,posted,status)
  SELECT id,article_id,parent,source_parent,author,content,posted,'approved' FROM incoming
  ORDER BY id ON CONFLICT DO NOTHING RETURNING 1
 ) SELECT count(*) FROM added;
+\else
+SELECT 0;
+\endif
 DO $$BEGIN
  IF EXISTS(SELECT FROM batch b LEFT JOIN discussion_settings s USING(article_id)
     WHERE (s.original_count,s.accepting) IS DISTINCT FROM (b.original_count,b.accepting))

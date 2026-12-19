@@ -82,7 +82,7 @@ python3 tests/dev/reader_http_check.py
 python3 tests/dev/inquiries_check.py
 if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/inquiries.mjs;fi
 python3 tests/dev/video_check.py
-python3 tests/dev/import_check.py
+python3 tests/dev/import_check.py --interruptions
 python3 tests/dev/discussion_check.py
 if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/discussion.mjs;fi
 python3 tests/dev/review_check.py

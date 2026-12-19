@@ -104,6 +104,7 @@ def run():
     before = sql(epoch)
     assert load([safe, flag]) == 0 and sql(epoch) == before
     assert apply(target, "articles.sql", [first, second, third]) == 0
+    assert sql(epoch) == before
     assert sql("SELECT search_review FROM review_candidates WHERE id=9100861") == "t"
     assert sql("SELECT count(*) FROM events WHERE article_id BETWEEN 9100860 AND 9100862") == "0"
     assert (

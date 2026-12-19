@@ -81,6 +81,10 @@ DO $$ BEGIN
  THEN RAISE EXCEPTION 'Article block or media reference mismatch'; END IF;
 END$$;
 
+-- Even a statement that writes zero rows fires the cache invalidation
+-- triggers. Never run the write section for a verified complete replay.
+SELECT EXISTS(SELECT FROM planned WHERE fresh) AS needs_articles \gset
+\if :needs_articles
 INSERT INTO articles(id,created_at,changed_at,published_at,live_path)
  SELECT id,published,modified,published,path FROM planned WHERE fresh;
 INSERT INTO versions(article_id,rev,doc,action,saved_at)
@@ -89,6 +93,7 @@ INSERT INTO paths(path,article_id,active) SELECT path,id,true FROM planned WHERE
 INSERT INTO wp_imports(article_id,guid,source_digest) SELECT id,guid,digest FROM planned WHERE fresh;
 INSERT INTO wp_blocks(article_id,token,source,projection)
  SELECT id,token,source,projection FROM blocks JOIN planned USING(id) WHERE fresh;
+\endif
 CREATE TEMP TABLE notes ON COMMIT DROP AS
  SELECT id AS article_id,content_review,search_review,
  jsonb_strip_nulls(jsonb_build_object(
@@ -96,11 +101,19 @@ CREATE TEMP TABLE notes ON COMMIT DROP AS
     'seoDescription',CASE WHEN coalesce(version_one->>'seoDescription','')='' THEN nullif(doc->>'seoDescription','') END
  )) AS defaults
  FROM planned;
+-- Preserve the ability to complete an older import with no auxiliary rows.
+SELECT EXISTS(SELECT FROM planned p LEFT JOIN wp_reconciliation n ON n.article_id=p.id
+ LEFT JOIN wp_sitemap_images w ON w.article_id=p.id
+ WHERE n.article_id IS NULL OR w.article_id IS NULL) AS needs_notes \gset
+\if :needs_notes
 INSERT INTO wp_reconciliation(article_id,content_review,search_review,defaults)
  SELECT * FROM notes ON CONFLICT DO NOTHING;
 INSERT INTO wp_sitemap_images(article_id,signature,images)
  SELECT id,sitemap_assets(version_one),images FROM planned ON CONFLICT DO NOTHING;
+\endif
+\if :needs_articles
 UPDATE articles a SET head=1,live=1 FROM planned p WHERE a.id=p.id AND p.fresh AND a.head IS NULL;
+\endif
 DO $$BEGIN
  IF EXISTS(SELECT * FROM notes EXCEPT SELECT n.* FROM wp_reconciliation n JOIN planned p ON p.id=n.article_id)
  OR EXISTS(SELECT id,sitemap_assets(version_one),images FROM planned

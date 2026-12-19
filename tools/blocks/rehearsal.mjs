@@ -1,5 +1,6 @@
 import {createReadStream,createWriteStream} from "node:fs";
-import {mkdir,readFile,writeFile,rename} from "node:fs/promises";
+import {mkdir,readFile,realpath,lstat,writeFile,rename} from "node:fs/promises";
+import {runMode,addPublished} from "./round.mjs";
 import {createInterface} from "node:readline";
 import {once} from "node:events";
 import {createGunzip,createGzip} from "node:zlib";
@@ -10,11 +11,15 @@ import {transform} from "./transform.mjs";
 import {cleanDescription,earlierDescriptions} from "./metadata.mjs";
 process.umask(0o077);
 const base=fileURLToPath(new URL("../../.local/",import.meta.url));
-const delta=process.argv[2]==="--delta";
-if(process.argv.length!==(delta?3:2))throw Error("Expected an optional --delta flag");
 const snapshot=base+"dev/archive/";
-const dir=delta?snapshot+"delta/":snapshot;
-if(delta)await mkdir(dir,{mode:0o700,recursive:true});
+const {dir,delta,additional,input}=runMode(snapshot,process.argv.slice(2));
+if(additional){
+ if(await realpath(input)!==input)throw Error("Linked increment input");
+ for(const output of ["review.json","result.json","posts.tmp","posts.jsonl.gz"]){
+    const stats=await lstat(dir+output).catch(err=>{if(err.code!=="ENOENT")throw err});
+    if(stats)throw Error("Use a new UTC capture. Archived increments are immutable.");
+ }
+}else if(delta)await mkdir(dir,{mode:0o700,recursive:true});
 const previous=delta?{review:new Set(),description:()=>""}:await earlierDescriptions(base);
 const src=base+"analysis/";
 const lines=path=>createInterface({input:createReadStream(path).pipe(createGunzip()),crlfDelay:Infinity});
@@ -36,9 +41,11 @@ for(const row of (await readFile(src+"published.tsv","utf8")).trim().split("\n")
 }
 let source;
 if(delta){
- const rows=JSON.parse(await readFile(snapshot+"published-delta.json","utf8"));
+ if(additional) addPublished(urls,JSON.parse(await readFile(snapshot+"published-delta.json","utf8")));
+ const rows=JSON.parse(await readFile(input,"utf8"));
  if(!Array.isArray(rows)||!rows.length)throw Error("A published increment is required");
  const existing=new Set(urls.values());
+ if(additional) addPublished(new Map(urls),rows);
  urls.clear();
  source=[];
  for(const {body,...row} of rows){
@@ -56,7 +63,7 @@ if(delta){
  source=lines(src+"public-blocks.tsv.gz");
 }
 const log={articles:0,reviewSnippets:0,preservedSnippets:0,blocks:0,images:0,emptyAds:0,protected:0,changed:0,missingFeature:0,hold:0,reviews:{},failures:{}};
-const archive=createWriteStream(dir+"posts.tmp");
+const archive=createWriteStream(dir+"posts.tmp",{flags:additional?"wx":"w"});
 const compressed=createGzip({level:3});compressed.pipe(archive);
 const review=[];
 for await(const line of source){

@@ -161,10 +161,10 @@ def combined_maps():
     return ordered
 
 
-def media_rows():
+def media_rows(folders=(ARCHIVE, DELTA)):
     """Resolve original names by their normalized fingerprint, not an inferred size suffix."""
     wanted = {}
-    for folder in (ARCHIVE, DELTA):
+    for folder in folders:
         for m in read_lines(folder / "confirmed-attachments.jsonl.gz"):
             require(
                 m["id"] not in wanted and type(m["id"]) is int and 0 < m["id"] < 200000000,
