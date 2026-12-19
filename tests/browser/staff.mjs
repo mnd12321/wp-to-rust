@@ -215,6 +215,14 @@ try{
   await helper.save(helper.make("save",{id:child.id,base:2}),404);
   const published=await writer.save(writer.make("publish",{id:draft.id,base:1,doc:draft.doc}));
   assert.equal(published.liveVersion,2);
+  const ownPublished=await writer.request("/api/articles?status=published");
+  assert.deepEqual(ownPublished.items.map(item=>item.id),[draft.id]);
+  assert.deepEqual(ownPublished.authors,[writer.byline]);
+  assert.equal(ownPublished.total,1);
+  const noLongerEditable=await helper.request("/api/articles?status=published");
+  assert.equal(noLongerEditable.total,0);
+  assert.deepEqual(noLongerEditable.authors,[]);
+  assert.deepEqual(noLongerEditable.counts,{});
   const shared=await helper.request("/api/media/"+pic.id);
   assert.equal(shared.readOnly,true);
   await helper.request("/api/media/"+pic.id,404,"PUT",{...update,version:2});

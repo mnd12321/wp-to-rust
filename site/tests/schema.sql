@@ -2,6 +2,11 @@ BEGIN;
 SET LOCAL ROLE newsroom;
 DO $$BEGIN
  IF current_database()<>'econdev' OR current_setting('listen_addresses')<>'' THEN RAISE EXCEPTION 'isolated test only'; END IF;
+ IF EXISTS (
+   SELECT FROM unnest(ARRAY['이전 판','A_%한글','세상🚙','xyx','a\b','']) AS s,
+   unnest(ARRAY['전','이전','판전','전 ','_','%','_%','글','界','🚙','상🚙','yx','xx','\','a\']) AS q
+   WHERE (reader_short_terms(s) COLLATE "C" @> ARRAY[q]) IS DISTINCT FROM (strpos(s,q)>0)
+ ) THEN RAISE EXCEPTION 'short query differs from literal search'; END IF;
  IF has_table_privilege('newsroom','versions','DELETE') OR has_table_privilege('newsroom','versions','UPDATE') THEN RAISE EXCEPTION 'history not immutable';END IF;
  IF has_column_privilege('newsroom','media','digest','UPDATE') OR has_column_privilege('newsroom','media','path','UPDATE') OR has_table_privilege('newsroom','media_objects','UPDATE') THEN RAISE EXCEPTION 'media bytes are mutable';END IF;
  IF has_column_privilege('newsroom','media','wp_source','INSERT') OR has_table_privilege('newsroom','wp_image_routes','INSERT') OR has_table_privilege('newsroom','wp_offloaded','UPDATE') THEN RAISE EXCEPTION 'import authority granted to web worker'; END IF;

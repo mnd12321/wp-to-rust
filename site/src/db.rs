@@ -58,30 +58,34 @@ pub(crate) async fn index(
         return Err("검색 조건을 확인해 주세요.".into());
     }
     // Counts and bylines cover the same authorized set even on an empty page.
-    // Defer wide columns, schedule holds and thumbnails until after pagination.
+    // Group counts once. Inlining scope also lets the recent-items index stop
+    // at the page boundary and the unique ownership join limit personal desks.
     let result=db.query_one(r#"
-    WITH scoped AS MATERIALIZED (
-        SELECT d.id,d.status,d.author,d.changed_at,
-            (CASE WHEN $1::text IN ('','all') THEN status!='trash' ELSE status=$1 END)
-            AND ($2::text='' OR searchable LIKE lower($2))
-            AND ($3::text='' OR category=$3)
-            AND ($4::text='' OR to_char(changed_at AT TIME ZONE 'Asia/Seoul','YYYY-MM')=$4)
-            AND ($5::text='' OR author=$5) AS matches
-          FROM desk_items d
-         WHERE $7::text IS NULL OR
-            (d.id IN (SELECT article_id FROM article_owners WHERE account=$7::text::uuid)
-             AND staff_article(d.id,$7,$8))
+    WITH scope AS NOT MATERIALIZED (
+        SELECT d.*,
+                (CASE WHEN $1::text IN ('','all') THEN status!='trash' ELSE status=$1 END)
+                AND ($2::text='' OR searchable LIKE lower($2))
+                AND ($3::text='' OR category=$3)
+                AND ($4::text='' OR to_char(changed_at AT TIME ZONE 'Asia/Seoul','YYYY-MM')=$4)
+                AND ($5::text='' OR author=$5) AS matches
+         FROM desk_items d LEFT JOIN article_owners o
+           ON o.article_id=d.id AND o.account=$7::text::uuid
+         WHERE $7::text IS NULL OR (o.article_id IS NOT NULL AND staff_article(d.id,$7,$8))
+    ), stats AS MATERIALIZED (
+        SELECT status,author,count(*) AS n, count(*) FILTER(WHERE matches) AS total
+          FROM scope GROUP BY status,author
     ), shown AS (
         SELECT d.*,m.thumb,a.permission_hold
-          FROM (SELECT id FROM scoped WHERE matches ORDER BY changed_at DESC,id DESC LIMIT 24 OFFSET $6) chosen
-          JOIN desk_items d ON d.id=chosen.id
-          JOIN articles a ON a.id=chosen.id
+          FROM (SELECT * FROM scope WHERE matches
+                 AND $6::bigint < (SELECT sum(total) FROM stats)
+               ORDER BY changed_at DESC,id DESC LIMIT 24 OFFSET $6) d
+          JOIN articles a ON a.id=d.id
           LEFT JOIN media m ON m.id=d.featured
-    ) SELECT jsonb_build_object('total',(SELECT count(*) FROM scoped WHERE matches),
+    ) SELECT jsonb_build_object('total',(SELECT coalesce(sum(total),0) FROM stats),
       'counts',(SELECT coalesce(jsonb_object_agg(status,n),'{}') FROM
-                  (SELECT status,count(*) n FROM scoped GROUP BY status) z),
+                  (SELECT status,sum(n) n FROM stats GROUP BY status) z),
       'authors',(SELECT coalesce(jsonb_agg(author ORDER BY author),'[]') FROM
-                (SELECT author FROM scoped WHERE author!='' GROUP BY author) names),
+                (SELECT author FROM stats WHERE author!='' GROUP BY author) names),
       'items',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'title',title,'status',status,
          'version',version,'liveVersion',live,'livePath',live_path,'modified',changed_at,
          'category',category,'author',author,'scheduledAt',due,'automation',(SELECT state FROM automation_jobs WHERE article_id=shown.id),'thumbnail',thumb,'mediaHold',media_hold AND NOT permission_hold,'permissionHold',permission_hold)

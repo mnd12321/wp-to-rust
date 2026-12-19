@@ -150,6 +150,15 @@ def synthetic():
     for tag in ["심층 분석", unicodedata.normalize("NFD", "심층 분석")]:
         found = check("GET", "/api/articles?q=" + quote(tag) + "&status=published")
         assert found["total"] == 12 and found["items"][0]["title"] == "발행 후 편집중"
+    # A page beyond the result set must still show the same authorized counts and authors.
+    listing = "/api/articles?author=" + quote(doc["author"]) + "&category=finance&status=published"
+    visible = check("GET", listing)
+    assert visible["total"] == len(visible["items"]) == len(published)
+    assert all(item["author"] == doc["author"] for item in visible["items"])
+    for url, count in [(listing + "&page=99", len(published)), (listing + "&q=missing-keyword", 0)]:
+        empty = check("GET", url)
+        assert empty["items"] == [] and empty["total"] == count
+        assert empty["authors"] == visible["authors"] and empty["counts"] == visible["counts"]
     start = home(4281)
     for route in (
         "/",
@@ -189,6 +198,9 @@ def synthetic():
     for href in [
         "/category/finance/",
         "/?s=" + quote("고용시장"),
+        "/?s=" + quote("시장"),
+        "/?s=" + quote(unicodedata.normalize("NFD", "청년")),
+        "/?s=" + quote("용"),
         "/tag/" + quote("심층-분석") + "/",
         "/author/check-beat/",
     ]:

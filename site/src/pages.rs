@@ -17,6 +17,7 @@ use axum::{
 use deadpool_postgres::Client;
 use percent_encoding::percent_decode_str;
 use std::collections::HashMap;
+use unicode_normalization::UnicodeNormalization;
 use url::form_urlencoded;
 fn missing(gone: bool, channels: Option<&Channels>) -> Response {
     (
@@ -163,7 +164,6 @@ fn link(base: &str, page: i64, q: &str) -> String {
     format!("{base}{paging}{search}")
 }
 pub(crate) fn contains_text(q: &str) -> String {
-    use unicode_normalization::UnicodeNormalization;
     if q.is_empty() {
         return String::new();
     }
@@ -306,17 +306,22 @@ async fn listing(
     }
     let byline = writer.as_ref().map_or("", |p| p.byline.as_str());
     let limit: i64 = if feed.is_some() { 50 } else { 11 };
+    // Use an exact literal for short terms. Longer queries keep the escaped
+    // LIKE pattern and the trigram index. Both see only the live revision.
+    let literal = q.nfc().collect::<String>();
     let rows=db.query("WITH hits AS (
     SELECT id,live FROM public_index
       WHERE ($1::text='' OR categories @> ARRAY[$1])
       AND ($2::text='' OR tags @> ARRAY[lower($2)])
-      AND ($3::text='' OR searchable LIKE lower($3))
+      AND CASE WHEN $3::text='' THEN true
+               WHEN char_length(lower($9::text))<=2 THEN reader_short_terms(searchable) COLLATE \"C\" @> ARRAY[lower($9)]
+               ELSE searchable LIKE lower($3) END
       AND ($4::text='' OR starts_with(to_char(published_at AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD'),$4))
       AND ($5::text='' OR byline=$5)
       AND (NOT $8::boolean OR NOT EXISTS(SELECT 1 FROM feed_rules WHERE article_id=public_index.id AND mode='remove'))
       ORDER BY published_at DESC,id DESC LIMIT $7 OFFSET $6)
    SELECT p.*,CASE WHEN $8::boolean THEN (SELECT count(*) FROM visible_comments c WHERE c.article_id=p.id) ELSE 0 END AS replies,CASE WHEN $8::boolean THEN (SELECT saved_at FROM versions v WHERE (v.article_id,v.rev)=(p.id,p.live)) END AS revision_time FROM hits h JOIN published p ON p.id=h.id AND p.live=h.live ORDER BY p.published_at DESC,p.id DESC",
-   &[&cat,&tag,&contains_text(q),&period,&byline,&((page-1)*10),&limit,&feed.is_some()]).await?;
+   &[&cat,&tag,&contains_text(q),&period,&byline,&((page-1)*10),&limit,&feed.is_some(),&literal]).await?;
     if rows.is_empty() && !(page == 1 && parts.is_empty() && q.is_empty()) &&
         (feed.is_none() || !db.query_one("SELECT EXISTS(SELECT 1 FROM public_index i JOIN feed_rules r ON i.id=r.article_id WHERE r.mode='remove' AND ($1::text='' OR i.categories @> ARRAY[$1]) AND ($2::text='' OR i.tags @> ARRAY[lower($2)]) AND ($3::text='' OR i.byline=$3))",&[&cat,&tag,&byline]).await?.get::<_,bool>(0)) {
         return Ok((StatusCode::NOT_FOUND, Html(edition::missing(false, q,channels.is_some()))).into_response());
