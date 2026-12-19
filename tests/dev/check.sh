@@ -99,6 +99,7 @@ if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/operations.mjs;fi
 python3 tests/dev/redirects_check.py
 if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/redirects.mjs;fi
 python3 tests/dev/pictures_check.py
+tests/dev/visitor.sh
 python3 tests/dev/staff_check.py
 python3 tests/dev/abilities_check.py
 if [[ ${ECON_TEST_BROWSER-} == 1 ]];then node tests/browser/staff.mjs;fi

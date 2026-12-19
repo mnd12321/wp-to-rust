@@ -109,7 +109,7 @@
     const signature=JSON.stringify(payload);
     try {
       if(signature!==prior){receipt=crypto.randomUUID();prior=signature;}
-      const response=await fetch("/api/reader/comments",{method:"POST",headers:{"Content-Type":"application/json","X-Econ-Reader":"1"},
+      const response=await fetch("/api/reader/comments",{method:"POST",mode:"same-origin",redirect:"error",headers:{"Content-Type":"application/json","X-Econ-Reader":"1"},
         body:JSON.stringify({...payload,request:receipt})});
       const result=await response.json();
       if(!response.ok||!result.accepted){

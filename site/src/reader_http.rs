@@ -1,14 +1,14 @@
-//! Read-only public HTTP rehearsal. This router has no listener. A request to
-//! the development server cannot select it. Do not attach staff middleware here.
-use crate::{Channels, Fault, Result, channels, discussion, download, pages};
+//! The anonymous router has no listener. The reader-proof CLI sends only GET
+//! and HEAD. Write tests run in a separate binary with a disposable database.
+use crate::{Channels, Fault, Result, channels, discussion, download, inquiries, pages};
 use axum::{
     Router,
     body::{Body, to_bytes},
-    extract::Request,
+    extract::{DefaultBodyLimit, Request},
     http::{HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use deadpool_postgres::Pool;
 use serde::Deserialize;
@@ -36,13 +36,32 @@ async fn worker() -> Response {
     response
 }
 
+// These endpoints use neither cookies nor staff credentials. The two client
+// scripts issue same-origin JSON requests, not navigations or regular forms.
+fn reader_submission(req: &Request) -> bool {
+    let h = req.headers();
+    let single = |key: &'static str, value: &str| {
+        let mut all = h.get_all(key).iter();
+        all.next().is_some_and(|v| v == value) && all.next().is_none()
+    };
+    req.uri().query().is_none()
+        && single("origin", crate::render::ORIGIN)
+        && single("x-econ-reader", "1")
+        && single("content-type", "application/json")
+        && (!h.contains_key("sec-fetch-site") || single("sec-fetch-site", "same-origin"))
+        && !h.contains_key("x-econ-actor")
+        && !h.contains_key("x-econ-editor")
+}
+
 async fn guard(req: Request, next: Next) -> Response {
     let host = req
         .headers()
         .get(header::HOST)
         .and_then(|h| h.to_str().ok());
     let path = req.uri().path();
-    let api = path == "/api/reader/comments";
+    let submit = req.method() == Method::POST
+        && matches!(path, "/api/reader/comments" | "/api/reader/contact");
+    let api = path == "/api/reader/comments" || submit;
     let index = path == "/sitemap_index.xml";
     let www = matches!(host, Some("www.econmingle.com" | "www.econmingle.com:443"));
     let script = matches!(path, "/static/reader.js" | "/static/contact.js");
@@ -59,7 +78,9 @@ async fn guard(req: Request, next: Next) -> Response {
         StatusCode::MISDIRECTED_REQUEST.into_response()
     } else if protected || req.headers().contains_key(header::AUTHORIZATION) {
         StatusCode::NOT_FOUND.into_response()
-    } else if !matches!(*req.method(), Method::GET | Method::HEAD) {
+    } else if submit && (www || !reader_submission(&req)) {
+        StatusCode::FORBIDDEN.into_response()
+    } else if !submit && !matches!(*req.method(), Method::GET | Method::HEAD) {
         StatusCode::METHOD_NOT_ALLOWED.into_response()
     } else if www {
         // Never derive the redirect authority from forwarded headers.
@@ -117,13 +138,13 @@ async fn guard(req: Request, next: Next) -> Response {
     response
 }
 
-async fn router(pool: Pool) -> Result<Router> {
+pub async fn router(pool: Pool) -> Result<Router> {
     let config = {
         let db = pool.get().await?;
         Channels::load(&db).await?
     };
     // Distinct process state, including the cache. No desk routes, dev assets,
-    // scheduled worker, reader writes, machine keys or authenticated views.
+    // scheduled worker, machine keys or authenticated views.
     let site = crate::new_site(pool, Some(Arc::new(config)));
     Ok(Router::new()
         .route("/robots.txt", get(|| async { channels::robots() }))
@@ -133,7 +154,15 @@ async fn router(pool: Pool) -> Result<Router> {
         .route("/wp-content/uploads/{*key}", get(download::get))
         .route("/static/reader.js", get(crate::reader_script))
         .route("/static/contact.js", get(crate::contact_script))
-        .route("/api/reader/comments", get(discussion::window))
+        .route(
+            "/api/reader/comments",
+            get(discussion::window)
+                .merge(post(discussion::submit).layer(DefaultBodyLimit::max(4096))),
+        )
+        .route(
+            "/api/reader/contact",
+            post(inquiries::receive).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
         .route("/comments/feed", get(crate::comments_feed))
         .route("/comments/{id}", get(discussion::jump))
         .fallback_service(get(pages::view).with_state(site.clone()))

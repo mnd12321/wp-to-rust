@@ -3,6 +3,7 @@ No arbitrary destination, headers, personal information or write request.
 """
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -24,6 +25,21 @@ def render(target, inputs):
     rows = [json.loads(line) for line in p.stdout.splitlines()]
     assert len(rows) == len(inputs)
     return rows
+
+
+def browser_submission(target, path, article, contact):
+    scripts = ["/static/contact.js", "/static/reader.js"]
+    resources = dict(zip(scripts, render(target, [dict(path=p) for p in scripts]), strict=True))
+    pages = {path: article, "/contact/": contact, **resources}
+    assert all(row["status"] == 200 for row in pages.values())
+    subprocess.run(
+        ["node", "tests/browser/visitor.mjs"],
+        cwd=BASE,
+        input=json.dumps(dict(path=path, resources=pages)),
+        text=True,
+        check=True,
+        timeout=60,
+    )
 
 
 def verify(target, path, asset, draft=None):
@@ -117,6 +133,8 @@ def verify(target, path, asset, draft=None):
     assert "cdn.taboola.com" in text(worker)
     assert 'id="contact-form"' in text(contact) and 'action="/api/reader/contact"' in text(contact)
     assert "example.test" not in text(contact) and "예시 접수" not in text(contact)
+    if draft and os.getenv("ECON_TEST_BROWSER") == "1":
+        browser_submission(target, path, responses[article], responses[contact])
     assert responses[photo]["size"] > 0 and responses[photo]["headers"]["content-type"].startswith(
         "image/"
     )

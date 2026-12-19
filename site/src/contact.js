@@ -53,10 +53,12 @@
         pending = null;
         form.reset();
         status.textContent = "문의를 접수했습니다.";
-      } else if (!reader && store && result.accepted && result.rehearsal && !result.sent) {
+      } else if (store && result.accepted && result.rehearsal === true && result.sent === false) {
         pending = null;
         form.reset();
-        status.textContent = "개발 문의함에 예시를 접수했습니다. 외부로 메일을 보내지 않았습니다.";
+        status.textContent = reader
+          ? "모의 접수를 마쳤습니다. 실제 문의로 전달되거나 메일이 발송되지 않았습니다."
+          : "개발 문의함에 예시를 접수했습니다. 외부로 메일을 보내지 않았습니다.";
       } else if (!store && result.valid && !result.saved && !result.sent) {
         status.textContent = "입력 확인을 마쳤습니다. 문의를 저장하거나 메일을 보내지 않았습니다.";
       } else throw Error("Unexpected response");

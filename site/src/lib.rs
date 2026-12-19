@@ -9,7 +9,7 @@ pub mod db;
 mod operations;
 mod reader_cache;
 mod reader_http;
-pub use reader_http::check as reader_http_check;
+pub use reader_http::{check as reader_http_check, router as reader_router};
 mod redirects;
 pub use pages::{archive_proof, release_proof};
 mod delivery;
