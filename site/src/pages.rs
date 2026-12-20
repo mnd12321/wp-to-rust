@@ -134,10 +134,13 @@ async fn tag_slugs(db: &Client, names: &[String]) -> Result<HashMap<String, Stri
 
 // Limit each candidate set independently. Only public revisions contribute.
 async fn related_cards(db: &Client, id: i64) -> Result<Vec<render::Story>> {
+    // Rank only the IDs and dates found by the tag index. With rare tags,
+    // pushing the limit below this boundary can scan the entire date index.
     let query=db.prepare_cached("
-   WITH anchor AS (SELECT tags,section FROM public_index WHERE id=$1), picks AS (
-       (SELECT i.id,i.published_at,1 AS score FROM public_index i,anchor a
-        WHERE i.id<>$1 AND i.tags && a.tags ORDER BY i.published_at DESC,i.id DESC LIMIT 5)
+   WITH anchor AS (SELECT tags,section FROM public_index WHERE id=$1), matched AS MATERIALIZED (
+       SELECT i.id,i.published_at FROM public_index i,anchor a WHERE i.id<>$1 AND i.tags && a.tags
+   ), picks AS (
+       (SELECT id,published_at,1 AS score FROM matched ORDER BY published_at DESC,id DESC LIMIT 5)
        UNION ALL
        (SELECT i.id,i.published_at,2 FROM public_index i,anchor a
         WHERE i.id<>$1 AND i.section=a.section ORDER BY i.published_at DESC,i.id DESC LIMIT 5)

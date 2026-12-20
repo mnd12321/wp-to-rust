@@ -17,6 +17,7 @@ from xml.etree import ElementTree as XML
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE / "tools/transfer"))
+import related
 from additions import options, supplement
 from compare_reference import check_original, expected_search, projected
 from ingest import TYPES
@@ -119,6 +120,8 @@ def inspect(post, amp, body, expected, *, release=False):
     if post["id"] in expected.get("bindings", {}):
         post = dict(post, videoSchema=expected["bindings"][post["id"]])
     alternatives(body, amp, "publisher" in expected)
+    if "related" in expected:
+        related.check(body, expected["related"][post["id"]])
     assert ("<html amp" in body) == amp
     assert not RETIRED.search(body)
     assert not re.search(r"/wp-admin/|_wpnonce=|clear-breeze-cache", body, re.I)
@@ -272,6 +275,8 @@ def main():
         expected["publisher"] = identity()[0]
     expected["breaks"] = break_cases(expected["heads"])
     extra, evidence = supplement(args.increment, expected, "http", args.evidence)
+    if evidence:
+        expected["related"] = related.recommendations(chain(posts(), extra))
     sessions = local()
     clients = []
 

@@ -19,6 +19,7 @@ from additions import options, supplement
 from channels import extract
 from compare_reference import expected_search
 from line_breaks import cases as break_cases
+from related import recommendations
 from search import reading_time
 from verify_public import BASE, Target, article_links, inspect, posts, snapshot
 
@@ -128,6 +129,8 @@ def main():
     extra, evidence = supplement(args.increment, truth, "release", args.evidence)
     for p in extra:
         remember(p)
+    if evidence:
+        truth["related"] = recommendations(frozen.values())
     cmd = target.command(
         [
             "bash",
