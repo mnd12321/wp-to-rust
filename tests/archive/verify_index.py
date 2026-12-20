@@ -51,19 +51,24 @@ def check(path, port):
 
 def main(port):
     assert __debug__
+    names, totals = verify_tree(combined_maps(), lambda path: check(path, port), frozen=True)
+    verify_extras(port, names, totals)
+
+
+def verify_tree(source, read, *, frozen=False):
     old = links(ET.parse(SAVED / "sitemap_index.xml").getroot())
     incremental = links(ET.parse(ARCHIVE / "public/feed-sitemap_index.xml.xml").getroot())
-    index, _ = check("/sitemap_index.xml", port)
+    index, _ = read("/sitemap_index.xml")
     names = links(index)
-    assert len(old) == 57 and set(names) == set(old) == set(incremental)
-    assert set(names) == {f"/post-sitemap{i}.xml" for i in range(1, 53)} | {
+    if frozen:
+        assert len(old) == 57 and set(names) == set(old) == set(incremental)
+    assert set(names) == {f"/post-sitemap{i}.xml" for i in range(1, (len(source) + 200) // 201 + 1)} | {
         "/page-sitemap.xml",
         "/author-sitemap.xml",
         "/local-sitemap.xml",
         "/video-sitemap.xml",
         "/news-sitemap.xml",
     }
-    source = combined_maps()
     updated = {
         ORIGIN + p["path"]: max(
             datetime.fromisoformat(p["published"]), datetime.fromisoformat(p["modified"])
@@ -73,7 +78,7 @@ def main(port):
     groups = {}
     totals = Counter()
     for name, record in zip(names, index, strict=True):
-        body, now = check(name, port)
+        body, now = read(name)
         assert (
             body.tag == NS + "urlset"
             and len(body) <= 50000
@@ -117,6 +122,10 @@ def main(port):
     assert groups["page"] & groups["post"] == {ORIGIN + "/"}
     assert groups["author"].isdisjoint(groups["post"] | groups["page"])
     assert totals["page"] == 7 and totals["author"] == 11 and totals["video"] == 3
+    return names, totals
+
+
+def verify_extras(port, names, totals):
     for kind in ["main", "video", "news"]:
         xsl, h = get(f"/{kind}-sitemap.xsl", port=port)
         assert h["content-type"].startswith("text/xsl") and ET.fromstring(xsl).tag in (

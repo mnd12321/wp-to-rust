@@ -111,17 +111,17 @@ def confirm_public(sql, ids, posts, threads):
         )
 
 
-def reader(copy, posts, images, capture, proof):
+def reader(copy, posts, images, capture, proof, feeds):
     from increment_output import check_pages
 
     def validate(amp):
         db.run(["node", "tests/amp/info.mjs"], data=json.dumps([amp]).encode(), timeout=45)
 
     with anonymous(copy) as (sql, get):
-        check_pages(sql, get, posts, images, ARCHIVE / "increments" / capture, proof, validate)
+        check_pages(sql, get, posts, images, ARCHIVE / "increments" / capture, proof, validate, feeds)
 
 
-def run(label, capture, proof):
+def run(label, capture, proof, feeds=None):
     posts, threads, images, links = inspect(capture, proof)
     labels = tags(capture)
     dump, digest = db.verified_dump(label)
@@ -210,7 +210,7 @@ def run(label, capture, proof):
         print(
             "Original versions, no dispatch, exact image ordering, 48-hour window and idempotent data OK"
         )
-        reader(target, posts, images, capture, proof)
+        reader(target, posts, images, capture, proof, feeds)
         db.require_isolation(sql)
 
 
@@ -221,8 +221,9 @@ def main():
     parser.add_argument("dump", help="Local verified recovery receipt's dump basename")
     parser.add_argument("capture", help="UTC increment directory name")
     parser.add_argument("proof", help="UTC page and XML sample directory name")
+    parser.add_argument("--feeds", help="Optional UTC capture of the five public feeds")
     args = parser.parse_args()
-    run(args.dump, args.capture, args.proof)
+    run(args.dump, args.capture, args.proof, args.feeds)
 
 
 if __name__ == "__main__":

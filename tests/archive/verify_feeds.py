@@ -110,6 +110,29 @@ def verify_content(before, after, mode):
     print(mode, len(targets), "ordered categories, summary, comment references, images and links OK")
 
 
+def compare_feed(name, reference, body, headers, *, full=True):
+    mode = "feed" if name == "car" else name
+    expected = extract(reference, mode)
+    assert headers["content-type"].startswith(
+        "application/atom+xml" if name == "atom" else "application/rss+xml"
+    )
+    doc = XML.fromstring(body)
+    published = extract(doc, mode)
+    if full and name != "mdfeed":
+        verify_content(reference, doc, mode)
+    assert len(published) == len(expected) == (0 if name == "mdfeed" else 50)
+    assert len({guid for guid, *_ in published}) == len(published)
+    for actual, saved in zip(published, expected, strict=True):
+        for key, left, right in zip(
+            ("GUID", "URL", "publication", "author", "title"), actual, saved, strict=True
+        ):
+            assert left == right, (name, key)
+    assert not any(
+        term in body for term in [b"<script", b"[econ_ad", b"adsbygoogle", b"googletagmanager.com"]
+    )
+    print(name, len(published), "saved GUIDs, order, URLs, titles, dates and bylines OK")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("--combined", action="store_true")
@@ -135,26 +158,7 @@ def main():
         ("csfeed", "/feed/csfeed/"),
         ("mdfeed", "/feed/mdfeed/"),
     ]:
-        expected = extract(XML.parse(reference_file(name)).getroot(), name)
-        body, headers = get(path)
-        assert headers["content-type"].startswith(
-            "application/atom+xml" if name == "atom" else "application/rss+xml"
-        )
-        doc = XML.fromstring(body)
-        published = extract(doc, name)
-        if args.combined and name != "mdfeed":
-            verify_content(XML.parse(reference_file(name)).getroot(), doc, name)
-        assert len(published) == len(expected) == (0 if name == "mdfeed" else 50)
-        assert len({guid for guid, *_ in published}) == len(published)
-        for actual, reference in zip(published, expected, strict=True):
-            for key, left, right in zip(
-                ("GUID", "URL", "publication", "author", "title"), actual, reference, strict=True
-            ):
-                assert left == right, (name, key)
-        assert not any(
-            term in body for term in [b"<script", b"[econ_ad", b"adsbygoogle", b"googletagmanager.com"]
-        )
-        print(name, len(published), "saved GUIDs, order, URLs, titles, dates and bylines OK")
+        compare_feed(name, XML.parse(reference_file(name)).getroot(), *get(path), full=args.combined)
     for path in ("/category/car/feed/", "/category/economy/feed/", "/category/car/feed/atom/"):
         result = XML.fromstring(get(path)[0])
         posts = extract(result, "atom" if "atom" in path else "feed")
