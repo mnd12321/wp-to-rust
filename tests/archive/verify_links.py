@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
+from additions import capture, options
 from aliases import aliases
 from verify_public import ORIGIN, Head, Target, article_links, fetch, posts
 
@@ -62,7 +63,9 @@ def main():
         raise SystemExit("Run without -O")
     parser = argparse.ArgumentParser()
     parser.add_argument("port", type=int, choices=[4280, 4281])
-    port = parser.parse_args().port
+    options(parser)
+    args = parser.parse_args()
+    port = args.port
     Target("vultr" if port == 4280 else "disposable")
     table = {}
     history = {r["path"]: r["canonical"] for r in aliases()}
@@ -74,6 +77,15 @@ def main():
         if any("/wp-admin/" in b.get("html", "") for b in p["doc"]["blocks"]):
             sensitive.append(p["id"])
     assert len(sensitive) == 2 and len(table) == 10389
+    assert len(links) == 3403 and sum(links.values()) == 6435
+    assert sum(n for url, n in links.items() if "#" in url) == 123
+    if args.increment:
+        for p in capture(args.increment)[1]:
+            decoded = unquote(p["path"], errors="strict")
+            assert decoded not in table
+            assert not any("/wp-admin/" in b.get("html", "") for b in p["doc"]["blocks"])
+            table[decoded] = (p["path"], p["id"])
+            links.update(article_links(p))
     with closing(HTTPConnection("127.0.0.1", port, timeout=15)) as client:
         for ident in sensitive:
             for suffix in ("", "/versions/1"):
@@ -83,9 +95,7 @@ def main():
                 assert res.status == 200 and not re.search(
                     rb"/wp-admin/|_wpnonce=|clear-breeze-cache", body, re.I
                 )
-    assert len(links) == 3403 and sum(links.values()) == 6435
     todo = list(enumerate(links, 1))
-    assert sum(n for url, n in links.items() if "#" in url) == 123
     with ThreadPoolExecutor(3) as pool:
         assert sum(
             pool.map(
@@ -96,7 +106,9 @@ def main():
         sum(links.values()),
         "links,",
         len(links),
-        "unique targets, 123 fragments, editor and prior copies OK",
+        "unique targets,",
+        sum(n for url, n in links.items() if "#" in url),
+        "fragments, editor and prior copies OK",
     )
 
 

@@ -14,6 +14,7 @@ from time import monotonic
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/transfer"))
+from additions import capture, options
 from target import Target
 
 
@@ -50,7 +51,10 @@ def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("--combined", action="store_true")
     cli.add_argument("--port", type=int, choices=[4280, 4281], default=4281)
+    options(cli)
     args = cli.parse_args()
+    if args.increment and not args.combined:
+        cli.error("--increment requires --combined")
     if args.port == 4281:
         Target("disposable")
         assert (
@@ -67,6 +71,9 @@ def main():
         with gzip.open(ROOT / ".local/dev/archive/delta/posts.jsonl.gz") as fp:
             rows.extend((p["id"], p["path"]) for p in map(json.loads, fp))
         assert len(rows) == len(set(rows)) == 10389
+    if args.increment:
+        rows.extend((p["id"], p["path"]) for p in capture(args.increment)[1])
+    assert len(rows) == len({k for k, _ in rows}) == len({v for _, v in rows})
     start = monotonic()
     slots = 4 if args.port == 4281 else 3
     with ThreadPoolExecutor(slots) as pool:

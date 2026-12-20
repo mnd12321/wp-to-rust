@@ -6,6 +6,7 @@ import sys
 from datetime import datetime, timezone
 from xml.etree import ElementTree as ET
 
+from additions import feed_folder, merge_maps
 from compare_stories import baseline, differences
 from parity import FACT_KEYS, valid
 from search import ORIGIN
@@ -17,7 +18,7 @@ sys.path.insert(0, str(BASE / "tests/dev"))
 from increment import load
 from publication import combined_maps, posts, read_lines, require
 from publisher import identity
-from snapshot_diff import STAMP, date, local
+from snapshot_diff import local
 
 INDEX = "/sitemap_index.xml"
 NEWS = "/news-sitemap.xml"
@@ -35,13 +36,12 @@ def successful(row, status=200):
     return row["text"]
 
 
-def listings(sql, get, articles, folder, stamp):
+def listings(sql, get, articles, pair, stamp):
     from verify_feeds import compare_feed
 
     paths = {"/feed/": "feed", "/feed/atom/": "atom", "/feed/csfeed/": "csfeed"}
     if stamp is not None:
-        date(stamp, STAMP)
-        require(stamp >= folder.name, "Stale feed capture")
+        saved_folder = feed_folder(pair, stamp)
         paths.update({"/feed/mdfeed/": "mdfeed", "/category/car/feed/": "car"})
     data = page_set(get, list(paths))
     (home,) = get([dict(path="/")])
@@ -60,7 +60,7 @@ def listings(sql, get, articles, folder, stamp):
             )
             require(first == ORIGIN + latest, "Feed missing newest item")
         if stamp is not None:
-            saved = ET.parse(local(folder / ("feeds-" + stamp) / (name + ".xml"))).getroot()
+            saved = ET.parse(local(saved_folder / (name + ".xml"))).getroot()
             compare_feed(name, saved, body, row["headers"])
     print("Homepage and", len(data), "feeds including HEAD and 304 OK", flush=True)
 
@@ -99,11 +99,10 @@ def discovery(get, packets):
     from verify_sitemaps import compare_news, verify_maps
 
     source = {p["id"]: p["doc"]["title"] for p in posts()}
-    rows = combined_maps() + packets
+    rows = merge_maps(combined_maps(), packets)
     for p in packets:
         require(p["id"] not in source, "Repeated increment")
         source[p["id"]] = p["doc"]["title"]
-    rows.sort(key=lambda p: (datetime.fromisoformat(p["modified"]), p["id"]), reverse=True)
     paths = [
         INDEX,
         NEWS,
@@ -186,4 +185,4 @@ def check_pages(sql, get, packets, media, folder, proof, validate, feeds=None):
         flush=True,
     )
     discovery(get, packets)
-    listings(sql, get, packets, folder, feeds)
+    listings(sql, get, packets, (folder.name, proof), feeds)

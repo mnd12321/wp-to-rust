@@ -12,6 +12,7 @@ from xml.etree import ElementTree as ET
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(BASE / "tools/transfer"), str(BASE / "tests/dev")]
+from additions import capture, merge_maps, options
 from media_http import get
 from publication import combined_maps
 from sitemaps import ARCHIVE, ORIGIN, SAVED
@@ -49,9 +50,12 @@ def check(path, port):
     return ET.fromstring(body), parsedate_to_datetime(headers["date"])
 
 
-def main(port):
+def main(port, pair=None):
     assert __debug__
-    names, totals = verify_tree(combined_maps(), lambda path: check(path, port), frozen=True)
+    rows = combined_maps()
+    if pair:
+        rows = merge_maps(rows, capture(pair)[1])
+    names, totals = verify_tree(rows, lambda path: check(path, port), frozen=not pair)
     verify_extras(port, names, totals)
 
 
@@ -135,7 +139,7 @@ def verify_extras(port, names, totals):
     for name in [
         "post-sitemap0",
         "post-sitemap01",
-        "post-sitemap53",
+        f"post-sitemap{1 + sum(n.startswith('/post-sitemap') for n in names)}",
         "news-sitemap1",
         "news-sitemap2",
         "news-sitemap01",
@@ -154,4 +158,6 @@ if __name__ == "__main__":
         raise SystemExit("Run without -O")
     cli = argparse.ArgumentParser()
     cli.add_argument("port", type=int, choices=[4280, 4281])
-    main(cli.parse_args().port)
+    options(cli)
+    args = cli.parse_args()
+    main(args.port, args.increment)

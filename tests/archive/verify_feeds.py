@@ -12,7 +12,9 @@ from xml.etree import ElementTree as XML
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE / "tests/dev"))
+from additions import capture, feed_folder, options
 from media_http import get as request
+from snapshot_diff import local
 
 
 def extract(doc, kind):
@@ -137,12 +139,21 @@ def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("--combined", action="store_true")
     cli.add_argument("--port", type=int, choices=[4280, 4281], default=4281)
+    options(cli)
+    cli.add_argument("--feeds", help="UTC capture of the five feed files for --increment")
     args = cli.parse_args()
+    folder = feed_folder(args.increment, args.feeds)
+    if folder:
+        if not args.combined:
+            cli.error("--increment requires --combined")
+        capture(args.increment)
 
     def get(path, **opts):
         return request(path, port=args.port, **opts)
 
     def reference_file(name):
+        if folder:
+            return local(folder / (name + ".xml"))
         if args.combined:
             return (
                 BASE
@@ -160,14 +171,17 @@ def main():
     ]:
         compare_feed(name, XML.parse(reference_file(name)).getroot(), *get(path), full=args.combined)
     for path in ("/category/car/feed/", "/category/economy/feed/", "/category/car/feed/atom/"):
-        result = XML.fromstring(get(path)[0])
+        body, headers = get(path)
+        result = XML.fromstring(body)
         posts = extract(result, "atom" if "atom" in path else "feed")
         assert len(posts) == 50
         if args.combined and path == "/category/car/feed/":
-            assert posts == extract(
-                XML.parse(BASE / ".local/dev/archive/public/rss--category-car-feed-.xml").getroot(),
-                "feed",
+            reference = (
+                reference_file("car")
+                if folder
+                else BASE / ".local/dev/archive/public/rss--category-car-feed-.xml"
             )
+            compare_feed("car", XML.parse(reference).getroot(), body, headers)
     print("Category feed counts OK")
 
 

@@ -1,12 +1,14 @@
 """Add verified insert-only stories to a frozen comparison without replacing its evidence."""
 
 import sys
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
 from increment import inspect, load
 from parity import FACT_KEYS, Evidence
 from publication import ARCHIVE, require
+from snapshot_diff import STAMP, date
 from story_facts import stamp
 
 
@@ -72,6 +74,27 @@ def supplement(pair, truth, mode, save):
     folder, packets, media, heads, _ = capture(pair)
     extend(truth, packets, heads, media)
     return packets, Evidence(mode, folder) if save else None
+
+
+def merge_maps(rows, packets):
+    """Keep the evidence immutable. Rank Math orders this archive by source modification."""
+    result = rows + packets
+    require(
+        len(result) == len({p["id"] for p in result}) == len({p["path"] for p in result}),
+        "Duplicate article or path",
+    )
+    return sorted(result, key=lambda p: (datetime.fromisoformat(p["modified"]), p["id"]), reverse=True)
+
+
+def feed_folder(pair, stamp):
+    if pair is None and stamp is None:
+        return None
+    require(pair and stamp, "Supply both --increment CAPTURE PROOF and --feeds STAMP")
+    name, proof = pair
+    for value in (name, proof, stamp):
+        date(value, STAMP)
+    require(name <= stamp and name <= proof, "Stale XML capture")
+    return ARCHIVE / "increments" / name / ("feeds-" + stamp)
 
 
 def options(cli):

@@ -12,6 +12,7 @@ from xml.etree import ElementTree as XML
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(BASE / "tools/transfer"), str(BASE / "tests/dev")]
+from additions import capture, merge_maps, options
 from media_http import get
 from publication import combined_maps, posts
 from sitemaps import ARCHIVE, ORIGIN, SAVED, sample, snapshot
@@ -74,7 +75,7 @@ def compare_news(rows, source, nodes, at):
         assert news.findtext("{*}publication/{*}language") == "ko"
 
 
-def current_news(rows, port):
+def current_news(rows, port, extra=None):
     source = {article["id"]: article["doc"]["title"] for article in posts()}
 
     file = ARCHIVE / "public/feed-news-sitemap.xml.xml"
@@ -82,6 +83,9 @@ def current_news(rows, port):
     # The capture date is preserved separately from the clock used by the running server.
     at = datetime.fromtimestamp(file.stat().st_mtime, timezone.utc)
     compare_news(rows, source, evidence, at)
+    if extra:
+        rows = merge_maps(rows, extra)
+        source.update({p["id"]: p["doc"]["title"] for p in extra})
     index = fetch("/sitemap_index.xml", port)
     names = [
         i.findtext("{*}loc").removeprefix(ORIGIN)
@@ -163,7 +167,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=["sample", "archive", "combined"])
     parser.add_argument("port", type=int, choices=[4280, 4281])
+    options(parser)
     args = parser.parse_args()
+    if args.increment and args.mode != "combined":
+        parser.error("--increment requires combined")
+    extra = capture(args.increment)[1] if args.increment else []
     port = args.port
     full = args.mode != "sample"
     assert args.mode != "archive" or port == 4281
@@ -174,9 +182,14 @@ def main():
     def photo(path):
         assert not get(path, method="HEAD", port=port)[0]
 
-    verify_maps(rows, lambda path: fetch(path, port), verify_photo=None if full else photo, measure=True)
+    verify_maps(
+        merge_maps(rows, extra) if extra else rows,
+        lambda path: fetch(path, port),
+        verify_photo=None if full else photo,
+        measure=True,
+    )
     if args.mode == "combined":
-        current_news(rows, port)
+        current_news(rows, port, extra)
     elif full:
         audit_news()
 

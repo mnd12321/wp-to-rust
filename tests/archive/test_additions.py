@@ -1,7 +1,7 @@
 import unittest
 from copy import deepcopy
 
-from additions import extend
+from additions import extend, feed_folder, merge_maps
 from target import TransferError
 
 TRUTH = dict(
@@ -16,6 +16,34 @@ PHOTOS = [dict(id=10, path="/new.jpg", width=640, height=480)]
 
 
 class NewStories(unittest.TestCase):
+    def test_keeps_original_evidence_and_orders_by_source_time(self):
+        def record(k, day):
+            return dict(id=k, path=f"/a/{k}/", modified=f"2026-08-{day:02d}T12:30:00Z")
+
+        original = [record(1, 12), record(2, 10)]
+        more = [record(3, 11), record(4, 12)]
+        self.assertEqual([p["id"] for p in merge_maps(original, more)], [4, 1, 3, 2])
+        self.assertEqual([p["id"] for p in original], [1, 2])
+        for bad in ([original[0]], [dict(more[0], path=original[1]["path"])], more * 2):
+            with self.assertRaises(TransferError):
+                merge_maps(original, bad)
+
+    def test_requires_paired_feed_and_increment(self):
+        capture = "20261215T010000Z"
+        proof = "20261215T020000Z"
+        self.assertIsNone(feed_folder(None, None))
+        self.assertEqual(feed_folder([capture, proof], proof).name, "feeds-" + proof)
+        for pair, stamp in [
+            (None, proof),
+            ([capture, proof], None),
+            ([capture, proof], "../x"),
+            (["../x", proof], proof),
+            ([proof, capture], proof),
+            ([proof, proof], capture),
+        ]:
+            with self.assertRaises(TransferError):
+                feed_folder(pair, stamp)
+
     def test_verified_reuse_and_new_attachments(self):
         truth = deepcopy(TRUTH)
         reused = dict(id=9, path="/old.png", width=100, height=50)
