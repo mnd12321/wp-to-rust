@@ -8,6 +8,7 @@
 
 ## 공개 HTTP 예행연습
 
+- [격리 HTTPS](https.md)로 복원된 읽기 전용 DB 앞에 임시 프록시를 둔다. 전체 하위 XML, 원본·gzip·304 및 대표 사진 표본을 HTTP/1.1과 HTTP/2에서 비교한다.
 - `python3 tests/archive/verify_origin.py`는 새 서버의 `--reader-proof` 프로세스 안에서 GET·HEAD 요청을 재생한다. 수신 포트를 열지 않고, 스크립트도 실행하지 않는다. 개발용 서버와 프로세스 캐시를 공유하지 않는다.
 - 일반·AMP·저자·분류·태그·날짜·안내의 검색 규칙, www·이전 번호의 301, 404·410, XML·피드·이미지 조건부 요청, 광고와 워커 응답을 확인한다. 사이트맵 인덱스에 있던 `noindex`가 기사나 이미지로 번지면 실패한다.
 - `python3 tests/archive/verify_origin_xml.py`로 저장된 인덱스의 모든 자식 문서, 스타일, 위치 파일과 피드를 두 환경에서 대조한다. 공개 HTTP에서 GET, HEAD, 304와 잘못된 분할 번호를 확인한다.

@@ -1,0 +1,24 @@
+{
+	admin off
+	skip_install_trust
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+		strict_sni_host on
+	}
+}
+
+https://econmingle.com:18443, https://www.econmingle.com:18443 {
+	bind 127.0.0.1
+	tls internal
+	# Keep identity, HEAD and 304 in the same cache negotiation as gzip.
+	# A new application Vary field must preserve its other dimensions.
+	header ?Vary Accept-Encoding
+	encode gzip
+	reverse_proxy 127.0.0.1:18081 {
+		header_up Host {host}
+		transport http {
+			compression off
+		}
+	}
+}
