@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
 from increment import inspect, load
 from parity import FACT_KEYS, Evidence
-from publication import ARCHIVE, require
+from publication import ARCHIVE, read_lines, require
 from snapshot_diff import STAMP, date
 from story_facts import stamp
 
@@ -68,10 +68,42 @@ def capture(pair):
     return folder, posts, media, heads, records
 
 
+def reader_packets(packets, snapshots):
+    """DB import packets omit pixel measurements. Bind the offline evidence back by ID."""
+    originals = {}
+    for row in snapshots:
+        require(row["id"] not in originals, "Repeated article in image evidence")
+        originals[row["id"]] = row
+    ids = {p["id"] for p in packets}
+    require(len(packets) == len(ids) and ids == originals.keys(), "Mismatched image evidence")
+    result = []
+    for post in packets:
+        source = originals[post["id"]]
+        require(all(post[k] == source.get(k) for k in ("path", "hash", "doc")), "Image source changed")
+        sizes = source.get("dimensions")
+        paths = {b.get("variant") for b in post["doc"]["blocks"] if b["kind"] == "image"}
+        require(
+            isinstance(sizes, dict)
+            and sizes.keys() == paths
+            and all(
+                isinstance(key, str)
+                and key.startswith("/")
+                and isinstance(pair, list)
+                and len(pair) == 2
+                and all(type(value) is int and value > 0 for value in pair)
+                for key, pair in sizes.items()
+            ),
+            "Incomplete image dimensions",
+        )
+        result.append({**post, "dimensions": sizes})
+    return result
+
+
 def supplement(pair, truth, mode, save):
     if not pair:
         return [], Evidence(mode) if save else None
     folder, packets, media, heads, _ = capture(pair)
+    packets = reader_packets(packets, read_lines(folder.parent / "posts.jsonl.gz"))
     extend(truth, packets, heads, media)
     return packets, Evidence(mode, folder) if save else None
 

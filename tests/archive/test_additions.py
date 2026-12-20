@@ -1,7 +1,7 @@
 import unittest
 from copy import deepcopy
 
-from additions import extend, feed_folder, merge_maps
+from additions import extend, feed_folder, merge_maps, reader_packets
 from target import TransferError
 
 TRUTH = dict(
@@ -43,6 +43,31 @@ class NewStories(unittest.TestCase):
         ]:
             with self.assertRaises(TransferError):
                 feed_folder(pair, stamp)
+
+    def test_verified_dimensions_are_bound_to_the_input_not_to_the_reader(self):
+        p = dict(
+            id=12, hash="hash", path="/a/1/", doc={"blocks": [dict(kind="image", variant="/a.jpg")]}
+        )
+        raw = dict(p, dimensions={"/a.jpg": [640, 480]})
+        self.assertEqual(reader_packets([p], [raw]), [raw])
+        self.assertNotIn("dimensions", p)
+        for audit in [
+            [],
+            [raw, raw],
+            [dict(raw, id=13)],
+            [dict(raw, path="/b/2/")],
+            [dict(raw, hash="new")],
+            [dict(raw, doc={"blocks": []})],
+            [dict(raw, dimensions={})],
+            [dict(raw, dimensions={"/other.jpg": [640, 480]})],
+            [dict(raw, dimensions={"/a.jpg": [True, 480]})],
+            [dict(raw, dimensions={"/a.jpg": [640, 0]})],
+            [dict(raw, dimensions={"/a.jpg": [640]})],
+        ]:
+            with self.assertRaises(TransferError):
+                reader_packets([p], audit)
+        with self.assertRaises(TransferError):
+            reader_packets([p, p], [raw])
 
     def test_verified_reuse_and_new_attachments(self):
         truth = deepcopy(TRUTH)
