@@ -17,13 +17,39 @@ pub async fn preview(
         json!({"path":doc.path(),"title":title(&doc),"description":description(&doc)}),
     ))
 }
-pub fn title(doc: &Document) -> &str {
-    if doc.seo_title.trim().is_empty() {
-        &doc.title
+// Preserve non-breaking spaces explicitly entered by an editor or read from
+// WordPress, while trimming ordinary layout whitespace. Whitespace alone is empty.
+fn explicit(value: &str) -> &str {
+    if value.trim().is_empty() {
+        ""
     } else {
-        doc.seo_title.trim()
+        value.trim_matches(|c: char| c.is_whitespace() && c != '\u{a0}')
     }
 }
+pub fn title(doc: &Document) -> &str {
+    match explicit(&doc.seo_title) {
+        "" => &doc.title,
+        title => title,
+    }
+}
+#[test]
+fn preserve_publisher_nonbreaking_space_in_explicit_search_titles() {
+    let mut doc = Document {
+        title: "기사 제목".to_owned(),
+        ..Document::default()
+    };
+    for (text, expected) in [
+        ("  ", "기사 제목"),
+        ("\u{a0} ", "기사 제목"),
+        ("  검색 제목 ", "검색 제목"),
+        ("검색 제목\u{a0}", "검색 제목\u{a0}"),
+        (" 검색 제목\u{a0} ", "검색 제목\u{a0}"),
+    ] {
+        doc.seo_title = text.to_owned();
+        assert_eq!(title(&doc), expected);
+    }
+}
+
 // The first keyword is editorial text, never a search expression. Only a
 // visible paragraph can supply an automatic description, not a link target.
 pub(crate) fn preferred_paragraph(
@@ -74,20 +100,17 @@ pub(crate) fn preferred_paragraph(
 }
 
 fn inline_text(value: &str) -> String {
-    value
-        .trim()
-        .split_ascii_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    value.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn description(doc: &Document) -> String {
-    let seo = doc.seo_description.trim();
+    let seo = explicit(&doc.seo_description);
     if !seo.is_empty() && !seo.contains("%excerpt%") {
         return inline_text(seo);
     }
-    if !doc.excerpt.trim().is_empty() {
-        return inline_text(&doc.excerpt);
+    let excerpt = explicit(&doc.excerpt);
+    if !excerpt.is_empty() {
+        return inline_text(excerpt);
     }
     let first = preferred_paragraph(&doc.blocks, &doc.focus)
         .map(|(_, text)| text)

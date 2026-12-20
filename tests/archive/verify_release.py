@@ -15,9 +15,10 @@ from time import monotonic
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
 
+from additions import options, supplement
 from channels import extract
 from compare_reference import expected_search
-from parity import Evidence
+from line_breaks import cases as break_cases
 from search import reading_time
 from verify_public import BASE, Target, article_links, inspect, posts, snapshot
 
@@ -95,28 +96,38 @@ def main():
     cli.add_argument(
         "--evidence", action="store_true", help="Write only the local cross-profile digests"
     )
+    options(cli)
     args = cli.parse_args()
-    evidence = Evidence("release") if args.evidence else None
+    assert not args.increment or args.evidence
     target = Target("vultr")
     settings = extract()
     assert json.loads(target.sql("SELECT profile FROM channel_config WHERE singleton")) == settings
     truth = snapshot()
     truth["reference"], truth["heads"] = expected_search("vultr")
     assert not args.evidence or len(truth["heads"]) == 10389
+    truth["breaks"] = break_cases(truth["heads"])
     sys.path.insert(0, str(BASE / "tests/dev"))
     from publisher import identity
 
     truth["publisher"] = identity()[0]
     frozen = {}
-    for p in posts():
+
+    def remember(p):
+        assert p["id"] not in frozen
         p["links"] = article_links(p)
         # Capture the full-text estimate before compacting 10k articles to image blocks.
         p["readingTime"] = reading_time(p["doc"])
         p.pop("source", None)
         p["doc"]["blocks"] = [b for b in p["doc"]["blocks"] if b["kind"] == "image"]
         frozen[p["id"]] = p
+
+    for p in posts():
+        remember(p)
     assert len(frozen) == 10389
     assert sum(len(p["links"]) for p in frozen.values()) == 6435
+    extra, evidence = supplement(args.increment, truth, "release", args.evidence)
+    for p in extra:
+        remember(p)
     cmd = target.command(
         [
             "bash",
@@ -183,7 +194,7 @@ def main():
         finally:
             if child.poll() is None:
                 child.kill()
-    assert not frozen and count == 10389
+    assert not frozen and count == 10389 + len(extra)
     if evidence:
         evidence.finish(count)
     print(

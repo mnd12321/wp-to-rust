@@ -28,7 +28,8 @@ def run():
     first["source"][0] = "<p>" + desc + "</p>"
     first["doc"]["blocks"][0]["sourceKey"] = digest(str(first["id"]) + "/0/" + first["source"][0])
     first["hash"] = digest("".join(first["source"]))
-    third["doc"]["seoDescription"] = "편집자가 직접 입력한 설명"
+    third["doc"]["seoDescription"] = "편집자가 직접\u00a0\n입력한 설명\u00a0"
+    third["doc"]["seoTitle"] = "기사와 공유용 검색 제목\u00a0"
     assert apply(target, "articles.sql", [first, second, third]) == 3
     ident = first["id"]
     api = f"/api/articles/{ident}"
@@ -113,6 +114,19 @@ def run():
     assert check("GET", api + "/versions/1") == history
     assert sql(stamp) == original and public_dates() == dates
     assert check("GET", second["path"]).decode() == pending
+    for variant in ("", "?amp=1"):
+        body = check("GET", third["path"] + variant).decode()
+        explicit = third["doc"]["seoTitle"]
+        assert f"<title>{explicit}</title>" in body
+        assert f'property="og:title" content="{explicit}"' in body
+        assert f'name="twitter:title" content="{explicit}"' in body
+        snippet = third["doc"]["seoDescription"].replace("\n", " ")
+        for attr in ('name="description"', 'property="og:description"', 'name="twitter:description"'):
+            assert f'{attr} content="{snippet}"' in body
+        graph = json.loads(
+            re.search(r'<script type="application/ld\+json">(.*?)</script>', body, re.S)[1]
+        )
+        assert graph["description"] == snippet
     post = check("GET", api)
     assert post["doc"]["seoDescription"] == desc and post["doc"]["seoTitle"] == title
 

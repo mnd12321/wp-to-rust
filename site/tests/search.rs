@@ -146,6 +146,16 @@ fn preserve_editor_keywords_and_independent_article_tags() {
 }
 
 #[test]
+fn manual_description_keeps_explicit_nonbreaking_spaces_across_lines() {
+    let mut d = example().doc;
+    d.seo_description = "  수동 설명\u{a0}\n둘째 줄\u{a0} ".into();
+    assert_eq!(description(&d), "수동 설명\u{a0} 둘째 줄\u{a0}");
+    d.seo_description = "\u{a0}".into();
+    d.excerpt = " \u{a0}직접 지정한 발췌문 ".into();
+    assert_eq!(description(&d), "\u{a0}직접 지정한 발췌문");
+}
+
+#[test]
 fn a_line_break_must_not_join_words_or_numbers_in_search_descriptions() {
     let mut d = example().doc;
     for br in ["<br>", "<br/><br/>", "<BR />", "<br class='break'>"] {

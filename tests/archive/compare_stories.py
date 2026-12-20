@@ -1,5 +1,6 @@
 """Match archived JSON-LD field digests to four verified Rust profiles, without networking."""
 
+import argparse
 import json
 import re
 import sys
@@ -7,10 +8,12 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from additions import capture, options
 from parity import FACT_KEYS, compare
-from story_facts import address, stamp
+from story_facts import address, stamp, words
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
+from line_breaks import cases as break_cases
 from search_reference import ARCHIVE, inventory, posts
 
 
@@ -64,15 +67,30 @@ def verify_exceptions(discrepancy, reviews):
 
 
 def main():
-    rows = compare()
+    parser = argparse.ArgumentParser(description=__doc__)
+    options(parser)
+    pair = parser.parse_args().increment
     hosts = inventory()
-    if rows.keys() != hosts.keys():
-        raise ValueError("Mismatched inventories")
     file = ARCHIVE / "facts-old.jsonl"
     if not file.is_file() or file.is_symlink():
         raise ValueError("Missing baseline")
     with file.open("rb") as src:
         estimates = baseline(map(json.loads, src), hosts)
+    rows = compare()
+    if rows.keys() != hosts.keys():
+        raise ValueError("Mismatched inventories")
+    if pair:
+        folder, extra, _, heads, archived = capture(pair)
+        combined = compare(folder, len(rows) + len(extra))
+        if set(heads) & rows.keys() or combined.keys() != (heads.keys() | rows.keys()):
+            raise ValueError("Unexpected incremental inventory")
+        # A new story can alter related links. It cannot change a prior article's
+        # title, schema, share cards or feed discovery without editorial review.
+        if any(combined[i] != fields for i, fields in rows.items()):
+            raise ValueError("Earlier metadata changed during insert")
+        estimates.update(baseline(archived, heads))
+        rows = combined
+        print("Unchanged baseline and", len(extra), "additional stories in four reader profiles")
     discrepancy = differences(rows, estimates)
     print(
         "Stories",
@@ -98,11 +116,25 @@ def main():
         for row in map(json.loads, data):
             if row["review"]:
                 reviews.add(row["article"])
-    verify_exceptions(discrepancy, reviews)
-    print("Unclassified differences 0, editorial descriptions", len(reviews))
+    restorations = break_cases(hosts)
+    for i, (before, after) in restorations.items():
+        if (
+            i in reviews
+            or estimates[i]["story.description"] != stamp(words(before))
+            or rows[i]["description"] != stamp(after)
+            or rows[i]["story.description"] != stamp(words(after))
+        ):
+            raise ValueError(f"Inconsistent line-break evidence on article {i}")
+    verify_exceptions(discrepancy, reviews | restorations.keys())
+    print(
+        "Unclassified differences 0, editorial descriptions",
+        len(reviews),
+        "whole-paragraph line breaks",
+        len(restorations),
+    )
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 1:
-        raise SystemExit("No arguments accepted")
+    if not __debug__:
+        raise SystemExit("Run without -O")
     main()

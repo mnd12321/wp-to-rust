@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -11,16 +12,32 @@ from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from compare_reference import ARCHIVE, expected_search, projected
+from compare_stories import baseline
+from search import schema_headline
 from search_replay import LOCAL, ORIGIN, as_path
+from story_facts import stamp, words
 from verify_public import FORBIDDEN, RETIRED, Head, Target, fetch, posts
 
 
-def manifest():
+def manifest(port):
     table = {}
+    refs, heads = expected_search("vultr" if port == 4280 else "disposable")
+    graphs = {}
+    if port == 4280:
+        archive = ARCHIVE / "facts-old.jsonl"
+        assert archive.is_file() and not archive.is_symlink()
+        with archive.open("rb") as src:
+            graphs = baseline(map(json.loads, src), heads)
+        assert len(graphs) == len(heads) == 10389
     for p in posts():
         decoded = unquote(p["path"], errors="strict")
         assert decoded not in table
-        table[decoded] = (p["path"], p["doc"]["title"].strip())
+        title = schema_headline(projected(p, refs)["doc"])
+        if graphs:
+            old = graphs[p["id"]]
+            assert old["story.headline"] == old["story.name"] == stamp(words(title))
+        table[decoded] = (p["path"], title)
     assert len(table) == 10389
     for source in ["page", "author"]:
         tree = ET.parse(LOCAL / "http" / (source + "-sitemap.xml"))
@@ -50,7 +67,7 @@ def replay(port, rows):
                     if title:
                         assert (
                             head.values[0]["@type"] == "NewsArticle"
-                            and head.values[0]["headline"] == title
+                            and head.values[0]["headline"] == head.values[0]["name"] == title
                         )
                     docs.append((tags["title"], tags.get("description"), tags.get("og:url")))
                 assert docs[0] == docs[1]
@@ -66,7 +83,7 @@ def main():
     parser.add_argument("port", type=int, choices=[4280, 4281])
     port = parser.parse_args().port
     Target("vultr" if port == 4280 else "disposable")
-    table = manifest()
+    table = manifest(port)
     for channel, expected in [("Search", (1000, 2, 3)), ("Discover", (155, 11, 0))]:
         rows = []
         with (LOCAL / "gsc" / f"{channel}-pages.csv").open(encoding="utf-8-sig") as src:

@@ -8,7 +8,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape
 from http.client import HTTPConnection
-from itertools import islice
+from itertools import chain, islice
 from pathlib import Path
 from threading import local
 from time import monotonic
@@ -17,9 +17,11 @@ from xml.etree import ElementTree as XML
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE / "tools/transfer"))
+from additions import options, supplement
 from compare_reference import check_original, expected_search, projected
 from ingest import TYPES
-from parity import Evidence, core
+from line_breaks import cases as break_cases
+from parity import core
 from publication import ARCHIVE, combined_directory, media_rows, posts, read_lines
 from search import ORIGIN, PRIOR, ROOT, Head, samples, verify
 from target import Target
@@ -188,7 +190,7 @@ def inspect(post, amp, body, expected, *, release=False):
     assert "news.google.com/swg/" not in body
     featured = article["image"]
     tags = head.tags
-    check_original(post, tags, expected.get("heads", {}))
+    check_original(post, tags, expected.get("heads", {}), expected.get("breaks"))
     if doc.get("featured"):
         path, width, height = expected["photos"][doc["featured"]]
         assert (featured["url"], featured["width"], featured["height"]) == (ORIGIN + path, width, height)
@@ -252,8 +254,9 @@ def main():
     cli.add_argument(
         "--evidence", action="store_true", help="Write only the local cross-profile digests"
     )
+    options(cli)
     args = cli.parse_args()
-    evidence = Evidence("http") if args.evidence else None
+    assert not args.increment or (args.port == 4280 and args.evidence)
     assert not args.evidence or args.port == 4280
     assert not args.without_video or args.port == 4281
     Target("disposable" if args.port == 4281 else "vultr")
@@ -267,6 +270,8 @@ def main():
         from publisher import identity
 
         expected["publisher"] = identity()[0]
+    expected["breaks"] = break_cases(expected["heads"])
+    extra, evidence = supplement(args.increment, expected, "http", args.evidence)
     sessions = local()
     clients = []
 
@@ -296,7 +301,7 @@ def main():
 
     count = images = choices = 0
     start = monotonic()
-    todo = posts()
+    todo = chain(posts(), extra)
     try:
         with ThreadPoolExecutor(4 if args.port == 4281 else 3, initializer=setup) as pool:
             while batch := list(islice(todo, 100)):
@@ -320,7 +325,7 @@ def main():
     finally:
         for client in clients:
             client.close()
-    assert count == 10389
+    assert count == 10389 + len(extra)
     if evidence:
         evidence.finish(count)
     print(

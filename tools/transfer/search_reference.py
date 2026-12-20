@@ -20,6 +20,7 @@ from urllib.parse import unquote
 
 from catalog import MOUNT, CatalogError, encode_route
 from ingest import apply
+from line_breaks import cases as break_cases
 from publication import ARCHIVE, ORIGIN, digest, media_rows, posts, require
 from share_images import resolve_images, verify_images
 from target import Target, TransferError
@@ -195,7 +196,7 @@ def picture(h, photo, featured):
     }
 
 
-def projection(post, head, current, images):
+def projection(post, head, current, images, *, line_break=None):
     doc = post["doc"]
     h = {name: head.get(name) for name in FIELDS}
     identity(post, h)
@@ -215,6 +216,15 @@ def projection(post, head, current, images):
     review = False
     if post["searchReview"]:
         require(text != current["description"], "Retired description reappeared")
+    elif line_break is not None and text != current["description"]:
+        require(
+            line_break == (text, current["description"])
+            and not doc["seoDescription"]
+            and not doc["excerpt"],
+            "Inconsistent automatic line break",
+        )
+        # No manual value is written. Both complete renderings are tied to
+        # the same first paragraph, block digest and absence of editorial text.
     elif text != current["description"]:
         if material(doc.get("seoDescription", "")) or doc.get("excerpt", "").strip():
             # Never replace deliberately entered wording with the output of
@@ -277,12 +287,13 @@ class Rendered(Text):
             self.parts.append(text)
 
 
-def compare():
+def compare(rendered=None):
     previous = inventory()
+    breaks = break_cases(previous)
     images = media_rows()
     counts = Counter()
     rows = []
-    with gzip.open(ARCHIVE / "focused-heads.jsonl.gz") as stream:
+    with gzip.open(rendered or ARCHIVE / "focused-heads.jsonl.gz") as stream:
         for post in posts():
             ident = post["id"]
             html, amp = (json.loads(next(stream)) for _ in range(2))
@@ -298,10 +309,12 @@ def compare():
             current = {"title": "".join(output.parts), "description": output.description}
             require(current["description"] and current["title"], "Missing current metadata")
             try:
-                change = projection(post, h, current, images)
+                change = projection(post, h, current, images, line_break=breaks.get(ident))
             except (ValueError, KeyError, TypeError, TransferError) as exc:
                 raise TransferError(f"Cannot reconcile article {ident} ({type(exc).__name__})") from exc
             counts["compared"] += 1
+            if ident in breaks and current["description"] == breaks[ident][1]:
+                counts["lineBreaks"] += 1
             counts["missingAmpLink"] += int(not h.get("amphtml"))
             counts["title"] += int("seoTitle" in change["defaults"])
             counts["description"] += int("seoDescription" in change["defaults"])

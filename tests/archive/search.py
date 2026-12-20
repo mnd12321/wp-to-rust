@@ -111,6 +111,13 @@ def reading_time(doc):
     return f"{count // 200}분" if count >= 200 else "1분 미만"
 
 
+def schema_headline(doc):
+    title = doc["title"].strip()
+    if doc.get("seoTitle") == title + " - 이콘밍글":
+        title = doc["seoTitle"]
+    return re.sub(r"[\x00-\x08\x0b\x0e-\x1f\x7f]", "", title)
+
+
 def verify(post, row, amp, old, prior, *, parsed=None, videos=0, release=False):
     assert row["id"] == post["id"] and row["amp"] is amp
     doc = post["doc"]
@@ -134,12 +141,16 @@ def verify(post, row, amp, old, prior, *, parsed=None, videos=0, release=False):
         if release
         else "noindex,nofollow"
     )
-    title = doc["seoTitle"].strip() or doc["title"].strip()
+
+    def entered(value):
+        return re.sub(r"^[^\S\u00a0]+|[^\S\u00a0]+$", "", value) if value.strip() else ""
+
+    title = entered(doc["seoTitle"]) or doc["title"].strip()
     assert title == tags["title"] == tags["og:title"] == tags["twitter:title"]
     description = tags["description"]
     assert description and description == tags["og:description"] == tags["twitter:description"]
     assert not re.search(r"%[a-z_]+%|AI로 자동 요약", title + description, re.I)
-    explicit = doc["seoDescription"].strip() or doc["excerpt"].strip()
+    explicit = entered(doc["seoDescription"]) or entered(doc["excerpt"])
     if explicit:
         assert re.sub(r"[ \t\r\n\f\v]+", " ", explicit) == description
     if url in old:
@@ -156,12 +167,7 @@ def verify(post, row, amp, old, prior, *, parsed=None, videos=0, release=False):
     if binding:
         assert len(extras) == 1 and extras[0]["@id"] == url + "#schema-" + str(binding["clip"])
         assert extras[0]["isPartOf"]["@id"] == article["@id"]
-    headline = doc["title"].strip()
-    if doc.get("seoTitle") == headline + " - 이콘밍글":
-        headline = doc["seoTitle"]
-    assert (
-        article["name"] == article["headline"] == re.sub(r"[\x00-\x08\x0b\x0e-\x1f\x7f]", "", headline)
-    )
+    assert article["name"] == article["headline"] == schema_headline(doc)
     assert article["description"] == description
     surface = ORIGIN + post["social"]["path"] if post.get("social") else article["image"]["url"]
     assert surface == tags["og:image"] == tags["twitter:image"]

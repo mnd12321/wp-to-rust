@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
 from publication import ARCHIVE
-from search_reference import FIELDS, compact, inventory
+from search_reference import FIELDS, inventory
 from target import Target
 
 
@@ -54,7 +54,7 @@ def projected(post, records):
     return dict(post, doc=doc, searchReview=post["searchReview"] or row["review"], social=row["picture"])
 
 
-def check_original(post, tags, heads):
+def check_original(post, tags, heads, breaks=None):
     if not heads:
         return
     source = heads[post["id"]]
@@ -80,9 +80,11 @@ def check_original(post, tags, heads):
         assert previous == actual
     if source.get("amphtml") and tags.get("amphtml"):
         assert tags["amphtml"] == source["amphtml"]
+    pair = (breaks or {}).get(post["id"])
     if post["searchReview"]:
-        assert tags["description"] != source["description"]
-    elif tags["description"] != source["description"]:
-        # Only layout whitespace in manually stored text may differ.
-        assert post["doc"]["seoDescription"].strip() or post["doc"]["excerpt"].strip()
-        assert compact(source["description"]) == compact(tags["description"])
+        assert not pair and tags["description"] != source["description"]
+    elif pair:
+        assert not post["doc"]["seoDescription"] and not post["doc"]["excerpt"]
+        assert pair == (source["description"], tags["description"])
+    else:
+        assert source["description"] == tags["description"]

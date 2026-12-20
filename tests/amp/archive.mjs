@@ -1,14 +1,33 @@
 import validator from "amphtml-validator";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
-import { writeFile } from "node:fs/promises";
+import { lstat, readFile, realpath, writeFile } from "node:fs/promises";
 const path=(name)=>fileURLToPath(new URL("../../.local/dev/"+name,import.meta.url));
 const release=process.argv.includes("--release");
 const combined=process.argv.includes("--combined");
 const live=process.argv.includes("--private-http");
 const server=process.argv.includes("--server");
 if(server && (!release||!combined||live))throw Error("Expected a combined server release");
-const output="archive/amp"+(server?"-server":live?"-http":release?"-release":"")+(combined?"-combined":"")+".json";
+const cursor=process.argv.indexOf("--increment");
+let directory="archive", additional=new Set();
+if(cursor!==-1){
+  const [capture,proof]=process.argv.slice(cursor+1,cursor+3);
+  const utc=/^[0-9]{8}T[0-9]{6}Z$/;
+  if(!combined||!(live||server)||!utc.test(capture)||!utc.test(proof)||proof<capture||
+     process.argv.lastIndexOf("--increment")!==cursor)throw Error("Invalid proof directory");
+  const base="archive/increments/"+capture;
+  directory=base+"/"+proof;
+  if(await realpath(path(directory))!==path(directory))throw Error("Linked evidence directory");
+  const ledger=path(base+"/changes.json");
+  if(!(await lstat(ledger)).isFile())throw Error("Missing incremental list");
+  const threads=JSON.parse(await readFile(ledger,"utf8"));
+  if(!Array.isArray(threads)||!threads.length||threads.length>500)throw Error("Bad increment size");
+  for(const {article} of threads){
+    if(!Number.isSafeInteger(article)||article<=0||additional.has(article))throw Error("Bad incremental identity");
+    additional.add(article);
+  }
+}
+const output=directory+"/amp"+(server?"-server":live?"-http":release?"-release":"")+(combined?"-combined":"")+".json";
 const checker=await validator.getInstance(path("ampvalidator.js"));
 let passed=0,failed=0;
 const reasons=new Map(),unknown=new Set(),ids=new Set();
@@ -34,6 +53,9 @@ for await(const line of createInterface({input:process.stdin})){
   if(ids.size%2000===0)console.log("Validated",ids.size,"failed",failed);
 }
 const report={passed,failed,reasons:Object.fromEntries(reasons)};
+if([...additional].some(id=>!ids.has(id)))throw Error("Missing increment from AMP output");
+if((await lstat(path(output)).catch(e=>{if(e.code!=="ENOENT")throw e;}))?.isSymbolicLink())
+  throw Error("Linked AMP destination");
 await writeFile(path(output),JSON.stringify(report,null,2)+"\n",{mode:0o600});
 console.log("AMP results",JSON.stringify(report).slice(0,530));
-if(failed||passed!==(combined?10389:10388))process.exitCode=1;
+if(failed||passed!==(combined?10389:10388)+additional.size)process.exitCode=1;
