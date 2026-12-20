@@ -167,7 +167,7 @@ def stage(target, records, source, *, archive=None):
     return count
 
 
-def apply(target, template, payload):
+def bind_rows(template, payload):
     sql = Path(__file__).with_name(template).read_text()
     encoded = "\n".join(
         json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode("utf8").hex()
@@ -175,7 +175,13 @@ def apply(target, template, payload):
     )
     if not encoded:
         raise TransferError("Nothing to register")
-    return int(target.sql(sql.replace("__ROWS__", encoded)))
+    if sql.count("__ROWS__") != 1:
+        raise TransferError("Unexpected import template")
+    return sql.replace("__ROWS__", encoded)
+
+
+def apply(target, template, payload):
+    return int(target.sql(bind_rows(template, payload)))
 
 
 def commit(target, records):
@@ -184,7 +190,7 @@ def commit(target, records):
     return apply(target, "routes.sql", [asdict(r) for r in records])
 
 
-def load_media(target, assets):
+def media_payload(assets):
     data = []
     for row in assets:
         identity = row["id"]
@@ -208,4 +214,8 @@ def load_media(target, assets):
                 created=row["created"],
             )
         )
-    return apply(target, "assets.sql", data)
+    return data
+
+
+def load_media(target, assets):
+    return apply(target, "assets.sql", media_payload(assets))

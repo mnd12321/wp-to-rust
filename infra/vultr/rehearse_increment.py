@@ -11,8 +11,8 @@ from datetime import datetime
 from html import unescape
 
 import restore_check as db
+from bundle import apply_bundle
 from increment import inspect, load
-from ingest import apply, load_media
 from offline_reader import anonymous
 from press import history, protected
 from publication import ARCHIVE, require
@@ -144,11 +144,31 @@ def run(label, capture, proof):
         before, locked = state(sql)
         n = len(posts)
         epoch = int(sql("SELECT epoch FROM reader_freshness"))
+        # Repeatable dry runs must exercise all stages, including the final
+        # discussion check. Induce a failure in that last stage on this copy.
+        checkpoint = db.db_digest(sql, tables)
+        predicted = apply_bundle(target, posts, threads, images)
+        require(predicted[1:] == (n, 0), "Unexpected rollback trial counts")
+        initial(sql, posts)
+        require(db.db_digest(sql, tables) == checkpoint, "Dry run changed restored state")
+        broken = [dict(threads[0], total=1), *threads[1:]]
+        try:
+            apply_bundle(target, posts, broken, images, commit=True)
+        except TransferError:
+            pass
+        else:
+            raise TransferError("Invalid final stage was accepted")
+        require(db.db_digest(sql, tables) == checkpoint, "Late rejection leaked data or consumed an ID")
+        initial(sql, posts)
+        print(
+            "Full rollback and late thread rejection left the complete DB and sequences unchanged",
+            flush=True,
+        )
         stable = None
         for attempt in range(2):
-            inserted = load_media(target, images)
-            added = apply(target, "articles.sql", posts)
-            comments = apply(target, "comments.sql", threads)
+            inserted, added, comments = apply_bundle(target, posts, threads, images, commit=True)
+            if not attempt:
+                require((inserted, added, comments) == predicted, "Dry run and commit differ")
             require(
                 (attempt == 0 or inserted == 0)
                 and added == (n if attempt == 0 else 0)
