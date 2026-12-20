@@ -34,6 +34,25 @@ class Transactions(unittest.TestCase):
             transaction(*example(), commit=True), dry.removesuffix("ROLLBACK;\n") + "COMMIT;\n"
         )
 
+    def test_pinned_append_guard_is_inside_transaction(self):
+        trial = transaction(*example(), expect=(17, 1))
+        self.assertIn(
+            "LOCK TABLE articles,media,reader_freshness IN SHARE ROW EXCLUSIVE MODE NOWAIT", trial
+        )
+        self.assertLess(trial.index("BEGIN;"), trial.index("LOCK TABLE"))
+        self.assertLess(trial.index("LOCK TABLE"), trial.index("COPY raw"))
+        self.assertIn("IS DISTINCT FROM 17", trial)
+        self.assertEqual(
+            transaction(*example(), expect=(17, 1), commit=True),
+            trial.removesuffix("ROLLBACK;\n") + "COMMIT;\n",
+        )
+        for invalid in [(True, 1), (0, 0), (-1, 1), (1, True), (4, 2), ("1);", 0)]:
+            with self.assertRaises(TransferError):
+                transaction(*example(), expect=invalid)
+        for invalid in (None, 0, True, "42);", 200000000):
+            with self.assertRaises(TransferError):
+                transaction([{"id": invalid}], [dict(article=invalid)], example()[2], expect=(17, 1))
+
     def test_wrong_records_never_reach_sql(self):
         a, t, p = example()
         target = Mock()

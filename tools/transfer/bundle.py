@@ -35,13 +35,50 @@ def stage(name, rows):
     return body + "DROP TABLE " + ",".join("pg_temp." + t for t in DROP[name]) + ";\n"
 
 
-def transaction(articles, threads, assets, *, commit=False):
+def append_guard(articles, assets, expect):
+    if expect is None:
+        return ""
+    epoch, new_media = expect
+    if (
+        type(epoch) is not int
+        or not 0 < epoch < 2**63
+        or type(new_media) is not int
+        or not 0 <= new_media <= len(assets)
+    ):
+        raise TransferError("Invalid append checkpoint")
+
+    def ids(records):
+        keys = [x["id"] for x in records]
+        if (
+            not keys
+            or not all(type(k) is int and 0 < k < 200000000 for k in keys)
+            or len(set(keys)) != len(keys)
+        ):
+            raise TransferError("Invalid or repeated public ID")
+        return ",".join(map(str, keys))
+
+    # Hold the same advisory lock as the COPY stages. Fail immediately on a
+    # concurrent writer, without blocking ordinary reads during the import.
+    return f"""SET LOCAL lock_timeout='5s';
+SELECT pg_advisory_xact_lock(289222750);
+LOCK TABLE articles,media,reader_freshness IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+DO $$BEGIN
+ IF (SELECT epoch FROM reader_freshness) IS DISTINCT FROM {epoch}
+   OR EXISTS(SELECT FROM articles WHERE id IN ({ids(articles)}))
+   OR (SELECT count(*) FROM media WHERE id IN ({ids(assets)}))<>{len(assets) - new_media}
+ THEN RAISE EXCEPTION 'Append checkpoint changed'; END IF;
+END$$;
+"""
+
+
+def transaction(articles, threads, assets, *, commit=False, expect=None):
     if type(commit) is not bool or not (0 < len(articles) <= 500) or len(articles) != len(threads):
         raise TransferError("Unexpected incremental batch size")
     if {p["id"] for p in articles} != {r["article"] for r in threads}:
         raise TransferError("Incomplete discussion list")
     text = (
         "\\set ON_ERROR_STOP on\nBEGIN;\nSET LOCAL statement_timeout='90s';\n"
+        + append_guard(articles, assets, expect)
         + stage("assets.sql", media_payload(assets))
         + stage("articles.sql", articles)
         + stage("comments.sql", threads)
@@ -51,8 +88,8 @@ def transaction(articles, threads, assets, *, commit=False):
     return text + ("COMMIT;\n" if commit else "ROLLBACK;\n")
 
 
-def apply_bundle(target, articles, threads, assets, *, commit=False):
-    result = target.sql(transaction(articles, threads, assets, commit=commit)).split()
+def apply_bundle(target, articles, threads, assets, *, commit=False, expect=None):
+    result = target.sql(transaction(articles, threads, assets, commit=commit, expect=expect)).split()
     if len(result) != 3 or any(not v.isdecimal() for v in result):
         raise TransferError("Missing transfer counts. Check destination before any retry.")
     return tuple(map(int, result))

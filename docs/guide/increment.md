@@ -27,6 +27,20 @@ python3 infra/vultr/rehearse_increment.py "$dump" "$capture" "$proof" --feeds "$
 - 모든 기사 사이트맵을 실제 수정 시각·번호 순서대로 다시 구성해 주소·사진·공개 갱신일을 대조한다. 뉴스는 시험 시점의 48시간을 기준으로 한다. `--feeds`를 생략하면 저장한 피드와의 항목별 비교만 건너뛴다.
 - 복원 DB의 앱 로그인은 계속 비활성이다. 별도 DB에는 필요한 표만 복사하고, 읽기만 허용한 임시 계정으로 Rust가 GET·HEAD를 처리한다. 발행기·송출기·공개 포트를 열지 않는다. 임시 볼륨은 종료 시 정리한다.
 
+## 비공개 개발 DB에만 추가
+
+`meta`, `discussions`는 HTML·XML 확인 뒤 다시 수집한 공개 메타와 승인 댓글 지문의 UTC 시각이다. 이 시각까지의 확정본만 반영한다. 운영 서버와 통신하거나 이후 변경을 자동으로 따라가지 않는다.
+
+```bash
+args=(--target vultr --dump "$dump" --capture "$capture" --proof "$proof"
+      --feeds "$feeds" --meta "$meta" --discussions "$discussions")
+python3 infra/vultr/append_public.py "${args[@]}"
+```
+
+- 기본 실행은 항상 되돌린다. 기존 4개 화면의 전수 비교 기록, 동결된 공개 글과 댓글, 개발 DB와 복구 증빙, 이미지 본문, 활성 편집자·발행 예약·대기 송출 0건을 확인한다.
+- 비공개 개발판 입력 시에만 위 명령 끝에 `--commit`을 붙인다. 격리 복원을 다시 시험하고, 저장 직전에 발행 상태·기사 및 첨부 번호를 같은 트랜잭션에서 확인한다. 다른 쓰기가 진행 중이면 중단한다.
+- 저장 이후 통신이 끊기거나 대조에 실패하면 먼저 목적지 이력을 확인한다. 이미 반영된 자료는 다시 넣지 않는다. 다음 증분은 앞선 추가 글까지 기준 자료에 포함해 준비한다.
+
 ## 추가 후 전수 대조
 
 추가 전 `--evidence` 양쪽이 통과한 경우에만 기존 대조 자료와 비교할 수 있다. 다음은 추가한 글까지 등록된 비공개 목적지에서 수행한다. 기존 경로의 결과 파일은 그대로 둔다.
@@ -40,10 +54,15 @@ python3 tests/archive/verify_public.py 4280 --evidence "${scope[@]}" |
 python3 tests/archive/verify_release.py --evidence "${scope[@]}" |
   node tests/amp/archive.mjs --combined --release --server "${scope[@]}"
 python3 tests/archive/compare_stories.py "${scope[@]}"
+python3 tests/archive/verify_sitemaps.py combined 4280 "${scope[@]}"
+python3 tests/archive/verify_index.py 4280 "${scope[@]}"
+python3 tests/archive/verify_links.py 4280 "${scope[@]}"
+python3 tests/archive/verify_routes.py --combined --port 4280 "${scope[@]}"
+python3 tests/archive/verify_feeds.py --combined --port 4280 "${scope[@]}" --feeds "$feeds"
 ```
 
 두 형식의 검증 기록은 추가 글의 증빙 폴더에만 둔다. 신규 번호 누락, 기존 기사 메타·구조화 데이터의 변경은 별도 확인한다.
 
 ## 중단 기준
 
-누락·수정된 글이나 댓글, 미확인 필자·태그, 변환으로 본문이 바뀐 글, 주소·설명·사진·발행일 차이는 분리해 검토한다. 자동 승계 범위는 댓글 0건, 이미 대조한 이미지, 원문이 바뀌지 않은 신규 기사에 한한다. 이 시험은 개발 DB나 운영 서비스에 글을 등록하지 않는다.
+누락·수정된 글이나 댓글, 미확인 필자·태그, 변환으로 본문이 바뀐 글, 주소·설명·사진·발행일 차이는 분리해 검토한다. 자동 승계 범위는 댓글 0건, 이미 대조한 이미지, 원문이 바뀌지 않은 신규 기사에 한한다. 운영 전환에는 최종 동결 시점의 공개 자료와 편집 이력이 모두 필요하다.

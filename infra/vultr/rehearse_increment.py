@@ -164,9 +164,19 @@ def run(label, capture, proof, feeds=None):
             "Full rollback and late thread rejection left the complete DB and sequences unchanged",
             flush=True,
         )
+        try:
+            apply_bundle(target, posts, threads, images, expect=(epoch + 1, predicted[0]))
+        except TransferError:
+            pass
+        else:
+            raise TransferError("A stale publication checkpoint was accepted")
+        print("Conflicting publication checkpoint rejected", flush=True)
         stable = None
         for attempt in range(2):
-            inserted, added, comments = apply_bundle(target, posts, threads, images, commit=True)
+            guard = None if attempt else (epoch, predicted[0])
+            inserted, added, comments = apply_bundle(
+                target, posts, threads, images, commit=True, expect=guard
+            )
             if not attempt:
                 require((inserted, added, comments) == predicted, "Dry run and commit differ")
             require(

@@ -6,6 +6,7 @@ import re
 import sys
 from collections import Counter
 from hashlib import sha256
+from itertools import chain
 
 from publication import ARCHIVE, require
 from snapshot_diff import STAMP, date, rows, valid_id
@@ -86,7 +87,7 @@ def compare(before, after):
     return {k: v for k, v in changes.items() if v}
 
 
-def audit(stamp):
+def audit(stamp, *, additions=()):
     date(stamp, STAMP)
     threads = []
     entries = []
@@ -95,7 +96,8 @@ def audit(stamp):
         (entries if "id" in row else threads).append(row)
     current = ledger(threads, entries, digests=True)
     old = ledger(
-        rows(ARCHIVE / "confirmed-discussions.jsonl.gz"), rows(ARCHIVE / "confirmed-comments.jsonl.gz")
+        chain(rows(ARCHIVE / "confirmed-discussions.jsonl.gz"), additions),
+        rows(ARCHIVE / "confirmed-comments.jsonl.gz"),
     )
     return {"threads": len(threads), "comments": len(entries), "differences": compare(old, current)}
 

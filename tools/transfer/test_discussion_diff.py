@@ -91,6 +91,18 @@ class DiscussionDiff(unittest.TestCase):
             with patch("discussion_diff.ARCHIVE", root):
                 save(path, [post(), check])
                 self.assertEqual(audit(stamp), {"threads": 1, "comments": 1, "differences": {}})
+                save(path, [post(), post(8, 0), check])
+                self.assertEqual(audit(stamp, additions=[post(8, 0)])["differences"], {})
+                self.assertEqual(
+                    audit(stamp, additions=[post(9, 0)])["differences"],
+                    {"newThreads": 1, "absentThreads": 1},
+                )
+                self.assertEqual(
+                    audit(stamp, additions=[dict(post(8, 0), state="closed")])["differences"],
+                    {"openedOrClosed": 1},
+                )
+                with self.assertRaises(TransferError):
+                    audit(stamp, additions=[post(7, 0)])
                 save(path, [post(), dict(check, digest="0" * 64)])
                 self.assertEqual(audit(stamp)["differences"], {"changed": 1})
                 for item in [
