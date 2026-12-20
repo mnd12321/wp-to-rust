@@ -5,7 +5,7 @@
 | 작업 | 안내 |
 |---|---|
 | 실행·테스트·배포 | [개발 환경](docs/guide/development.md) |
-| 주소·썸네일·중복·보관 | [이미지 이관](docs/guide/images.md) |
+| 주소·썸네일·중복·보관 | [이미지 이관](docs/guide/images.md) · [사진 복구](docs/guide/library.md) |
 | 전체 기사·증분·복원 시험 | [일괄 이관과 복구](docs/guide/import.md) · [추가 글](docs/guide/increment.md) |
 | 원고·발행·편집·SEO | [기사 규칙](docs/guide/editorial.md) |
 | 이관 사진·배치·설명 확인 | [검색 문구·공유 사진](docs/guide/snippets.md) · [검수함](docs/guide/review.md) |
