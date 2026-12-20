@@ -1,6 +1,7 @@
 // Run exclusively under verify_analytics.py. Throwaway profiles, loopback
 // only, synthetic content or an in-memory public reader response. Never persist raw data.
 import assert from "node:assert/strict";
+import { lifetime } from "./tag_counts.mjs";
 import { chromium } from "playwright-core";
 import { networkInterfaces } from "node:os";
 import { existsSync } from "node:fs";
@@ -151,31 +152,31 @@ async function inspect(name,order,mode){
       },{article:name==="article",client:full.client,slot:full.slot});
       if(!tagsOK)numbers[6]++;
     }
+    const counts=()=>({
+      views:numbers[3],articles:numbers[4],
+      locations:full?loaded.location:numbers[3],authors:full?loaded.author:numbers[4],
+    });
+    let beforeShow=null;
     if(order==="restored"){
-      await page.evaluate(()=>{
-        window.dispatchEvent(new PageTransitionEvent("pagehide",{persisted:true}));
-        window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));
-      });
+      await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent("pagehide",{persisted:true})));
+      await delay(400);
+      beforeShow=counts();
+      await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true})));
       await delay(800);
     }
     await page.evaluate(()=>window.dispatchEvent(new Event("pagehide")));
     await delay(400);
     const attributed=!silent && order!=="pending";
-    if(full&&Object.entries(loaded).some(([k,n])=>{
-      if(k==="author")return n!==Number(attributed&&name==="article");
-      if(k==="location")return n!==Number(attributed);
-      return n!==1;
-    })){
-      numbers[6]++;
-    }
+    const returned=lifetime(name==="article",attributed,counts(),beforeShow);
+    if(returned<0||full&&["ads","taboola","push","js"].some(key=>loaded[key]!==1))numbers[6]++;
     if(interactions){
       console.log(mode,order,...events,numbers[3],numbers[4],numbers[6]);
       return events[0]>0&&events[1]===0&&events[2]===0&&events[3]===Number(mode==="mobile")&&events[4]===Number(mode==="mobile")&&events[5]===1&&events[6]===1&&numbers[3]===1&&numbers[4]===1&&numbers[6]===0;
     }
     if(condition){
       const stored=(await context.cookies(origin)).some(c=>/^_ga(_|$)/.test(c.name));
-      console.log(name,order,mode,...numbers,Number(stored));
-      return numbers[1]===1&&numbers[2]===0&&numbers[3]===Number(attributed)&&
+      console.log(name,order,mode,...numbers,Number(stored),Number(returned===1));
+      return numbers[1]===1&&numbers[2]===0&&numbers[3]===Number(attributed)+Number(returned===1)&&
         numbers[4]===Number(attributed&&name==="article")&&numbers[6]===0&&
         (!denied&&!silent||!stored)&&(!silent||numbers[5]===0)&&
         (order!=="granted"||stored);
@@ -201,6 +202,7 @@ try{
     for(const name of ["article","home"]){
       for(const order of conditions)tasks.push([name,order,"candidate"]);
       tasks.push([name,"no-gtm","single"]);
+      for(let i=0;i<input.additionalReturns;i++)tasks.push([name,"restored","candidate"]);
     }
   }
   for(let i=0;i<tasks.length;i+=2){

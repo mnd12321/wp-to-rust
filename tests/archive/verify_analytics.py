@@ -89,7 +89,14 @@ def main():
         action="store_true",
         help="Also simulate loader failures, consent and page restoration",
     )
+    p.add_argument(
+        "--additional-returns",
+        type=int,
+        default=0,
+        help="Repeat only the simulated return per page, 0 to 32",
+    )
     args = p.parse_args()
+    require(0 <= args.additional_returns <= 32 and (args.conditions or not args.additional_returns))
     require(not args.conditions or args.full_page)
     require(not args.full_page or (args.interactions and not args.compare))
     config = extract()
@@ -104,6 +111,7 @@ def main():
         "gtm": gtm,
         "compare": args.compare,
         "conditions": args.conditions,
+        "additionalReturns": args.additional_returns,
     }
     require(all(gtm in payload[name] and ga in payload[name] for name in ("home", "article")))
     require(payload["article"].count("'send_to':'" + ga + "',") == 1)
@@ -142,6 +150,8 @@ def main():
         )
     core = (BASE / "tests/browser/node_modules/playwright-core").resolve(strict=True)
     check = (BASE / "tests/browser/analytics.mjs").resolve(strict=True)
+    counts = (BASE / "tests/browser/tag_counts.mjs").resolve(strict=True)
+    require(counts.parent == BASE / "tests/browser" and counts.name == "tag_counts.mjs")
     require(
         core.parent == BASE / "tests/browser/node_modules" and check.parent == BASE / "tests/browser"
     )
@@ -179,12 +189,14 @@ def main():
             str(core) + ":/checks/node_modules/playwright-core:ro",
             "-v",
             str(check) + ":/checks/analytics.mjs:ro",
+            "-v",
+            str(counts) + ":/checks/tag_counts.mjs:ro",
             IMAGE,
             "analytics.mjs",
         ],
         input=json.dumps(payload).encode(),
         capture_output=True,
-        timeout=230 if args.conditions else 135,
+        timeout=230 + args.additional_returns * 10 if args.conditions else 135,
         check=False,
     )
     for row in run.stdout.decode().splitlines():
@@ -208,10 +220,13 @@ def main():
         )
     require(run.returncode == 0)
     if args.full_page:
-        require(len(run.stdout.decode().splitlines()) == (30 if args.conditions else 14))
+        require(
+            len(run.stdout.decode().splitlines())
+            == (30 + args.additional_returns * 2 if args.conditions else 14)
+        )
         if args.conditions:
             print(
-                "Interrupted and consent simulations checked. Final condition column records GA cookie presence only."
+                "Last two condition columns: GA cookie present, additional page view only after simulated return."
             )
         print(
             "Actual reader DOM, article author, GA destinations, AdSense and Taboola request URLs, slot and queue order OK"
