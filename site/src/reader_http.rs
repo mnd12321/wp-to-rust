@@ -234,12 +234,7 @@ pub(crate) async fn guard(req: Request, next: Next) -> Response {
 pub async fn router(pool: Pool) -> Result<Router> {
     let (config, projected_reader) = {
         let db = pool.get().await?;
-        // Pick the query for this pool once. Database grants and the
-        // isolated reader's startup policy enforce visibility independently.
-        let projected = db
-            .query_one("SELECT current_user='econ_reader'", &[])
-            .await?
-            .get(0);
+        let projected = pages::uses_reader_views(&db).await?;
         (Channels::load(&db).await?, projected)
     };
     // Distinct process state, including the cache. No desk routes, dev assets,

@@ -16,7 +16,7 @@
 | 이전 주소·301·404 확인 | [주소 관리](docs/guide/redirects.md) |
 | 응답 시간·오류·예약·메모리 캐시 | [운영 상태](docs/guide/operations.md) |
 | 갱신·IndexNow·재시도 | [발행 알림](docs/guide/delivery.md) · [Cloudflare 캐시](docs/guide/cache.md) |
-| 사이트맵·유입·안내 | [검색과 구독](docs/guide/discovery.md) · [공개 계정·검색 오류](docs/guide/reader.md) |
+| 사이트맵·유입·안내 | [검색과 구독](docs/guide/discovery.md) · [독자 계정·검색·추천 시험](docs/guide/reader.md) |
 | 글 조회·수정·MCP | [편집 도구](docs/guide/abilities.md) |
 | n8n·REST·자동 초안·늦은 사진 | [자동 초안](docs/guide/automation.md) |
 | 문의·스팸·모의 알림 | [문의함](docs/guide/inquiries.md) |

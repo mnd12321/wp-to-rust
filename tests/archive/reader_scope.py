@@ -37,7 +37,7 @@ INSERT INTO reader_comments(id,article_id,parent,content,status)
 
 VIEWS = frozenset(
     """articles versions published paths reader_redirects
-public_index reader_tags reader_authors reader_freshness channel_config
+public_index related_picks reader_tags reader_authors reader_freshness channel_config
 info_location info_pages publisher_identity wp_imports wp_search_reference
 wp_figure_blocks wp_videos public_videos feed_rules sitemap_entries
 sitemap_byline wp_sitemap_images public_assets media media_variants
@@ -45,6 +45,46 @@ wp_image_routes resolved_variants picture_sources video_files wp_static_response
 wp_offloaded wp_recovered media_objects discussion_settings visible_comments
 reader_comments attachment_discussions""".split()
 )
+
+
+def check_related(sql, read):
+    """Break ties by ID, verify before LIMIT, and never draw from a hidden edition."""
+    assert read("SELECT count(*) FROM related_picks") == "0"
+    sql("""INSERT INTO articles(id,live_path,published_at)
+        SELECT i,'/car/example-'||i||'/',
+            now()+CASE WHEN i=12 THEN interval '1 day' ELSE interval '-2 hours' END
+        FROM generate_series(5,14) i;
+        INSERT INTO versions(article_id,rev,doc,action)
+        SELECT i,r,jsonb_build_object('title','Example','author','author','slug','example-'||i,
+            'category',CASE WHEN i IN (6,7,8) THEN 'car' ELSE 'economy' END,
+            'tags',jsonb_build_array(CASE WHEN i IN (5,6,12,13,14) AND r=1 THEN 'PUBLIC-ev' ELSE 'other' END),
+            'blocks','[]'::jsonb),'import'
+        FROM generate_series(5,14) i CROSS JOIN generate_series(1,2) r;
+        INSERT INTO paths SELECT live_path,id,true FROM articles WHERE id>=5;
+        UPDATE articles SET head=2, live=CASE WHEN id=13 THEN 2 ELSE 1 END WHERE id>=5;
+        UPDATE reader_index SET published_at=now()-interval '1 minute' WHERE id=12;
+        UPDATE reader_index SET live=1,tags=ARRAY['public-ev'] WHERE id=13;
+        UPDATE reader_index SET published_at=now()+interval '1 hour' WHERE id=14;""")
+    order = """SELECT array_agg(b.id ORDER BY b.score,p.published_at DESC,b.id DESC)
+       FROM related_picks b JOIN articles p ON p.id=b.id WHERE b.article_id=1"""
+    assert read(order) == "{6,5,8,7,11}"
+    assert (
+        read("""SELECT count(*) FROM related_picks
+       WHERE article_id=id OR article_id IN (2,3,4,12) OR id IN (2,3,4,12,13,14)""")
+        == "0"
+    )
+    assert (
+        read("""SELECT count(*) FROM (
+       SELECT article_id FROM related_picks GROUP BY article_id
+       HAVING count(*)>5 OR count(*)<>count(DISTINCT id)) duplicates""")
+        == "0"
+    )
+    sql("UPDATE articles SET live=NULL WHERE id=6")
+    assert read(order) == "{5,8,7,11,10}"
+    assert read("SELECT count(*) FROM related_picks WHERE article_id=6 OR id=6") == "0"
+    sql("UPDATE articles SET live=2 WHERE id=5")
+    assert read(order) == "{8,7,11,10,9}"
+    print("Current article, tags, sections, ties, withdrawal, future and stale recommendations OK")
 
 
 def check(env):
@@ -90,6 +130,7 @@ def check(env):
         "CREATE VIEW reader.unreviewed AS SELECT 1;GRANT SELECT ON reader.unreviewed TO econ_reader;",
         "GRANT CREATE ON SCHEMA reader TO econ_reader;",
         "ALTER VIEW reader.articles RESET (security_barrier);",
+        "ALTER VIEW reader.related_picks RESET (security_barrier);",
         "ALTER ROLE econ_projection LOGIN;",
         "ALTER FUNCTION reader.reader_search(text) SECURITY INVOKER;",
         "ALTER FUNCTION reader.reader_search(text) RESET search_path;",
@@ -203,6 +244,7 @@ def check(env):
        VALUES(repeat('e',64),'/wp-content/uploads/2024/02/public.png',repeat('a',64)||'-wp','image/png','keep')""")
     assert read("SELECT left(sha256,1),byte_count FROM wp_image_routes") == "a|23"
     assert read("SELECT count(*) FROM media_objects WHERE object_key=repeat('b',64)||'-wp'") == "0"
+    check_related(sql, read)
     print(
         "Reader-only views",
         len(names),

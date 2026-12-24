@@ -132,11 +132,25 @@ async fn tag_slugs(db: &Client, names: &[String]) -> Result<HashMap<String, Stri
         .collect())
 }
 
+// Inspect the connection once per router or archive. The database grants and
+// the reader's startup policy enforce visibility for either query.
+pub(crate) async fn uses_reader_views(db: &Client) -> Result<bool> {
+    Ok(db
+        .query_one("SELECT current_user='econ_reader'", &[])
+        .await?
+        .get(0))
+}
+
 // Limit each candidate set independently. Only public revisions contribute.
-async fn related_cards(db: &Client, id: i64) -> Result<Vec<render::Story>> {
+async fn related_cards(db: &Client, id: i64, projected_reader: bool) -> Result<Vec<render::Story>> {
     // Rank only the IDs and dates found by the tag index. With rare tags,
     // pushing the limit below this boundary can scan the entire date index.
-    let query=db.prepare_cached("
+    let sql = if projected_reader {
+        "SELECT p.* FROM reader.related_picks b
+        CROSS JOIN LATERAL (SELECT * FROM published WHERE id=b.id LIMIT 1) p
+        WHERE b.article_id=$1 ORDER BY b.score,p.published_at DESC,p.id DESC LIMIT 5"
+    } else {
+        "
    WITH anchor AS (SELECT tags,section FROM public_index WHERE id=$1), matched AS MATERIALIZED (
        SELECT i.id,i.published_at FROM public_index i,anchor a WHERE i.id<>$1 AND i.tags && a.tags
    ), picks AS (
@@ -147,7 +161,9 @@ async fn related_cards(db: &Client, id: i64) -> Result<Vec<render::Story>> {
        UNION ALL
        (SELECT id,published_at,3 FROM public_index WHERE id<>$1 ORDER BY published_at DESC,id DESC LIMIT 5)
    ), best AS (SELECT id,min(score) score FROM picks GROUP BY id)
-   SELECT p.* FROM best b CROSS JOIN LATERAL (SELECT * FROM published WHERE id=b.id LIMIT 1) p ORDER BY b.score,p.published_at DESC,p.id DESC LIMIT 5").await?;
+   SELECT p.* FROM best b CROSS JOIN LATERAL (SELECT * FROM published WHERE id=b.id LIMIT 1) p ORDER BY b.score,p.published_at DESC,p.id DESC LIMIT 5"
+    };
+    let query = db.prepare_cached(sql).await?;
     db.query(&query, &[&id])
         .await?
         .iter()
@@ -161,6 +177,7 @@ async fn story(
     comment_page: Option<i64>,
     amp: bool,
     channels: Option<&Channels>,
+    projected_reader: bool,
 ) -> Result<Response> {
     let s = render::unpack(&row)?;
     // Pipeline independent reads over this same connection. Only the prepared
@@ -174,7 +191,7 @@ async fn story(
             crate::figures::load(db, std::slice::from_ref(&s)),
             author_byline(db, &s.doc.author),
             tag_slugs(db, &s.doc.tags),
-            related_cards(db, s.id)
+            related_cards(db, s.id, projected_reader)
         )?;
     others.push(s);
     let photos = render::photos(db, &others).await?;
@@ -722,7 +739,7 @@ pub(crate) async fn read(
                     .unwrap_or_default();
                 return moved(&format!("{live}{trail}{suffix}"), &params);
             }
-            return story(&db, row, comment_page, amp, channels).await;
+            return story(&db, row, comment_page, amp, channels, s.projected_reader).await;
         }
         if comment_page.is_none()
             && let Some(live) = redirects::resolve(&db, &key).await?
@@ -793,7 +810,7 @@ pub async fn release_proof(pool: &deadpool_postgres::Pool) -> Result<serde_json:
             .into();
     }
     for (name, amp) in [("article", false), ("amp", true)] {
-        result[name] = as_html(story(&db, row.clone(), None, amp, Some(&config)).await?)
+        result[name] = as_html(story(&db, row.clone(), None, amp, Some(&config), false).await?)
             .await?
             .into();
     }
@@ -816,7 +833,7 @@ pub async fn release_proof(pool: &deadpool_postgres::Pool) -> Result<serde_json:
         let route:&str=posted.get("path");
         for amp in [false,true]{
             let key=if amp{format!("{route}?amp=1")}else{route.to_owned()};
-            result["videos"][key]=as_html(story(&db,posted.clone(),None,amp,Some(&config)).await?).await?.into();
+            result["videos"][key]=as_html(story(&db,posted.clone(),None,amp,Some(&config),false).await?).await?.into();
         }
     }
     Ok(result)
@@ -833,6 +850,7 @@ pub async fn archive_proof(pool: &deadpool_postgres::Pool, figures_only: bool) -
     db.batch_execute("SET default_transaction_read_only=on")
         .await?;
     let cfg = Channels::load(&db).await?;
+    let projected_reader = uses_reader_views(&db).await?;
     let ids = db
         .query(
             "SELECT id,live FROM articles WHERE live IS NOT NULL AND NOT in_trash AND published_at<=statement_timestamp()
@@ -851,8 +869,10 @@ pub async fn archive_proof(pool: &deadpool_postgres::Pool, figures_only: bool) -
             )
             .await?
             .ok_or_else(Fault::conflict)?;
-        let html = as_html(story(&db, row.clone(), None, false, Some(&cfg)).await?).await?;
-        let amp = as_html(story(&db, row, None, true, Some(&cfg)).await?).await?;
+        let html =
+            as_html(story(&db, row.clone(), None, false, Some(&cfg), projected_reader).await?)
+                .await?;
+        let amp = as_html(story(&db, row, None, true, Some(&cfg), projected_reader).await?).await?;
         let record = serde_json::json!({"id":id,"live":rev,"html":html,"amp":amp});
         serde_json::to_writer(&mut dest, &record)?;
         dest.write_all(b"\n")?;

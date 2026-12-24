@@ -75,6 +75,39 @@ CREATE VIEW reader.reader_redirects WITH (security_barrier=true) AS
 CREATE VIEW reader.public_index WITH (security_barrier=true) AS
  SELECT i.id,i.live,i.published_at,i.section,i.categories,i.byline,i.tags,i.searchable
  FROM public.reader_index i JOIN reader.articles a USING(id,live) WHERE i.published_at<=statement_timestamp();
+-- Keep tag overlap and section ordering inside the barrier where the indexes
+-- are usable. Check both timestamps and the exact published revision before
+-- each LIMIT. An unmatched origin falls back to the latest public stories.
+CREATE VIEW reader.related_picks WITH (security_barrier=true) AS
+ SELECT a.id AS article_id,b.id,b.score
+ FROM reader.articles a
+ LEFT JOIN public.reader_index origin ON (origin.id,origin.live)=(a.id,a.live)
+   AND origin.published_at<=statement_timestamp()
+ CROSS JOIN LATERAL (
+   WITH matches AS MATERIALIZED (
+    SELECT i.id,i.live,i.published_at FROM public.reader_index i
+    WHERE i.id<>a.id AND i.published_at<=statement_timestamp() AND i.tags && origin.tags
+   ), picks AS (
+    (SELECT m.id,1 AS score,v.published_at AS live_time
+       FROM (SELECT * FROM matches ORDER BY published_at DESC,id DESC OFFSET 0) m
+       CROSS JOIN LATERAL (SELECT published_at FROM reader.articles x WHERE (x.id,x.live)=(m.id,m.live) LIMIT 1) v
+       ORDER BY m.published_at DESC,m.id DESC LIMIT 5)
+    UNION ALL
+    (SELECT i.id,2,v.published_at FROM public.reader_index i
+       CROSS JOIN LATERAL (SELECT published_at FROM reader.articles x WHERE (x.id,x.live)=(i.id,i.live) LIMIT 1) v
+       WHERE i.id<>a.id AND i.published_at<=statement_timestamp() AND i.section=origin.section
+       ORDER BY i.published_at DESC,i.id DESC LIMIT 5)
+    UNION ALL
+    (SELECT i.id,3,v.published_at FROM public.reader_index i
+       CROSS JOIN LATERAL (SELECT published_at FROM reader.articles x WHERE (x.id,x.live)=(i.id,i.live) LIMIT 1) v
+       WHERE i.id<>a.id AND i.published_at<=statement_timestamp()
+       ORDER BY i.published_at DESC,i.id DESC LIMIT 5)
+   )
+   SELECT c.id,min(c.score) AS score
+   FROM picks c
+   GROUP BY c.id,c.live_time
+   ORDER BY min(c.score),c.live_time DESC,c.id DESC LIMIT 5
+ ) b;
 CREATE VIEW reader.reader_tags WITH (security_barrier=true) AS
  -- The index is lower-case. Keep the exact public spelling for historical tag URLs.
  -- Bound the lookups by the GIN match, then confirm the current revision by ID.
@@ -160,7 +193,8 @@ CREATE VIEW reader.media WITH (security_barrier=true) AS
  SELECT m.id,m.filename,m.digest,m.path,m.thumb,m.mime,m.width,m.height,m.alt,m.caption,m.credit,m.description,m.wp_source
  FROM public.media m WHERE m.wp_source OR EXISTS(SELECT FROM reader.public_assets a WHERE a.media_id=m.id);
 CREATE VIEW reader.media_variants WITH (security_barrier=true) AS
- SELECT v.path,v.media_id,v.digest,v.mime,v.width,v.height FROM public.media_variants v JOIN reader.media m ON m.id=v.media_id;
+ SELECT v.path,v.media_id,v.digest,v.mime,v.width,v.height FROM public.media_variants v
+ CROSS JOIN LATERAL (SELECT 1 FROM reader.media m WHERE m.id=v.media_id LIMIT 1) active;
 -- Resolve historical byte identity directly from the registered path. The
 -- foreign key binds metadata to that public route, never to arbitrary uploads.
 CREATE VIEW reader.wp_image_routes AS
