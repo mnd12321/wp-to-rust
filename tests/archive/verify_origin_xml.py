@@ -21,6 +21,9 @@ MORE = [
     "/main-sitemap.xsl",
     "/video-sitemap.xsl",
     "/news-sitemap.xsl",
+    "/main-sitemap.css",
+    "/video-sitemap.css",
+    "/news-sitemap.css",
     "/feed/",
     "/feed/atom/",
     "/feed/csfeed/",
@@ -112,7 +115,10 @@ def same_xml(target, paths, thumbs):
         assert not any(
             block in visible for block in ("127.0.0.1", ":4280/", "/desk/", "/preview/", "개발 환경")
         ), ("internal reference", p)
-        assert ET.fromstring(text).tag
+        if p.endswith(".css"):
+            assert tags["content-type"] == "text/css; charset=utf-8" and "@namespace s " in text
+        else:
+            assert ET.fromstring(text).tag
         validate.extend([dict(path=p, head=True), dict(path=p, validator=tags["etag"])])
     checks = render(target, validate)
     for n, entry in enumerate(checks):
@@ -173,7 +179,7 @@ def main():
         count,
         "recent news items,",
         len(MORE),
-        "KML, XSL and feed files,",
+        "KML, CSS, XSL and feed files,",
         len(thumbs),
         "linked thumbnails,",
         len(generated),

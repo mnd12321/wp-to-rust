@@ -1,0 +1,81 @@
+@namespace s url("http://www.sitemaps.org/schemas/sitemap/0.9");
+@namespace n url("http://www.google.com/schemas/sitemap-news/0.9");
+@namespace i url("http://www.google.com/schemas/sitemap-image/1.1");
+@namespace v url("http://www.google.com/schemas/sitemap-video/1.1");
+
+s|sitemapindex, s|urlset {
+  display:block;
+  box-sizing:border-box;
+  max-width:65rem;
+  margin:0 auto;
+  padding:clamp(1rem,4vw,3rem);
+  background:white;
+  color:#182535;
+  font:16px/1.65 system-ui,sans-serif;
+  word-break:keep-all;
+  overflow-wrap:anywhere;
+  counter-reset:entries;
+}
+s|sitemapindex::before, s|urlset::before {
+  display:block;
+  content:"이콘밍글  /  사이트맵 색인";
+  padding-bottom:1rem;
+  border-bottom:3px solid #1b5ca8;
+  font-size:clamp(1.3rem,3vw,1.75rem);
+  line-height:1.35;
+  font-weight:740;
+  letter-spacing:-.035em;
+}
+s|urlset::before {content:var(--title,"이콘밍글  /  사이트맵")}
+s|sitemapindex::after, s|urlset::after {
+  content:counter(entries) "개 주소";
+  display:block;
+  margin-top:1rem;
+  color:#43576b;
+}
+s|sitemap, s|url {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  column-gap:1rem;
+  row-gap:.2rem;
+  align-items:baseline;
+  padding:1rem 0;
+  border-bottom:1px solid #d7e0e8;
+  counter-increment:entries;
+}
+s|loc, i|loc, v|content_loc, v|thumbnail_loc, v|player_loc {
+  font: .92rem/1.6 ui-monospace,monospace;
+  color:#144d8f;
+  user-select:all;
+}
+s|lastmod, n|publication_date, v|publication_date {
+  font-size:.88rem;
+  color:#45596c;
+  font-variant-numeric:tabular-nums;
+}
+n|news, v|video {
+  grid-column:1/-1;
+  order:-1;
+  display:flex;
+  flex-wrap:wrap;
+  gap:.2rem 1rem;
+  align-items:baseline;
+}
+n|title, v|title {
+  order:-1;
+  flex-basis:100%;
+  font-size:1.14rem;
+  font-weight:700;
+  line-height:1.5;
+}
+n|publication {font-size:.9rem;color:#45596c}
+n|language::before {content:" · "}
+s|url:has(n|news)>s|loc, s|url:has(v|video)>s|loc {grid-column:1/-1}
+i|image {display:block;grid-column:1/-1}
+i|image::before {content:"이미지  ";font-size:.8rem;color:#55677a}
+i|loc {font-size:.8rem;color:#45596c}
+i|title,i|caption {display:block}
+@media(max-width:48rem) {
+  s|sitemap, s|url {grid-template-columns:minmax(0,1fr)}
+  s|loc {font-size:.85rem}
+}

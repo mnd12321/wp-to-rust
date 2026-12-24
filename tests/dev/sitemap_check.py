@@ -27,7 +27,7 @@ def main():
     links = dict(addresses("/sitemap_index.xml"))
     assert ORIGIN + "/author-sitemap.xml" in links
     assert dict(addresses("/author-sitemap.xml")).keys() == {ORIGIN + "/author/check-beat/"}
-    assert all(links.values())
+    assert {k for k, v in links.items() if not v} == {ORIGIN + "/news-sitemap.xml"}
     # Include many posts whose publication order differs from their raw modification order.
     db.sql("""
     BEGIN;

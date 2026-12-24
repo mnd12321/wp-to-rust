@@ -61,30 +61,20 @@ async fn index(db: &Client) -> Result<String> {
     if author_date.is_some() {
         entry(&mut out, "sitemap", "/author-sitemap.xml", author_date);
     }
-    let news = db
-        .query(
-            r#"WITH ordered AS (
-      SELECT (row_number() OVER(ORDER BY published_at DESC,id DESC)-1)/$1::bigint+1 AS batch,updated
-      FROM sitemap_news(statement_timestamp())
-    ) SELECT batch,max(updated) FROM ordered GROUP BY batch ORDER BY batch"#,
-            &[&PER_NEWS],
+    // Expiry, withdrawals and page shifts change these files without an edit
+    // to the remaining stories. Omit the optional file lastmod. Each XML
+    // response has its own ETag, including the empty first file.
+    let news: i64 = db
+        .query_one(
+            "SELECT count(*) FROM sitemap_news(statement_timestamp())",
+            &[],
         )
-        .await?;
-    // Retain the submitted address, even after the final story expires.
-    entry(
-        &mut out,
-        "sitemap",
-        "/news-sitemap.xml",
-        news.first().map(|r| r.get(1)),
-    );
-    for row in news.iter().skip(1) {
-        let n: i64 = row.get(0);
-        entry(
-            &mut out,
-            "sitemap",
-            &format!("/news-sitemap{n}.xml"),
-            row.get(1),
-        );
+        .await?
+        .get(0);
+    entry(&mut out, "sitemap", "/news-sitemap.xml", None);
+    let pages = (news + PER_NEWS - 1) / PER_NEWS;
+    for n in 2..=pages {
+        entry(&mut out, "sitemap", &format!("/news-sitemap{n}.xml"), None);
     }
     if let Some(last) = db
         .query_one("SELECT max(updated) FROM public_videos", &[])
@@ -212,6 +202,21 @@ async fn information(db: &Client, out: &mut String) -> Result<()> {
     Ok(())
 }
 pub async fn serve(db: &Client, path: &str) -> Result<Response> {
+    // XML stylesheets must work without a browser XSLT engine. Keep the
+    // old XSL endpoints for previous XML copies and feed readers.
+    if path.ends_with(".css") {
+        let mut css = include_str!("sitemap.css").to_owned();
+        let heading = match path {
+            "/news-sitemap.css" => Some("이콘밍글  /  뉴스 사이트맵  ·  최근 48시간"),
+            "/video-sitemap.css" => Some("이콘밍글  /  영상 사이트맵"),
+            "/main-sitemap.css" => None,
+            _ => return Err(Fault::not_found()),
+        };
+        if let Some(title) = heading {
+            write!(css, "\ns|urlset {{ --title:\"{title}\"; }}").unwrap();
+        }
+        return Ok(crate::syndication::xml(css, "text/css"));
+    }
     if path.ends_with(".xsl") {
         return Ok(crate::syndication::xml(
             include_str!("sitemap.xsl").into(),
@@ -283,7 +288,7 @@ pub async fn serve(db: &Client, path: &str) -> Result<Response> {
     } else {
         "main"
     };
-    let style = format!(r#"{XML}<?xml-stylesheet type="text/xsl" href="/{kind}-sitemap.xsl"?>"#);
+    let style = format!(r#"{XML}<?xml-stylesheet type="text/css" href="/{kind}-sitemap.css"?>"#);
     Ok(crate::syndication::xml(
         body.replacen(XML, &style, 1),
         "application/xml",

@@ -141,6 +141,9 @@ def packets(env, sql):
         "/main-sitemap.xsl",
         "/video-sitemap.xsl",
         "/news-sitemap.xsl",
+        "/main-sitemap.css",
+        "/video-sitemap.css",
+        "/news-sitemap.css",
         "/feed/mdfeed/",
         "/feed/rss2/",
     ]

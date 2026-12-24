@@ -119,6 +119,18 @@ def main():
         assert len(ET.fromstring(body)) == count
         get(url, 304, **{"If-None-Match": headers["etag"]})
     for p in ("main", "news", "video"):
+        sheet = f"/{p}-sitemap.css"
+        css, h = get(sheet)
+        assert h["content-type"] == "text/css; charset=utf-8"
+        assert b"@namespace s " in css and b"@import" not in css
+        assert ("최근 48시간" in css.decode()) == (p == "news")
+        get(sheet, 304, **{"If-None-Match": h["etag"]})
+        xml = {"main": "/sitemap_index.xml", "news": "/news-sitemap.xml", "video": "/video-sitemap.xml"}
+        if p != "video":  # the video fixture is installed later
+            data = check("GET", xml[p])
+            assert data.count(b"<?xml-stylesheet") == 1
+            assert f'<?xml-stylesheet type="text/css" href="{sheet}"?>'.encode() in data
+            assert b"text/xsl" not in data
         style = check("GET", f"/{p}-sitemap.xsl")
         assert ET.fromstring(style).tag == "{http://www.w3.org/1999/XSL/Transform}stylesheet"
     data = {

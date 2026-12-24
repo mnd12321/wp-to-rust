@@ -3,7 +3,7 @@
 | 대상 | 원칙 |
 |---|---|
 | `/sitemap_index.xml` | 검증된 목록만 연결한다. 글은 201개 단위로 나누고 첫 목록에 홈을 둔다. |
-| `/news-sitemap.xml` | 원 발행 시각 기준 최근 48시간과 1,000건 단위를 지킨다. 공개 전 글·미래 시각과 임시본은 제외한다. |
+| `/news-sitemap.xml` | 원 발행 시각 기준 최근 48시간과 1,000건 단위를 지킨다. 공개 전 글·미래 시각과 임시본은 제외한다. [상위 색인의 수정일](https://developers.google.com/search/docs/crawling-indexing/sitemaps/large-sitemaps)은 뉴스 파일에서 생략한다. 각 기사에는 원 발행일을, 각 XML 응답에는 실제 내용으로 계산한 ETag를 쓴다. |
 | `/author-sitemap.xml` | 증빙된 기자 경로와 공개본의 최종 변경일을 사용한다. 로그인 계정과 구별한다. |
 | `/page-sitemap.xml` | 홈과 안내 문서 6개를 대조한다. 매체 소개의 본문·사이트맵·공유 이미지별 표기를 보존한다. |
 | `/local-sitemap.xml` | `/locations.kml`의 장소·좌표·변경일을 원본과 대조한다. 개발판의 스타일시트는 같은 호스트에서 읽는다. |
@@ -45,6 +45,7 @@
 - 해당 사진을 먼저 등록하고 `--target disposable`로 검증한다. 승인된 비공개 개발 대상은 `--target vultr`다. 재실행 시 기존 행과 충돌하면 전체 묶음을 중단한다.
 - `python3 tests/archive/verify_info.py disposable`로 본문·제목·메타·예전 주소·미디어·지도·AMP를 확인한다. `tests/dev/check.sh`는 합성 자료로 경계 조건과 충돌을 검사한다.
 - `python3 tools/transfer/videos.py`로 원본 블록·포스터·재생 주소와 MP4 해시를 검사한다. `ffprobe`가 필요하다. 해당 기사와 사진을 등록한 뒤에만 대상에 반영한다. `python3 tests/archive/verify_videos.py disposable`로 XML, 구조화 데이터, AMP와 실제 재생 구간을 검증한다.
+- `tests/dev/news_check.py`로 기사 만료·철회와 1,000편 경계에서 뉴스 파일별 200·304 및 색인 구성을 검증한다. XML 원문에는 운영 도메인을 유지하고 [XSLT를 지원하지 않는 브라우저](https://developer.chrome.com/docs/web-platform/deprecating-xslt)에서도 읽을 수 있게 로컬 CSS를 적용한다. 기존 XSL 주소도 유지한다.
 - 전체 자료를 넣고 `python3 tests/archive/verify_index.py 4280`으로 저장된 두 인덱스와 57개 하위 주소, XML 형식과 이름공간, UTC, 응답 헤더와 범위 밖 주소를 대조한다. 홈은 첫 글 목록과 페이지 목록에서 각각 한 번 포함한다.
 - `python3 tests/archive/verify_landings.py 4280`으로 보관한 Search Console 검색·디스커버 유입 행과 반대쪽 일반·AMP 문서를 신규 터널에서 재생한다. 홈과 기자·안내 경로도 포함한다. 주소, 기사 제목, canonical과 AMP 연결을 대조한다. 실제 노출이나 Google 재수집을 뜻하지 않는다.
 - `python3 tests/archive/verify_links.py 4280`으로 본문의 내부 목적지·분류 변경·댓글 및 본문 앵커를 확인한다. 원문에 섞인 관리 동작은 재생하지 않는다. 편집 API의 현재·최초 버전에서도 해당 링크의 실행 정보를 숨긴다.

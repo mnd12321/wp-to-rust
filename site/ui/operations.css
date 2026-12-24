@@ -18,6 +18,14 @@
 .ops th:first-child{text-align:left}
 .ops thead{color:var(--sub);background:var(--faint)}
 .ops caption{text-align:left;font-size:14px;font-weight:600;padding-bottom:10px}
+#sitemaps{scroll-margin-top:76px}
+#sitemaps summary{padding:9px 0;color:var(--blue-dark);font-weight:650;cursor:pointer}
+#sitemaps details ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));list-style:none;margin:4px 0 12px;padding:0}
+#editor #sitemaps li a{display:block;color:var(--blue-dark);text-decoration:underline;text-underline-offset:3px;line-height:1.6;padding:5px 0}
+.ops-news{padding:0;margin:0 0 12px;list-style:none}
+.ops-news li{display:grid;grid-template-columns:156px minmax(0,1fr);align-items:baseline;padding:6px 0;border-bottom:1px solid var(--line)}
+.ops-news time{font-size:14px;color:var(--sub)}
+@media(max-width:600px){.ops-news li{grid-template-columns:1fr;gap:1px}}
 .ops-recent{list-style:none;margin:15px 0 0;padding:0}
 .ops-recent li{display:grid;grid-template-columns:145px 110px 1fr auto;gap:10px;align-items:center;padding:12px 4px;border-bottom:1px solid var(--line)}
 .ops-recent code{font-size:13px;user-select:all}

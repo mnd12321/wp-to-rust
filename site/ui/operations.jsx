@@ -1,6 +1,7 @@
 import React,{useState} from "react";
 import {ArrowLeft,ArrowRight,RefreshCw,Check} from "lucide-react";
 import {Header,Modal,Spinner,ErrorBox,Icon,api,useResource,Empty} from "./common.jsx";
+import Sitemaps from "./sitemaps.jsx";
 import {dateTime} from "./model.mjs";
 
 const kinds={navigation:"목록·안내",article:"기사",desk:"편집실",maps:"사이트맵",files:"파일",feeds:"피드",automation:"자동 초안",interaction:"독자 참여",legacyProperty:"구 부동산 주소",legacyRecall:"구 리콜 기사 주소"};
@@ -56,6 +57,7 @@ function Details({data,change}){
     <a href="/desk/redirects"><strong>주소 관리 <ArrowRight/></strong><span>이전 기사 연결 · 404 확인</span></a>
    </div>
   </section>
+  <Sitemaps/>
   <section><h2>응답 시간</h2>
    <p>요청 100건 중 95건이 끝난 시간 구간을 표시합니다. 파일 전송 시간은 제외합니다.</p>
    <p>DB 상태 조회 {fmt(db.ms)}ms · 연결 {fmt(db.size)} / {fmt(db.capacity)}개 · 대기 {fmt(db.waiting)}건</p>

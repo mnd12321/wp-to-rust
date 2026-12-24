@@ -46,7 +46,8 @@ def check(path, port):
     conditional, h = get(path, 304, port=port, **{"If-None-Match": headers["etag"]})
     assert not conditional and h["etag"] == headers["etag"]
     kind = "news" if path.startswith("/news-") else "video" if path.startswith("/video-") else "main"
-    assert body.count(('href="/' + kind + '-sitemap.xsl"').encode()) == 1
+    assert body.count(b"<?xml-stylesheet") == 1
+    assert f'<?xml-stylesheet type="text/css" href="/{kind}-sitemap.css"?>'.encode() in body
     return ET.fromstring(body), parsedate_to_datetime(headers["date"])
 
 
@@ -112,12 +113,7 @@ def verify_tree(source, read, *, frozen=False):
         latest = record.findtext(NS + "lastmod")
         if group == "news":
             assert len(body) <= 1000
-            if len(body):
-                assert datetime.fromisoformat(latest) == max(
-                    updated[node.findtext(NS + "loc")] for node in body
-                )
-            else:
-                assert latest is None
+            assert record.find(NS + "lastmod") is None
         else:
             assert datetime.fromisoformat(latest).utcoffset() == timedelta(0)
         totals[group] += len(body)
@@ -131,6 +127,13 @@ def verify_tree(source, read, *, frozen=False):
 
 def verify_extras(port, names, totals):
     for kind in ["main", "video", "news"]:
+        path = f"/{kind}-sitemap.css"
+        css, h = get(path, port=port)
+        assert h["content-type"] == "text/css; charset=utf-8"
+        assert h["etag"] == 'W/"' + sha256(css).hexdigest() + '"'
+        assert b"@namespace s " in css and b"@import" not in css
+        assert ("최근 48시간" in css.decode()) == (kind == "news")
+        get(path, 304, port=port, **{"If-None-Match": h["etag"]})
         xsl, h = get(f"/{kind}-sitemap.xsl", port=port)
         assert h["content-type"].startswith("text/xsl") and ET.fromstring(xsl).tag in (
             "{http://www.w3.org/1999/XSL/Transform}stylesheet",
@@ -148,7 +151,7 @@ def verify_extras(port, names, totals):
     print(
         "Index and",
         len(names),
-        "children matched. GET, HEAD, 304, 404, namespaces, UTC, discovery, 3 XSL files OK.",
+        "children matched. GET, HEAD, 304, 404, namespaces, UTC, discovery, 3 CSS and 3 legacy XSL files OK.",
     )
     print("Index totals", dict(totals))
 
