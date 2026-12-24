@@ -483,6 +483,16 @@ mod text_paths {
         }
     }
     #[test]
+    fn both_editor_profiles_keep_links_in_html_only() {
+        let sample = r#"<svg><set href="/ignored"></set></svg><a href="/guide/">안내</a>"#;
+        for output in [clean_html(sample), clean_preserved(sample)] {
+            assert!(!output.contains("<svg") && !output.contains("<set"));
+            assert!(!output.contains("/ignored"));
+            assert!(output.contains(r#"href="/guide/""#) && output.contains("안내"));
+        }
+    }
+
+    #[test]
     fn every_removed_feature_stays_out() {
         for x in [
             "AI-FAQ-Generator/",

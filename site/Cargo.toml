@@ -12,7 +12,7 @@ deadpool-postgres = "0.14"
 serde = { version="1", features=["derive"] }
 serde_json = "1"
 jiff = {version="1.1", default-features=false, features=["std","serde"]}
-ammonia = "4"
+ammonia = "4.2.7"
 html5ever = "0.40"
 image = { version="0.25", default-features=false, features=["jpeg","png","webp"] }
 sha2 = "0.10"
