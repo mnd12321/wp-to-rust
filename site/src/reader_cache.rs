@@ -277,16 +277,23 @@ pub(crate) async fn read(
     actor: Option<Actor>,
 ) -> Result<Response> {
     let cache = &s.cache;
-    if actor.is_some() || !eligible(&uri, h) {
+    if actor.is_some() {
         cache.lock().skips += 1;
         return Ok(marked(pages::read(s.clone(), uri, actor).await?, "bypass"));
     }
-    let key = uri.path_and_query().unwrap().as_str();
+    // A search or uncached list reads cards and photos in separate statements.
+    // An edition change between them invalidates even a non-reusable response.
+    let cacheable = eligible(&uri, h);
+    let key = uri.path_and_query().map_or("", |v| v.as_str());
     for _ in 0..4 {
         let before = stamp(s).await?;
-        if !before.enabled {
+        if !cacheable || !before.enabled {
+            let response = pages::read(s.clone(), uri.clone(), None).await;
+            if stamp(s).await? != before {
+                continue;
+            }
             cache.lock().skips += 1;
-            return Ok(marked(pages::read(s.clone(), uri, None).await?, "bypass"));
+            return Ok(marked(response?, "bypass"));
         }
         let gate = {
             let mut state = cache.lock();
@@ -315,10 +322,11 @@ pub(crate) async fn read(
                 guard
             }
         };
-        let response = pages::read(s.clone(), uri.clone(), None).await?;
+        let response = pages::read(s.clone(), uri.clone(), None).await;
         if stamp(s).await? != before {
             continue;
         }
+        let response = response?;
         // Any unexpected header (for example Set-Cookie), large body or stream opts out.
         if response.status() != StatusCode::OK
             || !reusable(&uri, response.headers())
@@ -340,6 +348,11 @@ pub(crate) async fn read(
         let body = Stored { data: bytes, xml };
         state.put(&before, key, body.clone(), Instant::now());
         return Ok(marked(body.response(), "miss"));
+    }
+    // The isolated role cannot take a row lock. Keep its read-only grant
+    // and let the client retry if all four snapshots changed.
+    if s.projected_reader {
+        return Err(BUSY);
     }
     serialized(s, uri).await
 }
