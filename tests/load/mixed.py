@@ -4,6 +4,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import struct
 import subprocess
@@ -16,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 from pathlib import Path
 from time import monotonic
+from typing import NamedTuple
 
 # The program runs on stdin. Do not invoke a host crash reporter on a failed assertion.
 sys.excepthook = sys.__excepthook__
@@ -77,6 +79,170 @@ def pattern(seed):
 
 def percent(samples, f=0.95):
     return round(sorted(samples)[max(0, math.ceil(len(samples) * f) - 1)], 2) if samples else None
+
+
+class Timing(NamedTuple):
+    """Monotonic moments only. No per-request URL, body or headers are kept."""
+
+    kind: str
+    burst: bool
+    due: float
+    awake: float
+    admitted: float
+    start: float
+    headers: float
+    end: float
+    nbytes: int
+
+
+def diagnose(samples):
+    # Do this after the last request. The original end-to-end and arrival
+    # limits are evaluated separately and include every slow observation.
+    known = {"media", "tag", "article", "amp", "comment", "index", "search", "feed", "sitemap", "desk"}
+    groups = defaultdict(list)
+    for r in samples:
+        timeline = r[2:8]
+        if (
+            not all(math.isfinite(t) for t in timeline)
+            or tuple(sorted(timeline)) != timeline
+            or r.nbytes <= 0
+            or r.kind not in known
+        ):
+            raise ValueError("Invalid timing sample")
+        for key in [
+            "all",
+            "media" if r.kind == "media" else "dynamic",
+            "burst" if r.burst else "regular",
+        ]:
+            groups[key].append(r)
+    stages = ["producer", "backpressure", "executor", "headers", "body"]
+    report = {}
+    for key, rows in groups.items():
+        delays = [[(b - a) * 1000 for a, b in zip(r[2:7], r[3:8], strict=True)] for r in rows]
+        # Count which wait was largest on the *same* late request. Stage
+        # percentiles cover different requests, so they cannot be added.
+        primary = Counter()
+        for r, ds in zip(rows, delays, strict=True):
+            if (r.start - r.due) * 1000 >= 100:
+                primary[stages[max(range(3), key=ds.__getitem__)]] += 1
+        report[key] = {
+            "records": len(rows),
+            "late": sum(primary.values()),
+            "lateMain": dict(primary),
+            "bytes": sum(r.nbytes for r in rows),
+            "p95Ms": dict(zip(stages, map(percent, zip(*delays)), strict=True)),
+        }
+    return report
+
+
+def periods(samples, plan, begin):
+    """Split by scheduled time, counting actual starts independently."""
+    if len(samples) != sum(plan):
+        raise ValueError("Incomplete timetable")
+
+    def stats(group):
+        return [
+            len(group),
+            percent([(r.end - r.start) * 1000 for r in group]),
+            percent([(r.end - r.due) * 1000 for r in group]),
+        ]
+
+    phases = []
+    recovery = 0
+    for t, rate in enumerate(plan):
+        if rate > 35:
+            recovery = t + 31
+            phase = "burst"
+        else:
+            phase = "recovery" if t < recovery else "base"
+        if not phases or phases[-1][0] != phase:
+            phases.append((phase, t))
+    report = []
+    for i, (phase, left) in enumerate(phases):
+        right = phases[i + 1][1] if i + 1 < len(phases) else len(plan)
+        wanted = [r for r in samples if begin + left <= r.due < begin + right]
+        if len(wanted) != sum(plan[left:right]):
+            raise ValueError("Wrong period coverage")
+        report.append(
+            {
+                "phase": phase,
+                "start": left,
+                "stop": right,
+                "due": len(wanted),
+                "started": sum(begin + left <= r.start < begin + right for r in samples),
+                "late": sum(r.start - r.due >= 0.1 for r in wanted),
+                "bodyBytes": sum(r.nbytes for r in wanted),
+                "dynamic": stats([r for r in wanted if r.kind != "media"]),
+                "media": stats([r for r in wanted if r.kind == "media"]),
+            }
+        )
+    return report
+
+
+def breakdown(samples, plan, begin):
+    print("Reader stages", json.dumps(diagnose(samples), sort_keys=True), flush=True)
+    for row in periods(samples, plan, begin):
+        print("Period [n,service,elapsed p95 ms]", json.dumps(row), flush=True)
+
+
+SERVICES = ("site", "gateway", "db")
+
+
+def usage_us(data):
+    values = [
+        row.removeprefix("usage_usec ") for row in data.splitlines() if row.startswith("usage_usec ")
+    ]
+    if len(values) != 1 or not re.fullmatch("[0-9]+", values[0]):
+        raise ValueError("Missing or invalid cgroup CPU counter")
+    return int(values[0])
+
+
+def group_paths(ident):
+    if not re.fullmatch("[a-f0-9]{64}", ident):
+        raise ValueError("Unexpected temporary service ID")
+    base = Path("/sys/fs/cgroup")
+    return [
+        base / "system.slice" / f"docker-{ident}.scope" / "cpu.stat",
+        base / "docker" / ident / "cpu.stat",
+    ]
+
+
+def private_groups():
+    if (
+        os.environ.get("ECON_INTEGRATION_TEST") != "disposable"
+        or os.environ.get("ECON_LOOP_PORT") != "4281"
+        or not Path("/sys/fs/cgroup/cgroup.controllers").is_file()
+    ):
+        return {}
+    try:
+        found = {}
+        for key in SERVICES:
+            ident = subprocess.check_output(
+                ["site/ops/compose.sh", "ps", "-q", key],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+            ).strip()
+            found[key] = next(p for p in group_paths(ident) if p.is_file())
+        return found
+    except (StopIteration, ValueError, OSError, subprocess.SubprocessError):
+        # Not all test hosts expose cgroup v2. Do not infer zero CPU usage.
+        return {}
+
+
+def counters(paths):
+    try:
+        return {k: usage_us(p.read_text()) for k, p in paths.items()}
+    except (OSError, ValueError):
+        return {}
+
+
+def seconds_spent(before, after):
+    if not before or not after or not set(SERVICES) == before.keys() == after.keys():
+        return None
+    if any(after[k] < before[k] for k in SERVICES):
+        return None
+    return {k: round((after[k] - before[k]) / 1e6, 3) for k in SERVICES}
 
 
 def resource():
@@ -193,7 +359,9 @@ def main():
     stop = threading.Event()
     lock = threading.Lock()
 
-    def load(n, burst, due):
+    timings = []
+
+    def load(n, burst, due, awake, admitted):
         tick = monotonic()
         kind, p = address(n, stories, photo)
         try:
@@ -202,6 +370,7 @@ def main():
             c = workers.socket
             c.request("GET", p)
             response = c.getresponse()
+            headers = monotonic()
             data = response.read()
             finished = monotonic()
             elapsed = (finished - tick) * 1000
@@ -219,6 +388,9 @@ def main():
                     samples["dynamic"].append(elapsed)
                     samples["dynamicElapsed"].append((finished - due) * 1000)
                     samples["dynamicBurst" if burst else "dynamicNormal"].append(elapsed)
+                timings.append(
+                    Timing(kind, burst, due, awake, admitted, tick, headers, finished, len(data))
+                )
                 flags[status] += 1
                 arrivals.append((tick - due) * 1000)
         except Exception:
@@ -290,10 +462,13 @@ def main():
                     flush=True,
                 )
 
+    paths = private_groups()
     if peer:
         print("Synthetic reader ready", json.dumps({k: photo[k] for k in ("url", "thumb")}), flush=True)
         assert sys.stdin.readline() == "start\n"
     begin = monotonic()
+    starting = last_counts = counters(paths)
+    worker_start = time.process_time()
     if probe:
         threading.Thread(target=trace, daemon=True).start()
     count = 0
@@ -354,6 +529,12 @@ def main():
                     dynamic_start = len(samples["dynamic"])
                     lag_start = len(arrivals)
                     pressure_start = len(pressure)
+                if sec and paths:
+                    current = counters(paths)
+                    print(
+                        "Service CPU seconds until", sec, seconds_spent(last_counts, current), flush=True
+                    )
+                    last_counts = current
             for i, s in enumerate(v for pair in edit_at for v in pair):
                 if s == sec:
                     tasks.append(editing_pool.submit(editing, i))
@@ -369,9 +550,10 @@ def main():
                     time.sleep(delay)
                 if stop.is_set():
                     break
+                awake = monotonic()
                 if not gate.acquire(timeout=2):
                     raise RuntimeError("Private queue saturated")
-                tasks.append(reading.submit(load, count, burst, due))
+                tasks.append(reading.submit(load, count, burst, due, awake, monotonic()))
                 count += 1
         for task in tasks:
             task.result()
@@ -381,6 +563,13 @@ def main():
     else:
         assert count == sum(plan), "unexpectedly incomplete run"
     duration = monotonic() - begin
+    print(
+        "Total service CPU seconds",
+        seconds_spent(starting, counters(paths)),
+        "driver",
+        round(time.process_time() - worker_start, 3),
+        flush=True,
+    )
     assert len(samples["all"]) == count and len(samples["publicationMs"]) == len(edit_at) * 2
     info = check("GET", "/api/operations")
     reserve = [min(x) for x in zip(*resources)] if resources else []
@@ -403,6 +592,9 @@ def main():
         info["responses"],
         flush=True,
     )
+    if timings:
+        assert len(timings) == count
+        breakdown(timings, plan, begin)
     if pressure:
         print(
             "Host busy, IO wait and steal % [p95,max]",
@@ -410,8 +602,8 @@ def main():
             flush=True,
         )
     assert info["responses"]["errors"] == 0 and info["failedJobs"] == 0, "response or publication error"
+    print("Internal groups", json.dumps(info["groups"], sort_keys=True), flush=True)
     if peer:
-        print("Internal groups", json.dumps(info["groups"], sort_keys=True), flush=True)
         assert info["responses"]["total"] >= sum(plan), "remote reads incomplete"
     else:
         assert percent(samples["dynamic"]) <= 300, "dynamic read p95 above 300ms"

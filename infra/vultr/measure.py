@@ -41,6 +41,23 @@ echo "Tested release $release"
 """
 
 
+def checked_command(command):
+    # Always inspect this run's disposable containers before SETUP removes
+    # them. Preserve a failed latency check even when no service restarted.
+    return (
+        "result=0\n"
+        + command
+        + r""" || result=$?
+for service in site gateway db; do
+ id=$(site/ops/compose.sh ps -q "$service")
+ [[ -n "$id" && $(docker inspect --format '{{.State.Running}}/{{.State.OOMKilled}}/{{.RestartCount}}' "$id") = true/false/0 ]] || exit 99
+done
+echo "Three containers healthy, no OOM kills or restarts"
+exit "$result"
+"""
+    )
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("where", choices=["local", "vultr"])
@@ -48,18 +65,7 @@ def main():
     args = p.parse_args()
     if os.environ.get("ECON_TEST_RUN") or (args.where == "local" and args.profile != "sample"):
         raise SystemExit("Use a free development project. Full run requires the private VM.")
-    runner = (
-        SETUP
-        + "python3 -IuB - "
-        + args.profile
-        + r"""
-for service in site gateway db; do
- id=$(site/ops/compose.sh ps -q "$service")
- [[ $(docker inspect --format '{{.State.Running}}/{{.State.OOMKilled}}/{{.RestartCount}}' "$id") = true/false/0 ]] || exit 99
-done
-echo "Three containers healthy, no OOM kills or restarts"
-"""
-    )
+    runner = SETUP + checked_command("python3 -IuB - " + args.profile)
     if args.where == "local":
         cmd = ["bash", "-c", runner]
     else:
