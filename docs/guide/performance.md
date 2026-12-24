@@ -8,7 +8,7 @@
 | `python3 infra/vultr/measure.py vultr probe` | 같은 크기의 45초 예비 시험. 단일 요청과 4초 집중 구간, 쿼리 종류와 대기 수를 확인한다. |
 | `python3 infra/vultr/split_probe.py` | 4281 포트를 비우고 시작한다. Mac에서 임시 SSH 터널로 45초 동안 읽기만 하고, 편집자 두 명과 CPU 기록은 별도 서버 시험 프로젝트에서 실행한다. SSH와 회선 지연을 포함한 보조 진단이다. |
 | `python3 infra/vultr/split_probe.py --full` | 아래와 같은 15분 요청·발행 일정에서 읽기 요청만 Mac으로 분리한다. 지연 판정에 SSH 구간을 포함한다. 같은 서버에서 실행한 결과도 그대로 남긴다. |
-| `python3 infra/vultr/measure.py vultr full` | 현재 파일과 일치하는 비공개 서버 빌드. 기사 10,389건과 댓글 56,799건을 생성해 15분간 초당 35건, 그중 세 구간은 10초간 초당 190건을 보낸다. |
+| `python3 infra/vultr/measure.py vultr full` | 현재 파일과 일치하는 비공개 서버 빌드. 기사 10,403건과 승인 댓글 56,800건을 생성해 15분간 초당 35건, 그중 세 구간은 10초간 초당 190건을 보낸다. |
 
 - `site/ops/compose.sh`가 빈 프로젝트와 루프백 포트를 확인한다. 서버에서는 배포와 함께 실행할 수 없다. 디스크와 메모리 가용률을 확인하고 둘 중 하나가 20% 미만이면 중지한다.
 - `python3 tests/load/test_schedule.py`로 두 구성의 요청 수와 집중 구간·편집 시각·실패 기준을 먼저 맞춘다. 두 시험을 동시에 돌리지 않는다.

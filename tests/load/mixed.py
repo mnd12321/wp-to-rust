@@ -24,6 +24,9 @@ sys.path[:0] = [str(ROOT / "tests/dev"), str(ROOT / "tools/transfer")]
 from http_check import check, req, upload
 from target import Target
 
+# Same synthetic inventory for the in-VM run and the independent sender.
+FULL_SIZE = (10403, 56800)
+
 
 def setup(t, stories, comments):
     assert t.sql("SELECT count(*) FROM articles") == "0" and t.sql("SELECT count(*) FROM media") == "0"
@@ -51,6 +54,7 @@ def setup(t, stories, comments):
      FROM generate_series(1,{comments}) AS i;
     COMMIT; ANALYZE;""")
     assert int(t.sql("SELECT count(*) FROM published")) == stories
+    assert int(t.sql("SELECT count(*) FROM reader_comments WHERE status='approved'")) == comments
     return photo
 
 
@@ -160,7 +164,7 @@ def main():
     )
     safety = resource()
     assert not full or min(safety) >= 30
-    stories, comments = (10389, 56799) if full else (500, 2800)
+    stories, comments = FULL_SIZE if full else (500, 2800)
     print("Seeding synthetic project", stories, comments, flush=True)
     photo = setup(t, stories, comments)
     print("Seeded", stories, comments, "resource %", resource(), flush=True)

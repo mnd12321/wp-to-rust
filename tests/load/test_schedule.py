@@ -6,7 +6,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "infra/vultr"))
-from mixed import address, schedule
+from mixed import FULL_SIZE, address, schedule
 from split_probe import validate
 
 
@@ -35,7 +35,8 @@ class Workload(unittest.TestCase):
             [n for n, p in enumerate(plan) if p == 190],
             list(range(210, 220)) + list(range(445, 455)) + list(range(690, 700)),
         )
-        workload = Counter(address(i, 10389, {"url": "x", "thumb": "y"})[0] for i in range(sum(plan)))
+        self.assertEqual(FULL_SIZE, (10403, 56800))
+        workload = Counter(address(i, FULL_SIZE[0], {"url": "x", "thumb": "y"})[0] for i in range(sum(plan)))
         self.assertEqual(sum(workload.values()) - workload["media"], 25304)
 
     def test_tail_cannot_hide_incomplete_or_late_arrivals(self):

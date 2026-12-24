@@ -23,7 +23,7 @@ from measure import PRIVATE, SETUP
 BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE / "tools/transfer"))
 sys.path.insert(0, str(BASE / "tests/load"))
-from mixed import address, percent, schedule
+from mixed import FULL_SIZE, address, percent, schedule
 from target import private_argv
 
 PROFILE = "Synthetic reader ready "
@@ -52,7 +52,7 @@ def readers(tunnel, photo, profile):
             if not hasattr(worker, "client"):
                 worker.client = HTTPConnection("127.0.0.1", 4281, timeout=12)
             start = time.monotonic()
-            kind, route = address(index, 10389, photo)
+            kind, route = address(index, FULL_SIZE[0], photo)
             worker.client.request("GET", route)
             res = worker.client.getresponse()
             data = res.read()
