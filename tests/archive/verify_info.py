@@ -90,7 +90,7 @@ def main():
             assert "noindex" in private.one("meta", name="robots")["content"]
             for code in [received] + ([projection[url]] if projection else []):
                 assert not re.search(
-                    r"\[/?(?:rank_math\w*|fluentform|econ_ad|aifaq_calculator)\b",
+                    r"\[/?(?:rank_math\w*|fluentform|with_ad|econ_ad|aifaq_calculator)\b",
                     html.unescape(code),
                     re.I,
                 ), "WordPress marker in information page"

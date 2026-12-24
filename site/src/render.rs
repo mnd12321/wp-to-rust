@@ -384,6 +384,9 @@ pub(crate) fn story_body(
     let mut first = true;
     let (toc, anchors) = outline(d, absolute);
     for (position, b) in d.blocks.iter().enumerate() {
+        if b.archived_ad() {
+            continue;
+        }
         if b.kind == "legacy"
             && let Some(clip) = b.source_key.as_ref().and_then(|k| clips?.get(k))
         {

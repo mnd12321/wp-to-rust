@@ -47,6 +47,24 @@ reader_comments attachment_discussions""".split()
 )
 
 
+def check_ad_search(sql):
+    # Only imported, standalone ad tokens are inert. Nothing removes quoted
+    # examples, ordinary editorial paragraphs, or the original source fields.
+    value = sql(r"""SELECT (public.reader_entry(1,1,now(),jsonb_build_object(
+      'title','example','category','car','categories','[]'::jsonb,'tags','[]'::jsonb,
+      'blocks',jsonb_build_array(
+       jsonb_build_object('kind','paragraph','sourceKey',repeat('a',64),'html','[with_ad type="1"]'),
+       jsonb_build_object('kind','paragraph','sourceKey',repeat('b',64),'html',chr(10)||'[with_ad type="2"]'||chr(9)),
+       jsonb_build_object('kind','paragraph','html','[with_ad type="1"]'),
+       jsonb_build_object('kind','paragraph','sourceKey',repeat('c',64),'html','quote [with_ad type="2"] in text'),
+       jsonb_build_object('kind','paragraph','sourceKey',repeat('d',64),'html','[with_ad type="3"]')
+     )))).searchable""")
+    assert (
+        " ".join(value.split())
+        == 'example [with_ad type="1"] quote [with_ad type="2"] in text [with_ad type="3"]'
+    )
+
+
 def check_related(sql, read):
     """Break ties by ID, verify before LIMIT, and never draw from a hidden edition."""
     assert read("SELECT count(*) FROM related_picks") == "0"
@@ -244,6 +262,7 @@ def check(env):
        VALUES(repeat('e',64),'/wp-content/uploads/2024/02/public.png',repeat('a',64)||'-wp','image/png','keep')""")
     assert read("SELECT left(sha256,1),byte_count FROM wp_image_routes") == "a|23"
     assert read("SELECT count(*) FROM media_objects WHERE object_key=repeat('b',64)||'-wp'") == "0"
+    check_ad_search(sql)
     check_related(sql, read)
     print(
         "Reader-only views",

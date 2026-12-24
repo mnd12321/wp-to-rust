@@ -130,7 +130,8 @@ def compare_feed(name, reference, body, headers, *, full=True):
         ):
             assert left == right, (name, key)
     assert not any(
-        term in body for term in [b"<script", b"[econ_ad", b"adsbygoogle", b"googletagmanager.com"]
+        term in body
+        for term in [b"<script", b"[econ_ad", b"[with_ad", b"adsbygoogle", b"googletagmanager.com"]
     )
     print(name, len(published), "saved GUIDs, order, URLs, titles, dates and bylines OK")
 

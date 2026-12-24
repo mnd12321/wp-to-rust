@@ -66,7 +66,7 @@ pub(crate) fn preferred_paragraph(
     for (i, block) in blocks
         .iter()
         .enumerate()
-        .filter(|(_, b)| b.kind == "paragraph")
+        .filter(|(_, b)| b.kind == "paragraph" && !b.archived_ad())
     {
         // Canonicalize line break tags before stripping markup. Adjacent lines
         // can contain separate numbers. Escaped examples must stay literal.
@@ -137,6 +137,7 @@ fn reading_estimate(d: &Document) -> String {
     let count: usize = d
         .blocks
         .iter()
+        .filter(|b| !b.archived_ad())
         .map(|b| {
             if b.kind == "image" {
                 words(&b.caption) + words(&b.credit)

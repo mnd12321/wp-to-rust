@@ -94,6 +94,12 @@ def samples():
 def reading_time(doc):
     count = 0
     for block in doc["blocks"]:
+        if (
+            block["kind"] == "paragraph"
+            and block.get("sourceKey")
+            and block.get("html", "").strip(" \t\r\n") in ('[with_ad type="1"]', '[with_ad type="2"]')
+        ):
+            continue
         if block["kind"] == "image":
             texts = (block.get("caption") or "", block.get("credit") or "")
         else:

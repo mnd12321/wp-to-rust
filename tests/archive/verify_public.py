@@ -141,6 +141,7 @@ def inspect(post, amp, body, expected, *, release=False):
         "<amp-embed ",
     ]:
         copy = copy.partition(delimiter)[0]
+    assert not re.search(r"<p>\s*\[(?:with_ad|econ_ad)\s+[^]]+\]\s*</p>", unescape(copy), re.I)
     if "links" not in post:
         post["links"] = article_links(post)
     assert list(internal_links(copy, post["path"])) == post["links"]

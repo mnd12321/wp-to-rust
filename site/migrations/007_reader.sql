@@ -46,7 +46,9 @@ CREATE OR REPLACE FUNCTION reader_entry(
      (SELECT string_agg(t,' ') FROM jsonb_array_elements_text(content->'tags') t),
      (SELECT string_agg(concat_ws(' ',regexp_replace(b->>'html','<[^>]*>','','g'),
                       b->>'alt',b->>'caption'),' ')
-        FROM jsonb_array_elements(content->'blocks') b)),NFC))
+        FROM jsonb_array_elements(content->'blocks') b
+        WHERE (b->>'kind'='paragraph' AND b->>'sourceKey' IS NOT NULL
+          AND btrim(b->>'html',E' \t\n\r') IN ('[with_ad type="1"]','[with_ad type="2"]')) IS NOT TRUE)),NFC))
 $$;
 
 CREATE OR REPLACE FUNCTION update_reader_index() RETURNS trigger
@@ -78,6 +80,22 @@ INSERT INTO reader_index
 CREATE INDEX IF NOT EXISTS reader_categories ON reader_index USING gin(categories);
 CREATE INDEX IF NOT EXISTS reader_tag_words ON reader_index USING gin(tags);
 CREATE INDEX IF NOT EXISTS reader_match ON reader_index USING gin(searchable gin_trgm_ops);
+-- Older imports have the unexpanded marker in their derived search text.
+-- Recompute only matching live rows, leaving the article and its revisions intact.
+DO $$
+DECLARE candidate record;
+BEGIN
+ FOR candidate IN
+   SELECT i.id,i.live,r.searchable
+   FROM reader_index i
+   JOIN versions v ON (v.article_id,v.rev)=(i.id,i.live)
+   CROSS JOIN LATERAL reader_entry(i.id,i.live,i.published_at,v.doc) r
+   WHERE i.searchable LIKE '%[with\_ad type="%' AND i.searchable IS DISTINCT FROM r.searchable
+ LOOP
+   UPDATE reader_index SET searchable=candidate.searchable
+    WHERE (id,live)=(candidate.id,candidate.live);
+ END LOOP;
+END $$;
 CREATE INDEX IF NOT EXISTS reader_byline ON reader_index(byline,published_at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS reader_sections ON reader_index(section,published_at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS reader_recent ON reader_index(published_at DESC,id DESC);

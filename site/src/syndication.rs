@@ -36,6 +36,49 @@ pub(crate) fn xml(out: String, mime: &str) -> Response {
 #[cfg(test)]
 mod xml_response {
     use super::*;
+    #[test]
+    fn dormant_imported_ad_does_not_count_as_copy() {
+        let mut doc:crate::domain::Document=serde_json::from_value(serde_json::json!({
+            "title":"편집 검증","category":"car","author":"기자","slug":"example",
+            "blocks":[
+             {"kind":"paragraph","html":"[with_ad type=\"1\"]","sourceKey":"a".repeat(64)},
+             {"kind":"paragraph","html":"[with_ad type=\"2\"]","sourceKey":"b".repeat(64)},
+             {"kind":"paragraph","html":"첫 문장입니다."},
+             {"kind":"paragraph","html":"문장 안의 [with_ad type=\"1\"] 예시","sourceKey":"c".repeat(64)}
+            ]
+        })).unwrap();
+        doc.prepare(false).unwrap();
+        let saved = doc.blocks.clone();
+        let marker = r#"[with_ad type="1"]"#;
+        for amp in [false, true] {
+            for absolute in [false, true] {
+                let body = render::body(&doc, &Photos::new(), amp, absolute);
+                assert!(
+                    body.starts_with("<p>첫 문장입니다.</p>"),
+                    "unexpected prefix {body}"
+                );
+                assert_eq!(body.matches(marker).count(), 1);
+                assert!(!body.contains(r#"[with_ad type="2"]"#));
+            }
+        }
+        assert_eq!(description(&doc), "첫 문장입니다.");
+        assert_eq!(saved, doc.blocks);
+        let now = Timestamp::now();
+        let mut s = Story {
+            id: 1,
+            path: "/car/example/".into(),
+            doc,
+            published: now,
+            updated: now,
+        };
+        assert!(excerpt(&s, None, "/").starts_with("첫 문장입니다."));
+        s.doc.blocks[0].source_key = None;
+        assert!(
+            render::body(&s.doc, &Photos::new(), false, false)
+                .starts_with(&format!("<p>{marker}</p>"))
+        );
+    }
+
     #[tokio::test]
     async fn only_xml_10_characters_are_emitted_and_the_tag_hashes_served_bytes() {
         let input = "<![CDATA[한글\t\u{0008}34]]\u{001f}> \r\n🙂\u{fffe}\u{ffff}\u{fffd}]]>";
@@ -151,6 +194,9 @@ fn excerpt(s: &Story, photo: Option<&Photo>, url: &str) -> String {
     }
     let mut source = photo.map(|p| p.caption.clone()).unwrap_or_default();
     for block in &s.doc.blocks {
+        if block.archived_ad() {
+            continue;
+        }
         if matches!(
             block.kind.as_str(),
             "paragraph" | "heading" | "list" | "quote"

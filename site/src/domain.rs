@@ -261,6 +261,18 @@ pub struct Block {
     pub credit: String,
     pub source_key: Option<String>,
 }
+impl Block {
+    // These retired ad placeholders were imported as ordinary paragraphs.
+    // Do not interpret quoted examples or remove anything from saved revisions.
+    pub(crate) fn archived_ad(&self) -> bool {
+        self.kind == "paragraph"
+            && self.source_key.is_some()
+            && matches!(
+                self.html.trim_matches([' ', '\t', '\n', '\r']),
+                r#"[with_ad type="1"]"# | r#"[with_ad type="2"]"#
+            )
+    }
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Document {
@@ -381,7 +393,7 @@ impl Document {
                     }
                     b.html = clean_html(&b.html);
                     validate_text(&b.html, 120000)?;
-                    if release && !content {
+                    if release && !content && !b.archived_ad() {
                         content = !plain(&b.html).replace("&nbsp;", " ").trim().is_empty();
                     }
                     if b.kind == "heading" && !matches!(b.level, 2..=6) {
