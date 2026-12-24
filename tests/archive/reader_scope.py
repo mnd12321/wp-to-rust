@@ -1,0 +1,197 @@
+"""Exercise the separate reader role in a disposable DB, on synthetic material only."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(BASE / "infra/vultr"))
+import restore_check as db
+
+ROOT = BASE / "infra/reader"
+ROLES = "SET SESSION AUTHORIZATION econ_reader; SET search_path=pg_catalog,reader;"
+SEED = """
+INSERT INTO media(id,filename,digest,path,thumb,mime,width,height)
+ SELECT i,'photo-'||i,repeat(i::text,64),'/photo-'||i,'/thumb-'||i,'image/png',10,10
+ FROM generate_series(1,4) i;
+INSERT INTO media_objects SELECT digest||'-full',digest,50 FROM media;
+INSERT INTO articles(id,live_path,published_at) SELECT i,'/car/article-'||i||'/',
+ CASE WHEN i=3 THEN now()+interval '24 hour' ELSE now()-interval '1 hour' END
+ FROM generate_series(1,4) i;
+INSERT INTO versions(article_id,rev,doc,action)
+ SELECT i,r,jsonb_build_object('title',CASE WHEN i=r AND i=1 THEN 'public' ELSE 'held-draft' END,
+ 'category','car','categories',jsonb_build_array('car'),'author','author','slug','article-'||i,
+ 'tags',jsonb_build_array(CASE WHEN i=r AND i=1 THEN 'Public-EV' ELSE 'held-tag' END),
+ 'focus',CASE WHEN i=r AND i=1 THEN 'keyword' ELSE 'held-focus' END,'featured',CASE WHEN r=1 THEN i ELSE 2 END,'blocks','[]'::jsonb),'import'
+ FROM generate_series(1,4) i CROSS JOIN generate_series(1,2) r;
+INSERT INTO paths SELECT live_path,id,id<>2 FROM articles;
+UPDATE articles SET head=2,live=CASE WHEN id IN (1,3) THEN 1 END;
+UPDATE articles SET planned=2,due=now()+interval '12 hours' WHERE id=2;
+UPDATE articles SET in_trash=true WHERE id=4;
+INSERT INTO reader_tags(slug,name) VALUES ('active','Public-EV'),('held','held-tag'),('held-alias','public-ev');
+INSERT INTO reader_comments(id,article_id,parent,content,status)
+ VALUES(1,1,NULL,'example','approved'),(2,1,NULL,'held-pending','pending'),
+ (3,1,2,'held-thread','approved'),(4,3,NULL,'held-future','approved');
+"""
+
+
+VIEWS = frozenset(
+    """articles versions published paths reader_redirects
+public_index reader_tags reader_authors reader_freshness channel_config
+info_location info_pages publisher_identity wp_imports wp_search_reference
+wp_figure_blocks wp_videos public_videos feed_rules sitemap_entries
+sitemap_byline wp_sitemap_images public_assets media media_variants
+wp_image_routes resolved_variants picture_sources video_files wp_static_responses
+wp_offloaded wp_recovered media_objects discussion_settings visible_comments
+reader_comments attachment_discussions""".split()
+)
+
+
+def check(env):
+    def sql(text, expect=True):
+        p = subprocess.run(
+            ["site/ops/psql.sh", "-qAt"],
+            input=text.encode(),
+            cwd=BASE,
+            capture_output=True,
+            env=env,
+            timeout=50,
+        )
+        if expect and p.returncode:
+            raise ValueError(p.stderr.decode().strip()[:300])
+        if not expect:
+            non_writable = (
+                text == ROLES + "DELETE FROM reader_comments"
+                and b'cannot delete from view "reader_comments"' in p.stderr
+            )
+            assert p.returncode and (b"permission denied" in p.stderr or non_writable), (
+                text,
+                p.stderr[:180],
+            )
+        return p.stdout.decode().strip()
+
+    def read(text):
+        return sql(ROLES + text)
+
+    sql(SEED)
+    assert read("SELECT current_user") == "econ_reader"
+    policy = (BASE / "site/src/bin/reader_access.sql").read_text()
+    # SET SESSION AUTHORIZATION does not load per-login settings. Simulate them
+    # locally here. The TLS test uses actual peer login and no SET overrides.
+    login = ROLES + "SET default_transaction_read_only=on;"
+    assert sql(login + policy) == "t"
+    for drift in (
+        "GRANT SELECT(author) ON public.reader_comments TO econ_reader;",
+        "GRANT INSERT(id) ON public.articles TO econ_reader;",
+        "GRANT USAGE ON SEQUENCE public.content_id TO econ_reader;",
+        "GRANT EXECUTE ON FUNCTION public.sitemap_assets(jsonb) TO econ_reader;",
+        "GRANT TEMP ON DATABASE econdev TO econ_reader;",
+        "GRANT newsroom TO econ_reader;",
+        "CREATE VIEW reader.unreviewed AS SELECT 1;GRANT SELECT ON reader.unreviewed TO econ_reader;",
+        "GRANT CREATE ON SCHEMA reader TO econ_reader;",
+        "ALTER VIEW reader.articles RESET (security_barrier);",
+        "GRANT REFERENCES ON public.staff_keys TO econ_reader;",
+        "GRANT TRIGGER ON public.articles TO econ_reader;",
+        "CREATE SCHEMA stray;GRANT USAGE ON SCHEMA stray TO econ_reader;",
+    ):
+        assert sql("BEGIN;" + drift + login + policy + "ROLLBACK;") == "f", drift
+    assert sql(ROLES + "SET default_transaction_read_only=off;" + policy) == "f"
+    assert sql(login + "SET search_path=reader,pg_catalog;" + policy) == "f"
+    assert (
+        read(
+            "SELECT has_schema_privilege(current_user,'public','usage'),has_schema_privilege(current_user,'reader','create'),has_database_privilege(current_user,current_database(),'temp')"
+        )
+        == "f|f|f"
+    )
+    assert read("SELECT count(*) FROM pg_auth_members WHERE member=(current_user::regrole)") == "0"
+    assert (
+        read("""SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+          WHERE n.nspname IN ('public','reader') AND c.relkind IN ('r','p','v','m','f') AND
+          (has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE') OR
+           has_any_column_privilege(c.oid,'UPDATE,INSERT') OR n.nspname='public' AND has_any_column_privilege(c.oid,'SELECT'))""")
+        == "0"
+    )
+    for statement in (
+        "SELECT * FROM public.versions",
+        "SELECT * FROM public.staff_accounts",
+        "SELECT * FROM public.inquiries",
+        "SELECT * FROM public.staff_keys",
+        "UPDATE articles SET live=NULL",
+        "DELETE FROM reader_comments",
+        "DELETE FROM public.reader_comments",
+        "DELETE FROM channel_config",
+        "SET ROLE newsroom",
+    ):
+        sql(ROLES + statement, False)
+    names = read(
+        "SELECT table_name FROM information_schema.views WHERE table_schema='reader' ORDER BY table_name"
+    ).splitlines()
+    assert set(names) == VIEWS
+    allowed = read("""SELECT n.nspname||'.'||p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname IN ('public','reader') AND has_function_privilege(p.oid,'EXECUTE')
+      ORDER BY 1""")
+    assert allowed.splitlines() == [
+        "reader.reader_short_terms",
+        "reader.sitemap_assets",
+        "reader.sitemap_news",
+    ]
+    assert (
+        read("""SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+     WHERE n.nspname IN ('reader','public') AND CASE WHEN c.relkind='S'
+     THEN has_sequence_privilege(c.oid,'SELECT,UPDATE,USAGE') ELSE false END""")
+        == "0"
+    )
+    assert (
+        read("""SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname='reader' AND p.prosecdef AND
+      (p.proowner<>'econ_projection'::regrole OR NOT coalesce(p.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'],false))""")
+        == "0"
+    )
+    leaked = read(
+        " UNION ALL ".join(
+            f"SELECT '{name}' WHERE EXISTS (SELECT FROM reader.{name} r WHERE to_jsonb(r)::text LIKE '%held-%')"
+            for name in sorted(VIEWS)
+        )
+    )
+    assert not leaked, leaked
+    inventory = """SELECT (SELECT count(*) FROM published),(SELECT count(*) FROM versions),
+      (SELECT count(*) FROM public_index),(SELECT count(*) FROM sitemap_news(statement_timestamp())),
+      (SELECT count(*) FROM reader_tags),(SELECT count(*) FROM media),
+      (SELECT count(*) FROM media_objects),(SELECT count(*) FROM visible_comments),(SELECT count(*) FROM reader_comments)"""
+    assert read(inventory) == "1|1|1|1|1|1|1|1|1", read(inventory)
+    assert read("SELECT slug,name FROM reader_tags") == "active|Public-EV"
+    assert read("SELECT doc->>'title',doc->>'focus' FROM published") == "public|keyword"
+    sql("UPDATE articles SET live=NULL WHERE id=1")
+    assert read(inventory) == "0|0|0|0|0|0|0|0|0", read(inventory)
+    sql("UPDATE articles SET live=1 WHERE id=1")
+    assert read(inventory) == "1|1|1|1|1|1|1|1|1"
+    print(
+        "Reader-only views",
+        len(names),
+        "no draft, pending, future, staff or inbox access. Withdrawal and return OK",
+    )
+
+
+def main():
+    if not __debug__:
+        sys.exit("Do not disable test assertions")
+    with db.empty_database() as env:
+        migrations = sorted((BASE / "site/migrations").glob("[0-9]*.sql"))
+        db.run(["site/ops/psql.sh", "-qAt"], env, b"\n".join(p.read_bytes() for p in migrations))
+        role = ROOT / "schema.sql"
+        if role.exists():
+            cmd = subprocess.run(
+                ["site/ops/psql.sh", "-qAt"],
+                input=role.read_bytes(),
+                cwd=BASE,
+                capture_output=True,
+                env=env,
+                timeout=60,
+            )
+            if cmd.returncode:
+                raise ValueError(cmd.stderr.decode().strip()[-400:])
+        check(env)
+
+
+if __name__ == "__main__":
+    main()

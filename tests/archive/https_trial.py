@@ -1,6 +1,7 @@
 """Rehearse HTTPS on an anonymous copy of a verified recovery receipt. No ports on the host."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -282,18 +283,147 @@ def root_cert(cid):
     raise TransferError("Could not start the temporary HTTPS proxy")
 
 
-def trial(env, sql, images):
+def dedicated_reader(env, sql):
+    """Install the candidate only in the second, detached, anonymous replica."""
+    ident = env["ECON_TEST_RUN"]
+    require(
+        re.fullmatch("[0-9]{11}", ident) and env.get("ECON_INTEGRATION_TEST") == "disposable",
+        "Invalid role rehearsal",
+    )
+    project = "econmingle-check-" + ident
+    stage = ROOT / "infra/reader"
+    require(
+        sql(
+            "SELECT current_database(),current_setting('listen_addresses')='',(SELECT rolconfig @> ARRAY['default_transaction_read_only=on'] FROM pg_roles WHERE rolname='newsroom'),(SELECT count(*) FROM staff_accounts),(SELECT count(*) FROM inquiries)"
+        )
+        == "econdev|t|t|0|0",
+        "Expected the anonymous, unopened replica",
+    )
+    tag = run([*db.COMPOSE, "ps", "-q", "db"], env).decode().strip()
+    require(
+        re.fullmatch("[a-f0-9]{64}", tag)
+        and run(
+            [
+                "docker",
+                "inspect",
+                "--format",
+                '{{index .Config.Labels "com.docker.compose.project"}}',
+                tag,
+            ]
+        )
+        .decode()
+        .strip()
+        == project,
+        "Foreign test database",
+    )
+    # Change only this isolated project's two read-only configuration mounts.
+    scoped = dict(
+        env,
+        ECON_CONFIG_DIR=str(stage),
+        ECON_VAULT_DIR=str(ROOT / ".local/dev/test-vault" / ident),
+        COMPOSE_DISABLE_ENV_FILE="1",
+    )
+    run(
+        [
+            "docker",
+            "compose",
+            "--env-file",
+            "/dev/null",
+            "--project-name",
+            project,
+            "-f",
+            str(ROOT / "site/ops/compose.yaml"),
+            "up",
+            "-d",
+            "--no-deps",
+            "--force-recreate",
+            "--wait",
+            "db",
+        ],
+        scoped,
+    )
+    sql((stage / "schema.sql").read_text())
+    # The source of this volume is exclusively the checked historical image sample.
+    run(
+        [
+            *db.COMPOSE,
+            "run",
+            "-T",
+            "--rm",
+            "--no-deps",
+            "--entrypoint",
+            "chown",
+            "prepare",
+            "-Rh",
+            "33:33",
+            "/media",
+        ],
+        env,
+    )
+
+    def peer(uid, user, statement, want=True):
+        p = subprocess.run(
+            [
+                *db.COMPOSE,
+                "exec",
+                "-T",
+                "--user",
+                uid,
+                "db",
+                "psql",
+                "-X",
+                "-qAt",
+                "-w",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-U",
+                user,
+                "-d",
+                "econdev",
+            ],
+            input=statement.encode(),
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            timeout=65,
+        )
+        if want:
+            require(p.returncode == 0, "Peer identity or projection query failed")
+        else:
+            require(
+                p.returncode != 0 and b"Peer authentication failed" in p.stderr,
+                "Unexpected role mapping",
+            )
+        return p.stdout.decode().strip()
+
+    peer("65534:65534", "econ_reader", "SELECT 1", False)
+    peer("33:33", "newsroom", "SELECT 1", False)
+    require(
+        peer(
+            "33:33",
+            "econ_reader",
+            "SELECT current_user,current_setting('transaction_read_only'),has_schema_privilege('public','USAGE'),count(*) FROM published;",
+        )
+        == "econ_reader|on|f|" + sql("SELECT count(*) FROM published"),
+        "Reader inventory or transaction scope mismatch",
+    )
+    print("Reader peer, role separation, published count and isolated photo mount OK", flush=True)
+
+
+def trial(env, sql, images, projected=False):
     ident = env["ECON_TEST_RUN"]
     require(
         re.fullmatch("[0-9]{11}", ident) and env["ECON_INTEGRATION_TEST"] == "disposable",
         "Invalid reader replica",
     )
     payload = packets(env, sql)
-    app = ROOT / ".local/dev/build/debug/examples/tls_reader"
+    if projected:
+        dedicated_reader(env, sql)
+    app = ROOT / ".local/dev/build/debug" / ("public_reader" if projected else "examples/tls_reader")
     project = "econmingle-check-" + ident
     with isolated(
         [
-            *container("none"),
+            *container("none", "33:33" if projected else "65534:65534"),
             *mount(app, "/reader"),
             *volume(project + "_db_sock", "/var/run/postgresql"),
             *volume(project + "_dev_media", "/media"),
@@ -355,14 +485,102 @@ def trial(env, sql, images):
             require(p.returncode == 0 and p.stdout.count(b"HTTPS ") == 2, "Local HTTPS checks failed")
 
 
+def story_trial(env, sql):
+    """Stream the full archive through each account. Keep only digests in memory."""
+    ident = env["ECON_TEST_RUN"]
+    require(
+        re.fullmatch("[0-9]{11}", ident) and env.get("ECON_INTEGRATION_TEST") == "disposable",
+        "Refusing a persistent project",
+    )
+    project = "econmingle-check-" + ident
+    expected = [
+        tuple(map(int, row.split("|")))
+        for row in sql("SELECT id,live FROM published ORDER BY id").splitlines()
+    ]
+    require(expected and len(set(expected)) == len(expected), "Missing live revisions")
+    start = monotonic()
+
+    def stream(binary, account, flag):
+        args = [
+            "docker",
+            "run",
+            "--rm",
+            *container("none", account),
+            *mount(binary, "/app/reader"),
+            *volume(project + "_db_sock", "/var/run/postgresql"),
+            "--entrypoint",
+            "/app/reader",
+            "postgres:17-bookworm",
+            flag,
+        ]
+        with subprocess.Popen(
+            args, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdout=subprocess.PIPE
+        ) as child:
+            try:
+                for i, key in enumerate(expected, 1):
+                    line = child.stdout.readline(24 * 1024**2)
+                    require(line.endswith(b"\n"), f"Stopped reader at article {i}")
+                    p = json.loads(line)
+                    require(
+                        (p["id"], p["live"]) == key and p["html"] and p["amp"],
+                        f"Wrong revision at article {i}",
+                    )
+                    yield tuple(hashlib.sha256(p[k].encode()).digest() for k in ("html", "amp"))
+                    if i % 1000 == 0 or i == len(expected):
+                        print(
+                            "Read",
+                            i,
+                            "of",
+                            len(expected),
+                            "articles as",
+                            account,
+                            round(monotonic() - start),
+                            "s",
+                            flush=True,
+                        )
+                require(
+                    child.stdout.read(1) == b"" and child.wait(timeout=24) == 0,
+                    "Extra article or incomplete reader",
+                )
+            finally:
+                if child.poll() is None:
+                    child.terminate()
+
+    baseline = list(stream(ROOT / "site/dist/bin/server", "65534:65534", "--release-archive"))
+    rendered = stream(ROOT / ".local/dev/build/debug/public_reader", "33:33", "--isolated-stories")
+    try:
+        for i, (before, after) in enumerate(zip(baseline, rendered, strict=True), 1):
+            require(before[0] == after[0], f"Different HTML at article {i}")
+            require(before[1] == after[1], f"Different AMP at article {i}")
+    finally:
+        rendered.close()
+    print(
+        "Reader parity OK",
+        len(expected),
+        "articles and",
+        2 * len(expected),
+        "HTML/AMP pairs",
+        flush=True,
+    )
+
+
 def main():
     if not __debug__ or os.environ.get("ECON_TEST_RUN"):
         sys.exit("Run separately from the application")
     os.umask(0o077)
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--offline", required=True, help="Local verified dump basename")
-    with restored(cli.parse_args().offline) as data:
-        trial(*data)
+    cli.add_argument(
+        "--projected", action="store_true", help="Exercise the dedicated reader identity and views"
+    )
+    cli.add_argument(
+        "--stories", action="store_true", help="Compare every live article with the dedicated role"
+    )
+    args = cli.parse_args()
+    with restored(args.offline) as data:
+        trial(*data, projected=args.projected or args.stories)
+        if args.stories:
+            story_trial(data[0], data[1])
 
 
 if __name__ == "__main__":

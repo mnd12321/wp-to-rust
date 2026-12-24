@@ -147,7 +147,7 @@ async fn related_cards(db: &Client, id: i64) -> Result<Vec<render::Story>> {
        UNION ALL
        (SELECT id,published_at,3 FROM public_index WHERE id<>$1 ORDER BY published_at DESC,id DESC LIMIT 5)
    ), best AS (SELECT id,min(score) score FROM picks GROUP BY id)
-   SELECT p.* FROM best b JOIN published p ON p.id=b.id ORDER BY b.score,p.published_at DESC,p.id DESC LIMIT 5").await?;
+   SELECT p.* FROM best b CROSS JOIN LATERAL (SELECT * FROM published WHERE id=b.id LIMIT 1) p ORDER BY b.score,p.published_at DESC,p.id DESC LIMIT 5").await?;
     db.query(&query, &[&id])
         .await?
         .iter()
@@ -515,6 +515,18 @@ pub(crate) async fn read(
     let path = uri.path();
     let channels = s.channels.as_deref();
     let params = query_params(&uri);
+    if let Some(record) = redirects::historical(path) {
+        let db = s.pool.get().await?;
+        let Some(target) = redirects::historical_target(&db, record, path).await? else {
+            return Ok(missing(false, channels));
+        };
+        let suffix = if params.get("amp").is_some_and(|v| v == "1") {
+            "?amp=1"
+        } else {
+            ""
+        };
+        return moved(&format!("{target}{suffix}"), &params);
+    }
     if path.contains("//") {
         return Ok(missing(false, channels));
     }

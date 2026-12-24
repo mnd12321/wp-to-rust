@@ -21,6 +21,8 @@ node_modules/
 !tools/retirement.sql
 !tools/descriptions.sql
 !site/migrations/*.sql
+!infra/reader/schema.sql
+!site/src/bin/reader_access.sql
 !site/tests/*.sql
 !tests/dev/sample.sql
 !tests/archive/public_metadata.sql

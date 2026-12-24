@@ -147,7 +147,7 @@ pub async fn get(
         WHERE NOT wp_source AND thumb=ANY($1)
       UNION ALL SELECT digest||'-full',mime,array_position($1::text[],path),media_id,false FROM media_variants WHERE path=ANY($1)
    ) SELECT m.object_key,m.mime,o.sha256,o.byte_count,w.object_key IS NOT NULL,CASE WHEN m.asset IS NOT NULL AND NOT EXISTS(SELECT FROM public_assets WHERE media_id=m.asset) AND NOT EXISTS(SELECT FROM media WHERE id=m.asset AND wp_source) THEN m.asset END,NULL::bytea,m.archived FROM matched m
-     LEFT JOIN media_objects o USING(object_key) LEFT JOIN wp_offloaded w USING(object_key) ORDER BY priority LIMIT 1").await?;
+     LEFT JOIN LATERAL (SELECT sha256,byte_count FROM media_objects WHERE object_key=m.object_key LIMIT 1) o ON true LEFT JOIN wp_offloaded w USING(object_key) ORDER BY priority LIMIT 1").await?;
         let normal = db.query_opt(&lookup, &[&paths, &fingerprint]).await?;
         if let Some(ordinary) = normal {
             ordinary

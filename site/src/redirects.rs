@@ -38,8 +38,62 @@ pub(crate) const LEGACY: [(&str, &str); 2] = [
         "/car/highest-number-of-recalls-ever-this-year/",
     ),
 ];
+// Exact redirects from the previous publisher. Keep the digest of the
+// observed request path, never a pattern, a query, or an external URL.
+// Bound to the imported article number and its original active path.
+const VERIFIED: [(usize, &str, i64, &str); 3] = [
+    (
+        51,
+        "e2bb8e029e4d72d2887c59542b0041058b3ed95ff841e69c96a6e3a909398be6",
+        85449,
+        "f4ecdf7cec452563b888e50592351f8aecfd017dd6aafd2b28455bdb71783a1f",
+    ),
+    (
+        50,
+        "348b733d03168c6048142d0f16abb99af783d4e6b6df03bd7dbef97db20e37a6",
+        97640,
+        "05aa383dfeb05101ceb8828b208cc3fa1c62504717f528882409b7882846c94b",
+    ),
+    (
+        116,
+        "39ddfcf490c87d7fdbec30c148a42255ec58127e9a07e2e2673bc145308e4b8a",
+        76625,
+        "562353fb74b4500b371ad59d35dd02a69c18cae4bf3d1d38929b41faa08af94c",
+    ),
+];
+
+pub(crate) fn historical(path: &str) -> Option<(i64, &'static str)> {
+    if !VERIFIED.iter().any(|v| v.0 == path.len()) {
+        return None;
+    }
+    let key = crate::store::digest(path.as_bytes());
+    VERIFIED.iter().find(|v| v.1 == key).map(|v| (v.2, v.3))
+}
+
+pub(crate) async fn historical_target(
+    db: &Client,
+    record: (i64, &str),
+    source: &str,
+) -> Result<Option<String>> {
+    // The request must never take priority over a current address. A draft,
+    // a different import, or a withdrawn target cannot produce a redirect.
+    let result = db
+        .query_opt(
+            "SELECT p.path FROM published p JOIN wp_imports w ON p.id=w.article_id
+        WHERE p.id=$1 AND NOT EXISTS(SELECT FROM paths a WHERE a.path=$3 AND a.active)
+        AND EXISTS(SELECT FROM paths a WHERE a.article_id=p.id AND a.active
+                   AND encode(sha256(convert_to(a.path,'UTF8')),'hex')=$2)",
+            &[&record.0, &record.1, &source],
+        )
+        .await?;
+    Ok(result
+        .map(|r| r.get::<_, String>(0))
+        .filter(|p| !reserved(p) && p != source))
+}
+
 pub(crate) fn reserved(path: &str) -> bool {
-    LEGACY.iter().any(|(prefix, _)| path.starts_with(prefix))
+    historical(path).is_some()
+        || LEGACY.iter().any(|(prefix, _)| path.starts_with(prefix))
         || path
             .trim_end_matches('/')
             .strip_prefix("/entertainment/")

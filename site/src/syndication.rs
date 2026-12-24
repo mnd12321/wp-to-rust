@@ -433,9 +433,9 @@ pub async fn comments(db: &Client, scope: Option<(i64, &str)>, atom: bool) -> Re
         coalesce(n.guid,i.guid) AS guid,p.path,p.doc->>'title' AS title,n.article_id,
         (SELECT count(*) FROM visible_comments x WHERE x.article_id=n.article_id AND x.parent IS NULL
            AND (x.posted,x.id)<(r.posted,r.id))/10+1 AS page
-      FROM newest n JOIN published p ON p.id=n.article_id
-        LEFT JOIN wp_imports i ON i.article_id=n.article_id
-        LEFT JOIN reader_comments r ON r.id=n.root_id
+      FROM newest n CROSS JOIN LATERAL (SELECT * FROM published WHERE id=n.article_id LIMIT 1) p
+        LEFT JOIN LATERAL (SELECT guid FROM wp_imports WHERE article_id=n.article_id LIMIT 1) i ON true
+        LEFT JOIN LATERAL (SELECT posted,id FROM reader_comments WHERE id=n.root_id LIMIT 1) r ON true
       ORDER BY n.posted DESC,n.id DESC LIMIT 50
     "#,&[&key]).await?;
     let path = scope.map_or("/comments/".to_owned(), |(_, p)| e(p));

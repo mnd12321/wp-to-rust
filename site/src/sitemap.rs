@@ -154,7 +154,7 @@ async fn articles(db: &Client, path: &str, out: &mut String) -> Result<()> {
                   JOIN media m ON m.id=ids.asset GROUP BY m.path ORDER BY min(ord))
      END AS images
    FROM page p CROSS JOIN LATERAL (SELECT doc FROM versions WHERE article_id=p.id AND rev=p.live LIMIT 1) v
-   LEFT JOIN wp_sitemap_images w ON w.article_id=p.id
+   LEFT JOIN LATERAL (SELECT * FROM wp_sitemap_images WHERE article_id=p.id LIMIT 1) w ON true
    ORDER BY p.sort_time DESC,p.id DESC"#,
             &[&PER_PAGE, &offset],
         )
