@@ -1,6 +1,7 @@
 import hashlib
 import shutil
 import subprocess
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,6 +14,73 @@ from verify_sitemaps import compare_news
 
 
 class Discovery(unittest.TestCase):
+    def test_dynamic_news_files_and_older_tied_articles(self):
+        from verify_index import news_files, news_names
+
+        at = datetime(2026, 1, 4, tzinfo=timezone.utc)
+        rows = [
+            dict(id=i, path=f"/news/{i}/", published=at.isoformat()) for i in range(1, 2002)
+        ]
+        stale = [
+            dict(id=i, path=f"/news/old-{i}/", published=stamp.isoformat())
+            for i, stamp in enumerate([at - timedelta(days=2), at + timedelta(seconds=1)])
+        ]
+        first, second, third = "/news-sitemap.xml", "/news-sitemap2.xml", "/news-sitemap3.xml"
+        self.assertEqual(news_files(stale, at), {first: []})
+        cases = [(1000, [1000]), (1001, [1000, 1]), (2000, [1000, 1000]), (2001, [1000, 1000, 1])]
+        for n, lengths in cases:
+            pages = news_files(stale + rows[:n], at)
+            self.assertEqual([len(entries) for entries in pages.values()], lengths)
+            self.assertEqual(list(pages), [first, second, third][: len(lengths)])
+            self.assertEqual(news_names(["/page-sitemap.xml", *pages]), list(pages))
+            self.assertEqual(pages[first][0], (ORIGIN + f"/news/{n}/", at))
+            self.assertEqual(list(pages.values())[-1][-1], (ORIGIN + "/news/1/", at))
+        for bad in ([], [second], [first, third], [first, second, second], [first, "/news-sitemap1.xml"]):
+            with self.assertRaises(AssertionError):
+                news_names(bad)
+
+    def test_only_an_empty_first_news_file_may_skip_the_minimum_row_rule(self):
+        from sitemap_schema import empty_news
+
+        urlset = b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        path = "/news-sitemap.xml"
+        self.assertTrue(empty_news(path, urlset + b"\n</urlset>"))
+        for other in ("/news-sitemap2.xml", "/page-sitemap.xml", "/sitemap_index.xml"):
+            self.assertFalse(empty_news(other, urlset + b"</urlset>"))
+        for bad in (b"<urlset/>", b"<news/>", urlset + b"error</urlset>", urlset + b"<url/></urlset>"):
+            self.assertFalse(empty_news(path, bad))
+
+    def test_local_schema_is_pinned_before_spawning_a_validator(self):
+        from sitemap_schema import schemas
+
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("sitemap", "siteindex", "sitemap-news", "sitemap-image", "sitemap-video"):
+                (Path(folder) / (name + ".xsd")).write_bytes(b"<schema/>")
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                with schemas(Path(folder)):
+                    self.fail("unverified schema")
+
+    def test_only_archived_video_fields_are_reordered(self):
+        from verify_videos import fingerprint, reference_video_map
+
+        def video(fields):
+            return XML.fromstring(
+                f'<video xmlns="http://www.google.com/schemas/sitemap-video/1.1">{fields}</video>'
+            )
+
+        start = "<thumbnail_loc>photo</thumbnail_loc>"
+        title = "<title>video</title><description>sample</description>"
+        tail = '<content_loc>mp4</content_loc><tag>A</tag><tag>B</tag><uploader info="u">name</uploader>'
+        expected = reference_video_map(video(title + start + tail))
+        self.assertEqual(expected, fingerprint(video(start + title + tail)))
+        for changed in (
+            title + start + tail,
+            start + title + tail.replace(">A</tag><tag>B", ">B</tag><tag>A"),
+            start + title + tail.replace('info="u"', 'info="changed"'),
+            start + title + tail.replace("mp4", "other"),
+        ):
+            self.assertNotEqual(expected, fingerprint(video(changed)))
+
     @unittest.skipUnless(shutil.which("xsltproc"), "requires an offline XSLT processor")
     def test_readable_news_listing_and_same_host_navigation(self):
         sheet = Path(__file__).resolve().parents[2] / "site/src/sitemap.xsl"

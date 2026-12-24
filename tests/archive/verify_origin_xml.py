@@ -12,7 +12,7 @@ sys.path[:0] = [str(BASE / "tests/dev"), str(BASE / "tools/transfer")]
 from media_http import get
 from reader_http_check import edge, media_requests, render, validate_media
 from target import Target
-from verify_index import NS, ORIGIN, SAVED, links
+from verify_index import NS, ORIGIN, SAVED, links, news_names
 
 INDEX = "/sitemap_index.xml"
 NEWS = "/news-sitemap.xml"
@@ -147,14 +147,18 @@ def main():
     thumbs = set()
     (index,) = same_xml(target, [INDEX], thumbs)
     paths = links(ET.fromstring(index["text"]))
-    assert set(paths) == set(links(ET.parse(SAVED / "sitemap_index.xml").getroot()))
+    news = news_names(paths)
+    assert set(paths) - set(news[1:]) == set(links(ET.parse(SAVED / "sitemap_index.xml").getroot()))
     targets = paths + MORE
+    count = 0
     for offset in range(0, len(targets), 8):
         rows = same_xml(target, targets[offset : offset + 8], thumbs)
         for path, row in zip(targets[offset : offset + 8], rows, strict=True):
-            if path == NEWS:
-                count = len(ET.fromstring(row["text"]).findall(NS + "url"))
-                assert count <= 1000
+            if path in news:
+                size = len(ET.fromstring(row["text"]).findall(NS + "url"))
+                assert size <= 1000 and (path == NEWS or size > 0)
+                assert path == news[-1] or size == 1000
+                count += size
     generated = published_thumbnails(target)
     assert thumbs <= generated
     check_attachments(target, sorted(generated))

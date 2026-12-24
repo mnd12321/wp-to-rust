@@ -21,7 +21,6 @@ from publisher import identity
 from snapshot_diff import local
 
 INDEX = "/sitemap_index.xml"
-NEWS = "/news-sitemap.xml"
 
 
 def successful(row, status=200):
@@ -95,7 +94,7 @@ def page_set(get, paths):
 
 
 def discovery(get, packets):
-    from verify_index import verify_tree
+    from verify_index import news_files, verify_tree
     from verify_sitemaps import compare_news, verify_maps
 
     source = {p["id"]: p["doc"]["title"] for p in posts()}
@@ -103,16 +102,17 @@ def discovery(get, packets):
     for p in packets:
         require(p["id"] not in source, "Repeated increment")
         source[p["id"]] = p["doc"]["title"]
+    at = datetime.now(timezone.utc)
+    news = news_files(rows, at)
     paths = [
         INDEX,
-        NEWS,
+        *news,
         "/author-sitemap.xml",
         "/video-sitemap.xml",
         "/page-sitemap.xml",
         "/local-sitemap.xml",
     ]
     paths.extend(f"/post-sitemap{n}.xml" for n in range(1, (len(rows) + 200) // 201 + 1))
-    at = datetime.now(timezone.utc)
     results = page_set(get, paths)
     parsed = {}
     for name, record in results.items():
@@ -124,7 +124,7 @@ def discovery(get, packets):
         parsed[name] = ET.fromstring(record["text"])
     names, totals = verify_tree(rows, lambda path: (parsed[path], at))
     require(set(names) == set(paths[1:]), "Incomplete discovery checks")
-    compare_news(rows, source, parsed[NEWS], at)
+    compare_news(rows, source, (node for name in news for node in parsed[name]), at)
     verify_maps(rows, parsed.__getitem__)
     print(len(names), "XML children verified with HEAD and 304", dict(totals), flush=True)
 

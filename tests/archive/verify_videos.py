@@ -22,6 +22,20 @@ def fingerprint(el):
     return el.tag, el.attrib, (el.text or "").strip(), [fingerprint(child) for child in el]
 
 
+def reference_video_map(root):
+    # Only reorder the archived WordPress fields to the video 1.1 XSD sequence.
+    # Keep row order, repeated tags, links and attributes exact on the wire.
+    namespace = "{http://www.google.com/schemas/sitemap-video/1.1}"
+    order = (
+        "thumbnail_loc title description content_loc player_loc duration "
+        "publication_date tag family_friendly uploader"
+    ).split()
+    rank = {namespace + key: n for n, key in enumerate(order)}
+    for video in root.iter(namespace + "video"):
+        video[:] = sorted(video, key=lambda child: rank[child.tag])
+    return fingerprint(root)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("target", choices=["disposable", "vultr"])
@@ -31,7 +45,7 @@ def main():
     data, mp4 = extract()
     raw, h = get("/video-sitemap.xml", port=port)
     get("/video-sitemap.xml", 304, port=port, **{"If-None-Match": h["etag"]})
-    assert fingerprint(XML.fromstring(raw)) == fingerprint(
+    assert fingerprint(XML.fromstring(raw)) == reference_video_map(
         XML.parse(SAVED / "video-sitemap.xml").getroot()
     )
 

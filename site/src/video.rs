@@ -118,12 +118,21 @@ impl Clip {
         let description = e(&self.description);
         let link = e(&self.link);
         let poster = e(&self.poster);
+        // The video 1.1 schema defines a sequence, including the optional fields.
+        write!(out, "<url><loc>{ORIGIN}{}</loc><video:video>", e(path)).unwrap();
         write!(
             out,
-            "<url><loc>{ORIGIN}{}</loc><video:video><video:title>{title}</video:title>",
-            e(path)
+            "<video:thumbnail_loc>{ORIGIN}{poster}</video:thumbnail_loc>"
         )
         .unwrap();
+        write!(out, "<video:title>{title}</video:title>").unwrap();
+        write!(out, "<video:description>{description}</video:description>").unwrap();
+        if self.youtube().is_some() {
+            write!(out, "<video:player_loc>{link}</video:player_loc>").unwrap();
+            write!(out, "<video:duration>{}</video:duration>", self.duration).unwrap();
+        } else {
+            write!(out, "<video:content_loc>{link}</video:content_loc>").unwrap();
+        }
         if let Some(date) = &self.date {
             write!(
                 out,
@@ -132,17 +141,8 @@ impl Clip {
             )
             .unwrap();
         }
-        write!(out, "<video:description>{description}</video:description>").unwrap();
-        if self.youtube().is_some() {
-            write!(out,"<video:player_loc>{link}</video:player_loc><video:thumbnail_loc>{ORIGIN}{poster}</video:thumbnail_loc>").unwrap()
-        } else {
-            write!(out,"<video:thumbnail_loc>{ORIGIN}{poster}</video:thumbnail_loc><video:content_loc>{link}</video:content_loc>").unwrap()
-        }
         for tag in &self.tags {
             write!(out, "<video:tag>{}</video:tag>", e(tag)).unwrap();
-        }
-        if self.youtube().is_some() {
-            write!(out, "<video:duration>{}</video:duration>", self.duration).unwrap();
         }
         write!(out,r#"<video:family_friendly>yes</video:family_friendly><video:uploader info="{}">{}</video:uploader></video:video></url>"#,e(&self.profile),e(&self.author)).unwrap()
     }
@@ -223,6 +223,37 @@ pub async fn sitemap(db: &Client, out: &mut String) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_sitemap_obeys_the_schema_sequence_for_both_sources() {
+        let mut clip = Clip::parse(json!({
+            "title":"제목", "description":"설명", "poster":"/wp-content/uploads/2025/01/poster.jpg",
+            "link":"https://www.youtube.com/embed/abcdefghijk", "caption":"사진 설명",
+            "width":1280, "height":720, "duration":100, "date":"2025-01-01T02:00:00+00:00",
+            "author":"기자", "profile":"https://econmingle.com/author/example/", "tags":["첫째","둘째"]
+        }))
+        .unwrap();
+        let fields = |clip: &Clip| {
+            let mut out = String::new();
+            clip.map("/car/example/", &mut out);
+            out.split("<video:")
+                .skip(1)
+                .map(|s| s.split(['>', ' ']).next().unwrap())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(
+            fields(&clip),
+            "video thumbnail_loc title description player_loc duration publication_date tag tag family_friendly uploader"
+        );
+        clip.link = format!("{ORIGIN}/wp-content/uploads/2025/01/sample.mp4");
+        clip.date = None;
+        assert_eq!(
+            fields(&clip),
+            "video thumbnail_loc title description content_loc tag tag family_friendly uploader"
+        );
+    }
+
     #[test]
     fn only_release_proofs_can_load_an_external_player() {
         let clip=Clip::parse(json!({"title":"공개 영상","description":"검증 예시","poster":"/wp-content/uploads/2025/01/poster.jpg",
