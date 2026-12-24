@@ -3,7 +3,7 @@
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "infra/vultr"))
 import append_public as app
@@ -58,6 +58,48 @@ class Cutoff(unittest.TestCase):
                 with self.assertRaises(TransferError):
                     app.unchanged(None, tables, receipt, build)
             app.unchanged(None, tables, "a", b"one")
+
+
+class IncrementReader(unittest.TestCase):
+    def setUp(self):
+        self.env = dict(
+            ECON_TEST_RUN="12345678901", ECON_LOOP_PORT="4281", ECON_INTEGRATION_TEST="disposable"
+        )
+
+    def test_only_temporary_increment_reader_can_use_missing_view(self):
+        from offline_reader import increment_captions
+
+        for field, bad in (
+            ("ECON_TEST_RUN", ""),
+            ("ECON_LOOP_PORT", "4280"),
+            ("ECON_INTEGRATION_TEST", ""),
+        ):
+            sql = Mock()
+            with self.assertRaises(TransferError):
+                increment_captions({**self.env, field: bad}, sql)
+            sql.assert_not_called()
+
+    def test_old_copy_installs_only_caption_view_and_checks_read_only_grant(self):
+        from offline_reader import increment_captions
+
+        sql = Mock(side_effect=["t", "", "t"])
+        increment_captions(self.env, sql)
+        self.assertEqual(sql.call_count, 3)
+        migration = app.db.BASE / "site/migrations/039_captions.sql"
+        self.assertEqual(sql.call_args_list[1].args[0], migration.read_text())
+        self.assertIn("security_barrier", sql.call_args.args[0])
+        self.assertIn("has_table_privilege", sql.call_args.args[0])
+
+    def test_current_view_is_never_replaced_and_wrong_privileges_fail(self):
+        from offline_reader import increment_captions
+
+        sql = Mock(side_effect=["f", "t"])
+        increment_captions(self.env, sql)
+        self.assertEqual(sql.call_count, 2)
+        self.assertTrue(all(call.args[0].lstrip().startswith("SELECT") for call in sql.call_args_list))
+        for answers in (["f", "f"], ["t", "", "f"]):
+            with self.assertRaises(TransferError):
+                increment_captions(self.env, Mock(side_effect=answers))
 
 
 class Cause(unittest.TestCase):

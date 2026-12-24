@@ -157,12 +157,34 @@ def requests(env, inputs):
     return result
 
 
+def increment_captions(env, sql):
+    """Historical increment backups can predate the reader's caption view."""
+    require(
+        env.get("ECON_INTEGRATION_TEST") == "disposable"
+        and env.get("ECON_LOOP_PORT") == "4281"
+        and re.fullmatch(r"[0-9]{11}", env.get("ECON_TEST_RUN", "")),
+        "Expected isolated increment reader",
+    )
+    if sql("SELECT to_regclass('public.wp_caption_marks') IS NULL") == "t":
+        sql((db.BASE / "site/migrations/039_captions.sql").read_text())
+    require(
+        sql("""SELECT relkind='v' AND 'security_barrier=true'=ANY(reloptions)
+                AND has_table_privilege('newsroom',oid,'SELECT')
+                AND NOT has_table_privilege('newsroom',oid,'INSERT,UPDATE,DELETE,TRUNCATE')
+                FROM pg_class WHERE oid=to_regclass('public.wp_caption_marks')""")
+        == "t",
+        "Expected read-only caption view",
+    )
+
+
 @contextmanager
 def anonymous(source):
     compressed = scrubbed(source.env, source.sql)
     with db.empty_database() as env:
         sql = read_only(env, compressed)
         del compressed
+        # Only this fresh second database is adapted. Keep the verified restore untouched.
+        increment_captions(env, sql)
         require(
             sql("SELECT count(*) FROM published") == source.sql("SELECT count(*) FROM published"),
             "Reader copy count mismatch",
