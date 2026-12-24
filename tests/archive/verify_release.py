@@ -16,6 +16,7 @@ from time import monotonic
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
 
 from additions import options, supplement
+from body_text import expected_body, source_layouts
 from channels import extract
 from compare_reference import expected_search
 from line_breaks import cases as break_cases
@@ -112,10 +113,14 @@ def main():
 
     truth["publisher"] = identity()[0]
     frozen = {}
+    if args.evidence:
+        truth["layouts"] = source_layouts()
 
     def remember(p):
         assert p["id"] not in frozen
         p["links"] = article_links(p)
+        if args.evidence:
+            p["bodyText"] = expected_body(p, *truth["layouts"])
         # Capture the full-text estimate before compacting 10k articles to image blocks.
         p["readingTime"] = reading_time(p["doc"])
         p.pop("source", None)
@@ -139,7 +144,7 @@ def main():
         ]
     )
     start = monotonic()
-    count = images = choices = 0
+    count = images = choices = blocks = 0
     adequate = exact_wide = common = 0
     alternate = small = corrected = 0
     with subprocess.Popen(
@@ -152,6 +157,7 @@ def main():
                     ident = row["id"]
                     assert row["live"] == 1
                     post = frozen.pop(ident)
+                    blocks += len(post.get("bodyText", ()))
                     checks = []
                     try:
                         for amp in (False, True):
@@ -200,6 +206,7 @@ def main():
     assert not frozen and count == 10389 + len(extra)
     if evidence:
         evidence.finish(count)
+        print(blocks, "ordered text and caption blocks per release format", file=sys.stderr)
     print(
         "Cover inventory. At least 1200px and over 300k pixels",
         adequate,

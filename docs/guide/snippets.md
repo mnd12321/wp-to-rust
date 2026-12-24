@@ -29,11 +29,14 @@ set -euo pipefail
 umask 077
 python3 tests/archive/test_parity.py
 python3 tests/archive/test_story_facts.py
+python3 tests/archive/test_body_text.py
 python3 tests/archive/verify_public.py 4280 --evidence | node tests/amp/archive.mjs --combined --private-http
 python3 tests/archive/verify_release.py --evidence | node tests/amp/archive.mjs --combined --release --server
 python3 tests/archive/parity.py
 python3 tests/archive/compare_stories.py
 ```
+
+`--evidence`는 이관한 블록과 각 화면의 문단·소제목 수준·줄바꿈·사진 설명·영상 설명·기존 레이아웃 문구를 순서대로 대조한다. 갤러리는 원본의 사진과 문단으로 풀어 비교한다. 이관 표식만 있는 옛 광고 문단 두 종류는 제외한다. 내용과 지문은 이 검사에서 별도로 저장하지 않는다.
 
 중복된 제목·canonical·설명·공유 태그는 실패다. 검색 정보와 구조화 데이터, 구독 경로의 해시를 비교한다. 환경별로 달라야 하는 robots, 광고·검증 태그와 일반판에만 있는 AMP 연결은 각 검사에서 따로 확인한다. 대조 파일은 비공개 폴더에 번호와 해시만 보관한다.
 

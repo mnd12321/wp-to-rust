@@ -19,6 +19,7 @@ BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE / "tools/transfer"))
 import related
 from additions import options, supplement
+from body_text import compare_body, expected_body, source_layouts
 from compare_reference import check_original, expected_search, projected
 from ingest import TYPES
 from line_breaks import cases as break_cases
@@ -142,6 +143,9 @@ def inspect(post, amp, body, expected, *, release=False):
     ]:
         copy = copy.partition(delimiter)[0]
     assert not re.search(r"<p>\s*\[(?:with_ad|econ_ad)\s+[^]]+\]\s*</p>", unescape(copy), re.I)
+    if "layouts" in expected:
+        assert copy.endswith("</div>")
+        compare_body(post["bodyText"], copy.removesuffix("</div>"))
     if "links" not in post:
         post["links"] = article_links(post)
     assert list(internal_links(copy, post["path"])) == post["links"]
@@ -278,6 +282,7 @@ def main():
     expected["breaks"] = break_cases(expected["heads"])
     extra, evidence = supplement(args.increment, expected, "http", args.evidence)
     if evidence:
+        expected["layouts"] = source_layouts()
         expected["related"] = related.recommendations(chain(posts(), extra))
     sessions = local()
     clients = []
@@ -290,6 +295,8 @@ def main():
         ident = post["id"]
         checks = []
         try:
+            if evidence:
+                post["bodyText"] = expected_body(post, *expected["layouts"])
             optimized = 0
             for amp in (False, True):
                 html = fetch(sessions.http, post["path"] + ("?amp=1" if amp else ""))
@@ -301,18 +308,20 @@ def main():
                 checks[0][2],
                 checks[0][1],
                 optimized,
+                len(post.get("bodyText", ())),
                 json.dumps({"id": ident, "html": html}, ensure_ascii=False),
             )
         except Exception as exc:
             raise RuntimeError(f"HTTP comparison failed for post {ident}, AMP {amp}") from exc
 
-    count = images = choices = 0
+    count = images = choices = blocks = 0
     start = monotonic()
     todo = chain(posts(), extra)
     try:
         with ThreadPoolExecutor(4 if args.port == 4281 else 3, initializer=setup) as pool:
             while batch := list(islice(todo, 100)):
-                for ident, proof, n, optimized, line in pool.map(visit, batch):
+                for ident, proof, n, optimized, size, line in pool.map(visit, batch):
+                    blocks += size
                     if evidence:
                         evidence.add(ident, proof)
                     choices += optimized
@@ -335,6 +344,7 @@ def main():
     assert count == 10389 + len(extra)
     if evidence:
         evidence.finish(count)
+        print(blocks, "ordered text and caption blocks per HTTP format", file=sys.stderr)
     print(
         count * 2,
         "HTTP documents, metadata, bylines and",
