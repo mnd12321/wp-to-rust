@@ -39,7 +39,7 @@ python3 tools/transfer/import_images.py snapshot --snapshot "$SNAPSHOT_ID"
 - `python3 tools/transfer/storage_audit.py --target vultr --verify-bytes`로 등록된 주소의 철자·첨부 관계·보관 분류·중복·예외 4건과 로컬 파일 전체의 크기·해시를 대조한다. 경로 합계와 중복을 제외한 파일 크기 합계를 구분한다. DB·파일시스템 부가 용량은 별도다.
 - `python3 tests/archive/verify_media.py --phase all`로 비공개 터널의 모든 일반 이미지에 조건부 GET을 요청하고 일부는 HEAD와 범위 응답도 비교한다. 정적 예외는 위의 `verify_artifacts.py`에서 확인한다. `--phase all --increment "$capture"`는 추가 사진을 포함하며 추가분 전체의 HEAD와 범위 응답도 대조한다. `essential`은 필수 경로, `staged`는 현재까지 전송된 경로만 검사한다.
 - `python3 tests/archive/verify_pictures.py --target vultr --originals`는 개발 서버 안에서 모든 이관 경로·정적 예외·복구 별칭의 GET 본문, 길이, MIME, ETag와 SHA-256을 확인한다. `--sample`은 예외와 복구 주소를 모두 포함한다. 실행 중 릴리스나 공개 자료가 바뀌면 재시도한다. 실제 방문자 캐시와 외부 전송량은 측정하지 않는다.
-- `--resume`은 같은 배포에서 주소·해시·크기가 같은 성공 기록만 재사용한다. 변경 직후에는 새로 검사한다. 검사 결과와 재개 파일은 저장소에서 제외한다.
+- `verify_media.py --resume`은 같은 배포와 파일에 대한 개별 검사 기록을 재사용한다. `verify_pictures.py`의 전수 검사에 `--resume`을 붙이면 약 5천 건마다 개수와 지문을 Mac에 보관한다. 연결이 끊기면 같은 명령을 실행한다. 배포 폴더·실행 빌드·공개 상태·검사 코드·파일 목록이 달라지면 처음부터 읽는다. 성공하면 해당 중간 기록을 지운다. 파일 교체 후에는 옵션 없이 새로 검사한다.
 
 - `python3 tests/archive/verify_origin_xml.py`는 발행본의 신규 첨부·생성 썸네일을 접근 목록과 양방향으로 비교한다. 운영용 읽기 라우터에서 GET·HEAD·조건부·부분·WebP 선호 요청을 재생한다. 주소에 `uploads/preview/`가 포함된 생성 사진도 발행 중에만 보인다. `/preview/` 원고는 공개하지 않는다.
 
