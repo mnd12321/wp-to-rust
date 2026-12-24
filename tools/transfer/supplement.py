@@ -14,6 +14,11 @@ from increment_evidence import additions
 from ingest import Record
 from publication import ARCHIVE, require
 from snapshot_diff import STAMP, date, rows, valid_id
+from target import TransferError
+
+
+class ReceiptMismatch(TransferError):
+    """The stored receipt is valid, but identifies a different set of source records."""
 
 
 def difference(current, prior):
@@ -190,8 +195,12 @@ SET LOCAL lock_timeout='8s';
 SELECT pg_advisory_xact_lock(289222750);
 SELECT fingerprint FROM wp_append_receipts WHERE capture='{self.capture}';
 COMMIT;""")
-        require(result in ("", code), "Different evidence already recorded under this capture")
-        return bool(result)
+        if result == "":
+            return False
+        require(isinstance(result, str) and re.fullmatch("[0-9a-f]{64}", result), "Invalid receipt")
+        if result != code:
+            raise ReceiptMismatch("Different evidence already recorded under this capture")
+        return True
 
     def script(self, articles, threads, assets, *, commit=False, expect=None):
         code = self.digest(articles, threads, assets)

@@ -6,9 +6,15 @@ fall back to private paths. Byte-level verification is a separate private HTTP c
 
 import argparse
 import json
+import re
+import subprocess
 import sys
+from contextlib import contextmanager
 from datetime import datetime
 from html import unescape
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import restore_check as db
 from bundle import apply_bundle
@@ -19,12 +25,89 @@ from publication import ARCHIVE, require
 from target import TransferError
 
 
+class Rejected(TransferError):
+    """Only the specific, expected guard can satisfy a negative drill."""
+
+
+def diagnose(stderr):
+    # Never echo COPY rows, SQL parameters, relation names or driver diagnostics.
+    errors = re.findall(rb"(?m)^ERROR:[ \t]+([0-9A-Z]{5}):[ \t]+([^\r\n]*)", stderr)
+    if len(errors) == 1:
+        code, reason = errors[0]
+        if code == b"55P03" and re.fullmatch(rb'could not obtain lock on relation "[a-z_]+"', reason):
+            return "busy"
+        if code == b"P0001":
+            if reason == b"Missing imported article or invalid thread":
+                return "thread"
+            if reason == b"Append checkpoint changed":
+                return "checkpoint"
+    return "unrecognized"
+
+
+@contextmanager
+def expected_rejection(reason):
+    try:
+        yield
+    except Rejected as exc:
+        require(str(exc) == reason, "Unexpected cause of restored transaction failure")
+    else:
+        raise TransferError("Invalid restored transaction was accepted")
+
+
 class Replica:
     def __init__(self, env):
-        self.env = env
+        require(
+            env.get("ECON_INTEGRATION_TEST") == "disposable"
+            and re.fullmatch("[0-9]{11}", env.get("ECON_TEST_RUN", "")),
+            "Exclusive validation belongs to the disposable restore only",
+        )
+        self.env = env.copy()
+
+    def _plain(self, statement):
+        return db.run(["site/ops/psql.sh", "-qAt"], self.env, statement.encode()).decode().strip()
 
     def sql(self, statement):
-        return db.run(["site/ops/psql.sh", "-qAt"], self.env, statement.encode()).decode().strip()
+        if "NOWAIT;" not in statement:
+            return self._plain(statement)
+        require(
+            statement.startswith("\\set ON_ERROR_STOP on\nBEGIN;\n")
+            and statement.endswith(("\nCOMMIT;\n", "\nROLLBACK;\n")),
+            "Expected a bounded restore transaction",
+        )
+        locks = re.findall(
+            r"(?m)^LOCK TABLE ([a-z_,\n ]+) IN SHARE ROW EXCLUSIVE MODE NOWAIT;", statement
+        )
+        require(
+            len(locks) == statement.count("NOWAIT;")
+            and all(re.fullmatch("[a-z_]+", t.strip()) for group in locks for t in group.split(",")),
+            "Unknown lock inventory",
+        )
+        for attempt in range(3):
+            proc = subprocess.run(
+                ["site/ops/psql.sh", "-qAt", "-v", "VERBOSITY=verbose"],
+                cwd=db.BASE,
+                env=self.env,
+                input=statement.encode(),
+                capture_output=True,
+                timeout=500,
+            )
+            if not proc.returncode:
+                return proc.stdout.decode().strip()
+            kind = diagnose(proc.stderr) if proc.returncode == 3 else "unrecognized"
+            if kind in ("thread", "checkpoint"):
+                raise Rejected(kind)
+            require(kind == "busy", "Unexpected restored transaction failure")
+            if attempt == 2:
+                break
+            # All statements ran inside a transaction that failed to take a
+            # NOWAIT lock. Let automatic maintenance on restored tables finish.
+            # Never retry a network error, ambiguous commit, or the live target.
+            self._plain(
+                "BEGIN;SET LOCAL lock_timeout='90s';LOCK TABLE "
+                + ",".join(locks)
+                + " IN SHARE ROW EXCLUSIVE MODE;ROLLBACK;"
+            )
+        raise TransferError("Restore is busy")
 
 
 def tags(capture):
@@ -169,24 +252,16 @@ def run(label, capture, proof, feeds=None):
         initial(sql, posts)
         require(db.db_digest(sql, tables) == checkpoint, "Dry run changed restored state")
         broken = [dict(threads[0], total=1), *threads[1:]]
-        try:
-            apply_bundle(target, posts, broken, images, commit=True)
-        except TransferError:
-            pass
-        else:
-            raise TransferError("Invalid final stage was accepted")
+        with expected_rejection("thread"):
+            apply_bundle(target, posts, broken, images, commit=True, expect=(epoch, predicted[0]))
         require(db.db_digest(sql, tables) == checkpoint, "Late rejection leaked data or consumed an ID")
         initial(sql, posts)
         print(
             "Full rollback and late thread rejection left the complete DB and sequences unchanged",
             flush=True,
         )
-        try:
+        with expected_rejection("checkpoint"):
             apply_bundle(target, posts, threads, images, expect=(epoch + 1, predicted[0]))
-        except TransferError:
-            pass
-        else:
-            raise TransferError("A stale publication checkpoint was accepted")
         print("Conflicting publication checkpoint rejected", flush=True)
         stable = None
         for attempt in range(2):

@@ -9,6 +9,25 @@ from test_bundle import example
 
 
 class Later(unittest.TestCase):
+    def test_only_a_different_well_formed_receipt_proves_a_conflict(self):
+        from supplement import ReceiptMismatch
+
+        batch = Increment("20260203T130020Z", [], [], [])
+        packet = example()
+        receipt = batch.digest(*packet)
+        self.assertFalse(batch.status(Mock(return_value=""), *packet))
+        self.assertTrue(batch.status(Mock(return_value=receipt), *packet))
+        with self.assertRaises(ReceiptMismatch):
+            batch.status(Mock(return_value="a" * 64), *packet)
+        for query in (
+            Mock(side_effect=TransferError("connection lost")),
+            Mock(return_value=receipt[:-1]),
+            Mock(return_value=receipt + "\n" + receipt),
+        ):
+            with self.assertRaises(TransferError) as failure:
+                batch.status(query, *packet)
+            self.assertNotIsInstance(failure.exception, ReceiptMismatch)
+
     def test_overlap_needs_identical_ids_and_images(self):
         packets = [{"id": 1, "path": "/a/"}, {"id": 2, "path": "/b/"}]
         threads = [{"article": 1}, {"article": 2}]

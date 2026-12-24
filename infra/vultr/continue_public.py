@@ -5,8 +5,6 @@ receipt lookup require --target vultr. Never touches the source or changes DNS.
 """
 
 import argparse
-import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -20,75 +18,10 @@ from increment_evidence import data
 from ingest import stage
 from press import verify_objects
 from publication import ARCHIVE, require
+from supplement import ReceiptMismatch
 from target import Target, TransferError
 from verify_increment import check
 from verify_media import revision
-
-
-class Rejected(TransferError):
-    """Only the specific, expected guard can satisfy a negative drill."""
-
-
-def diagnose(stderr):
-    # Never echo COPY rows, SQL parameters, relation names or driver diagnostics.
-    state = re.search(rb"(?m)^ERROR:\s+([0-9A-Z]{5}):\s+([^\r\n]*)", stderr)
-    if state:
-        code, reason = state.groups()
-        if code == b"55P03" and reason.startswith(b"could not obtain lock on relation "):
-            return "busy"
-        if code == b"P0001":
-            if reason == b"Missing imported article or invalid thread":
-                return "thread"
-            if reason == b"Append checkpoint changed":
-                return "checkpoint"
-    return "unrecognized"
-
-
-class Scratch(drill.Replica):
-    def sql(self, statement):
-        if "NOWAIT;" not in statement:
-            return super().sql(statement)
-        require(
-            self.env.get("ECON_INTEGRATION_TEST") == "disposable"
-            and re.fullmatch("[0-9]{11}", self.env.get("ECON_TEST_RUN", ""))
-            and statement.startswith("\\set ON_ERROR_STOP on\nBEGIN;\n"),
-            "Exclusive validation belongs to the disposable restore only",
-        )
-        locks = re.findall(
-            r"(?m)^LOCK TABLE ([a-z_,\n ]+) IN SHARE ROW EXCLUSIVE MODE NOWAIT;", statement
-        )
-        require(
-            locks
-            and all(re.fullmatch("[a-z_]+", t.strip()) for group in locks for t in group.split(",")),
-            "Unknown lock inventory",
-        )
-        for attempt in range(3):
-            proc = subprocess.run(
-                ["site/ops/psql.sh", "-qAt", "-v", "VERBOSITY=verbose"],
-                cwd=db.BASE,
-                env=self.env,
-                input=statement.encode(),
-                capture_output=True,
-                timeout=500,
-            )
-            if not proc.returncode:
-                return proc.stdout.decode().strip()
-            kind = diagnose(proc.stderr)
-            if kind in ("thread", "checkpoint"):
-                raise Rejected(kind)
-            require(
-                kind == "busy" and attempt < 2,
-                "Restored transaction rejected without a recognized test result",
-            )
-            # All statements ran inside a transaction that failed to take a
-            # NOWAIT lock. Let automatic maintenance on restored tables finish.
-            # Never retry a network error, ambiguous commit, or the live target.
-            super().sql(
-                "BEGIN;SET LOCAL lock_timeout='90s';LOCK TABLE "
-                + ",".join(locks)
-                + " IN SHARE ROW EXCLUSIVE MODE;ROLLBACK;"
-            )
-        raise TransferError("Restore is busy")
 
 
 def counts(plan, result):
@@ -99,7 +32,7 @@ def drill_copy(args, plan):
     dump, digest = db.verified_dump(args.dump)
     summary, _ = db.offline_input(dump, digest)
     with db.empty_database() as env:
-        target = Scratch(env)
+        target = drill.Replica(env)
         sql = target.sql
         db.restore_database(env, dump, sql)
         tables = set(sql(db.INVENTORY_SQL).splitlines())
@@ -123,12 +56,8 @@ def drill_copy(args, plan):
             (damaged, before[3], "thread"),
             (threads, before[3] + 1, "checkpoint"),
         ]:
-            try:
+            with drill.expected_rejection(reason):
                 plan.step.transact(target, posts, altered, assets, commit=True, expect=(epoch, trial[0]))
-            except Rejected as exc:
-                require(str(exc) == reason, "Failure in an earlier stage does not prove final rollback")
-                continue
-            raise TransferError("Unexpected success with a damaged thread or stale checkpoint")
         require(
             not plan.status(sql) and db.db_digest(sql, tables) == summary, "Late rejection leaked state"
         )
@@ -143,7 +72,7 @@ def drill_copy(args, plan):
         require(plan.status(sql), "Missing committed receipt")
         try:
             plan.step.status(sql, [dict(posts[0], hash="f" * 64), *posts[1:]], threads, assets)
-        except TransferError:
+        except ReceiptMismatch:
             pass
         else:
             raise TransferError("Mismatched lookup accepted")

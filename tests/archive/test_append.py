@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "infra/vultr"))
 import append_public as app
+import rehearse_increment as drill
 from target import TransferError
 
 CAPTURE = "20260814T010000Z"
@@ -103,13 +104,79 @@ class IncrementReader(unittest.TestCase):
 
 
 class Cause(unittest.TestCase):
+    env = {"ECON_TEST_RUN": "12345678901", "ECON_INTEGRATION_TEST": "disposable"}
+    tx = (
+        "\\set ON_ERROR_STOP on\nBEGIN;\n"
+        "LOCK TABLE articles,media IN SHARE ROW EXCLUSIVE MODE NOWAIT;\nCOMMIT;\n"
+    )
+    busy = b'ERROR:  55P03: could not obtain lock on relation "articles"'
+
+    def test_retry_only_for_a_confirmed_local_transaction_lock(self):
+        locked = Mock(returncode=3, stderr=self.busy)
+        saved = Mock(returncode=0, stdout=b"1 1 0\n")
+        with (
+            patch("subprocess.run", side_effect=[locked, saved]) as attempt,
+            patch.object(drill.db, "run", return_value=b"") as barrier,
+        ):
+            self.assertEqual(drill.Replica(self.env).sql(self.tx), "1 1 0")
+            self.assertEqual(attempt.call_count, 2)
+            for call in attempt.call_args_list:
+                self.assertEqual(call.kwargs["input"], self.tx.encode())
+            barrier.assert_called_once()
+            self.assertIn(
+                b"LOCK TABLE articles,media IN SHARE ROW EXCLUSIVE MODE;ROLLBACK;",
+                barrier.call_args.args[2],
+            )
+        with (
+            patch("subprocess.run", return_value=locked) as attempt,
+            patch.object(drill.db, "run", return_value=b"") as barrier,
+            self.assertRaises(TransferError),
+        ):
+            drill.Replica(self.env).sql(self.tx)
+        self.assertEqual(attempt.call_count, 3)
+        self.assertEqual(barrier.call_count, 2)
+        for code, message in [(2, self.busy), (3, b"connection lost"), (3, b"ERROR:  55P03: timeout")]:
+            with (
+                patch("subprocess.run", return_value=Mock(returncode=code, stderr=message)) as attempt,
+                patch.object(drill.db, "run") as barrier,
+                self.assertRaises(TransferError),
+            ):
+                drill.Replica(self.env).sql(self.tx)
+            attempt.assert_called_once()
+            barrier.assert_not_called()
+
+    def test_damaged_thread_and_checkpoint_need_their_own_failure(self):
+        with drill.expected_rejection("thread"):
+            raise drill.Rejected("thread")
+        for error in (drill.Rejected("checkpoint"), TransferError("transport"), None):
+            with self.assertRaises(TransferError), drill.expected_rejection("thread"):
+                if error:
+                    raise error
+
+    def test_no_retry_path_for_unrecognized_projects_or_lock_statements(self):
+        for env, tx in [
+            ({}, self.tx),
+            ({}, "SELECT 1;"),
+            (dict(self.env, ECON_TEST_RUN="other"), self.tx),
+            (self.env, self.tx.replace("BEGIN;", "")),
+            (self.env, self.tx.replace("COMMIT;", "")),
+            (self.env, self.tx.replace("media", "other.media")),
+            (self.env, self.tx.replace("COMMIT;", "SELECT 1 FOR UPDATE NOWAIT;\nCOMMIT;")),
+        ]:
+            with patch("subprocess.run") as attempt, patch.object(drill.db, "run") as query:
+                with self.assertRaises(TransferError):
+                    drill.Replica(env).sql(tx)
+            attempt.assert_not_called()
+            query.assert_not_called()
+
     def test_expected_rollback_is_not_a_transport_or_lock_failure(self):
-        from continue_public import diagnose
+        from rehearse_increment import diagnose
 
         for error, kind in [
             (b'ERROR:  55P03: could not obtain lock on relation "example"', "busy"),
             (b"ERROR:  55P03: canceling statement due to lock timeout", "unrecognized"),
             (b"ERROR:  P0001: Append checkpoint changed\nCONTEXT: detail", "checkpoint"),
+            (b"ERROR:  P0001: Append checkpoint changed\nERROR:  XX000: unknown", "unrecognized"),
             (b"ERROR:  P0001: Missing imported article or invalid thread", "thread"),
             (b"ERROR:  00000: Append checkpoint changed", "unrecognized"),
             (b"DETAIL:  P0001: Append checkpoint changed", "unrecognized"),
