@@ -7,7 +7,10 @@ from target import TransferError
 
 # Expose only these templates. User data is hex encoded before composition.
 DROP = {
+    "supplement.sql": ("labels", "approved", "raw"),
+    "routes.sql": ("owners", "proposed", "raw"),
     "assets.sql": ("matched", "incoming", "raw"),
+    "search_reference.sql": ("additions", "incoming", "evidence", "raw"),
     "articles.sql": ("notes", "blocks", "planned", "batch", "raw"),
     "comments.sql": ("incoming", "batch", "raw"),
 }
@@ -71,6 +74,32 @@ END$$;
 """
 
 
+def search_stage(articles):
+    rows = []
+    for p in articles:
+        if "reference" not in p:
+            continue
+        ref = p["reference"]
+        if (
+            not isinstance(ref, dict)
+            or ref.get("article") != p["id"]
+            or ref.get("path") != p["path"]
+            or ref.get("source") != p["hash"]
+            or ref.get("review") is not False
+            or not isinstance(ref.get("defaults"), dict)
+            or not set(ref["defaults"]) <= {"seoDescription"}
+        ):
+            raise TransferError("Incompatible supplemental metadata")
+        rows.append(ref)
+    if not rows:
+        return ""
+    body = stage("search_reference.sql", rows)
+    marker = "SELECT count(*) FROM additions;"
+    if body.count(marker) != 1:
+        raise TransferError("Unexpected reference stage")
+    return body.replace(marker, r"SELECT count(*) AS appended_search_count FROM additions \gset")
+
+
 def transaction(articles, threads, assets, *, commit=False, expect=None):
     if type(commit) is not bool or not (0 < len(articles) <= 500) or len(articles) != len(threads):
         raise TransferError("Unexpected incremental batch size")
@@ -81,6 +110,7 @@ def transaction(articles, threads, assets, *, commit=False, expect=None):
         + append_guard(articles, assets, expect)
         + stage("assets.sql", media_payload(assets))
         + stage("articles.sql", articles)
+        + search_stage(articles)
         + stage("comments.sql", threads)
     )
     if len(text) > 64 * 1024 * 1024:

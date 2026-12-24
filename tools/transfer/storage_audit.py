@@ -106,7 +106,17 @@ def backup_rows(rows, sql):
     return objects
 
 
-def candidate_files(sql):
+def fresh_objects(rows, objects):
+    # Preserve the original pack boundaries. A shared hash still belongs to
+    # the base archive and never forces a second copy of a complete pack.
+    seen = {digest for digest, _ in objects.values()}
+    for (sha,) in rows:
+        require(isinstance(sha, bytes) and len(sha) == 32, "Unconfirmed base image in archive")
+        seen.discard(sha.hex())
+    return {key: v for key, v in objects.items() if v[0] in seen}
+
+
+def candidate_files(sql, *, capture=None):
     """Never authorize an offload. A copy of this subset is not a full media backup."""
     index = ARCHIVE / "image-plan.sqlite"
     require(index.is_file() and index.resolve() == index, "Missing protected index")
@@ -119,6 +129,17 @@ def candidate_files(sql):
         rows = list(db.execute(SOURCE + " AND f." + include, (b"\x00" * 32, b"\xff" * 32)))
         require(n > 0 and len(rows) == n, "Unaccounted archive candidate")
         objects = backup_rows(rows, sql)
+        if capture:
+            from increment_evidence import uploads
+            from snapshot_diff import STAMP, date
+
+            date(capture, STAMP)
+            records = uploads(ARCHIVE / "increments" / capture)
+            extra = verify_supplement(sql, records)
+            additions = fresh_objects(db.execute("SELECT sha FROM progress WHERE committed=1"), extra)
+            require(objects.keys().isdisjoint(additions), "Earlier object cannot be replaced")
+            objects.update(additions)
+            print("Additional paths", len(records), "new backup objects", len(additions), flush=True)
         print(
             "Recovery subset",
             n,
@@ -158,11 +179,49 @@ def static(target):
     return total
 
 
-def verify(target, db, physical, readback=None):
+def supplemental(records):
+    return {
+        r.fingerprint: (
+            hashlib.sha256(r.path.encode()).hexdigest(),
+            r.mime,
+            r.action,
+            r.digest,
+            r.size,
+            names(r.owners),
+            0,
+        )
+        for r in records
+    }
+
+
+def verify_supplement(sql, records):
+    wanted = supplemental(records)
+    if not wanted:
+        return {}
+    require(
+        len(wanted) == len(records)
+        and all(len(key) == 64 and set(key) <= set("0123456789abcdef") for key in wanted),
+        "Unexpected supplemental route keys",
+    )
+    keys = ",".join("'" + key + "'" for key in wanted)
+    actual = sql(LOCAL_ROUTES + "r.path_hash IN (" + keys + ");")
+    objects = {}
+    for row in actual.splitlines():
+        compare(wanted, row.split("|"), objects)
+    require(
+        not wanted and len(objects) == len({r.digest for r in records}),
+        "Incomplete supplemental registry",
+    )
+    return objects
+
+
+def verify(target, db, physical, readback=None, *, extras=()):
     begin = monotonic()
     status = target.sql("SELECT count(*),(SELECT count(*) FROM wp_offloaded) FROM wp_image_routes")
     wanted = db.execute("SELECT count(*) FROM src.files WHERE bytes>0 AND ext<>'svg'").fetchone()[0]
-    require(status == f"{wanted}|0", "Destination is not the complete all-local catalog")
+    extra = supplemental(extras)
+    require(len(extra) == len(extras), "Repeated supplemental route")
+    require(status == f"{wanted + len(extra)}|0", "Destination is not the complete all-local catalog")
     require(
         db.execute("SELECT count(*) FROM progress").fetchone()[0] == wanted, "Source receipts incomplete"
     )
@@ -172,6 +231,9 @@ def verify(target, db, physical, readback=None):
     for digit in "0123456789abcdef":
         lo, hi = digit + "0" * 63, digit + "f" * 63
         group = dict(expected(row) for row in db.execute(SOURCE, (bytes.fromhex(lo), bytes.fromhex(hi))))
+        additional = {k: v for k, v in extra.items() if k.startswith(digit)}
+        require(group.keys().isdisjoint(additional), "New upload collides with an older route")
+        group.update(additional)
         received = target.sql(SQL.format(lo=lo, hi=hi))
         for record in received.splitlines():
             action, n = compare(group, record.split("|"), objects)
@@ -179,7 +241,7 @@ def verify(target, db, physical, readback=None):
             logical += n
         require(not group, "Missing destination path")
         print("Compared", sum(counters.values()), "routes", round(monotonic() - begin), "s", flush=True)
-    require(sum(counters.values()) == wanted, "Route count drift")
+    require(sum(counters.values()) == wanted + len(extra), "Route count drift")
     require(
         len({sha for sha, n in objects.values()}) == len(objects),
         "Multiple objects for the same image content",
@@ -188,7 +250,8 @@ def verify(target, db, physical, readback=None):
     total = logical + original
     allocated = sum(n for _, n in objects.values()) + original
     catalog = db.execute("SELECT count(*),sum(bytes) FROM src.files").fetchone()
-    require(catalog == (wanted + 4, total), "Catalog totals disagree")
+    require(catalog == (wanted + 4, total - sum(r.size for r in extras)), "Catalog totals disagree")
+    wanted += len(extra)
     print("Static exceptions 4, normal routes", dict(counters), flush=True)
     print(
         "All URLs",
@@ -234,17 +297,25 @@ def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("--target", choices=["vultr"], required=True)
     cli.add_argument("--verify-bytes", action="store_true")
+    cli.add_argument("--increment")
     args = cli.parse_args()
-    audit(Target(args.target), args.verify_bytes)
+    audit(Target(args.target), args.verify_bytes, capture=args.increment)
 
 
-def audit(target, physical, readback=None):
+def audit(target, physical, readback=None, *, capture=None):
+    from increment_evidence import uploads
+    from snapshot_diff import STAMP, date
+
+    extras = []
+    if capture:
+        date(capture, STAMP)
+        extras = uploads(ARCHIVE / "increments" / capture)
     index = ARCHIVE / "image-plan.sqlite"
     require(index.is_file() and index.resolve() == index, "Missing protected index")
     with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True, timeout=45)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("ATTACH DATABASE ? AS src", (checked_catalog()[0].as_uri() + "?mode=ro&immutable=1",))
-        verify(target, db, physical, readback)
+        verify(target, db, physical, readback, extras=extras)
 
 
 if __name__ == "__main__":

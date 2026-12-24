@@ -22,8 +22,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/transfer"))
 from catalog import encode_route
-from ingest import TYPES, recognized
+from increment_evidence import uploads
+from ingest import TYPES, recognized, wire_name
 from publication import ARCHIVE, require
+from snapshot_diff import STAMP, date
 from target import TransferError, checked_catalog, private_argv
 
 WORKERS = 4
@@ -115,7 +117,31 @@ def rows(source, phase):
     return result
 
 
-def prepare(row, release):
+def supplemental_rows(records):
+    result = []
+    seen = set()
+    for r in records:
+        name = wire_name(r.path)
+        key, wire = encode_route(name)
+        ext = name.rsplit(".", 1)[-1].lower()
+        require(
+            r.fingerprint == key.hex()
+            and key not in seen
+            and wire == r.path
+            and TYPES.get(ext) == r.mime
+            and type(r.size) is int
+            and r.size > 0
+            and re.fullmatch(r"[0-9a-f]{64}", r.digest),
+            "Invalid supplemental receipt",
+        )
+        digest = bytes.fromhex(r.digest)
+        result.append((key, name, wire, ext, r.size, digest, r.size, digest))
+        seen.add(key)
+    require(result, "No additional images")
+    return result
+
+
+def prepare(row, release, *, force_sample=False):
     key, name, wire, ext, n, known, actual, sha = row
     require(
         encode_route(name) == (key, wire)
@@ -128,7 +154,7 @@ def prepare(row, release):
         and known in (None, sha),
         "Changed upload receipt",
     )
-    sample = key[0] == 0
+    sample = force_sample or key[0] == 0
     ticket = hashlib.sha256(
         b"private-url-1\0" + release + b"\0" + wire.encode() + b"\0" + sha + n.to_bytes(8, "big")
     ).digest()
@@ -144,6 +170,12 @@ def run(opts):
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("ATTACH DATABASE ? AS src", (checked_catalog()[0].as_uri() + "?mode=ro&immutable=1",))
         batch = rows(db, opts.phase)
+    supplemental = 0
+    if opts.increment:
+        date(opts.increment, STAMP)
+        added = supplemental_rows(uploads(ARCHIVE / "increments" / opts.increment))
+        supplemental = len(added)
+        batch = added + batch
     if opts.limit:
         batch = batch[: opts.limit]
     store = ARCHIVE / "private-url-checks.sqlite"
@@ -162,8 +194,8 @@ def run(opts):
         with ThreadPoolExecutor(WORKERS, initializer=worker, initargs=(opts.rate,)) as pool:
             for offset in range(0, expected, 1000):
                 pending = []
-                for record in batch[offset : offset + 1000]:
-                    item = prepare(record, mark)
+                for i, record in enumerate(batch[offset : offset + 1000], offset):
+                    item = prepare(record, mark, force_sample=i < supplemental)
                     if checked.get(item[-1]) == int(item[-2]):
                         reused += 1
                         sampled += int(item[-2])
@@ -207,9 +239,12 @@ def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("--phase", choices=["essential", "staged", "all"], required=True)
     cli.add_argument("--resume", action="store_true")
+    cli.add_argument("--increment", help="Add the supplemental image ledger and sample all of it")
     cli.add_argument("--limit", type=int, default=0)
     cli.add_argument("--rate", type=int, default=60, help="maximum combined requests per second")
     args = cli.parse_args()
+    if args.increment and args.phase != "all":
+        cli.error("--increment requires --phase all")
     require(4 <= args.rate <= 100 and args.limit >= 0, "Invalid request budget")
     lock = ARCHIVE / "private-url-checks.lock"
     require(lock.resolve() == lock and not lock.is_symlink(), "Invalid audit lock")

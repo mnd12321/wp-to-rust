@@ -11,7 +11,7 @@ from search_reference import FIELDS, inventory
 from target import Target
 
 
-def expected_search(name):
+def expected_search(name, pair=None):
     file = ARCHIVE / ("search-reference-" + name + ".jsonl")
     target = Target(name)
     if not file.is_file():
@@ -26,11 +26,19 @@ def expected_search(name):
     assert db
     heads = inventory()
     lookup = {}
-    for raw in file.read_bytes().splitlines():
-        row = json.loads(raw)
+    records = list(map(json.loads, file.read_bytes().splitlines()))
+    additional = {}
+    if pair:
+        from additions import capture
+
+        _, packets, _, additional, _ = capture(pair)
+        assert not additional.keys() & heads.keys()
+        records.extend(p["reference"] for p in packets if "reference" in p)
+    for row in records:
         i = row["article"]
         assert i not in lookup
-        h = {k: heads[i].get(k) for k in FIELDS}
+        head = additional[i] if i in additional else heads[i]
+        h = {k: head.get(k) for k in FIELDS}
         proof = sha256(json.dumps(h, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         assert proof == row["proof"]
         pic = row.get("picture") or {}

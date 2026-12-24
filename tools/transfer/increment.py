@@ -4,17 +4,20 @@ import argparse
 import json
 import re
 import sys
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from html import unescape
 from xml.etree import ElementTree as ET
 
-from catalog import encode_route
+from catalog import encode_route, lookup, open_catalog
+from increment_evidence import additions, uploads, verify_discussions
 from ingest import wire_name
 from press import package
 from publication import ARCHIVE, ORIGIN, check_post, digest, media_rows, require
-from search_reference import identity
+from search_reference import FIELDS, Text, identity, picture, retained
 from snapshot_diff import STAMP, audit, date, distinct, index, local, rows, valid_id
-from target import TransferError
+from target import TransferError, checked_catalog
 
 SM = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
 IMAGE = "{http://www.google.com/schemas/sitemap-image/1.1}"
@@ -104,6 +107,8 @@ def routes(posts, assets):
             if b["kind"] == "image":
                 needed.add(b["asset"])
                 collect(b["variant"])
+        if sharing := p.get("reference", {}).get("picture"):
+            collect(sharing["wire"])
         for image in p.get("images", []):
             collect(image)
     require({a["id"] for a in assets} == needed and len(assets) == len(needed), "Wrong attachment set")
@@ -179,6 +184,9 @@ def prepare(capture):
     _, changes = audit(capture)
     current = index(rows(ARCHIVE / "refreshed" / f"{capture}.jsonl.gz"))
     folder = ARCHIVE / "increments" / capture
+    if "comments" in changes or additions(folder):
+        verified = verify_discussions(folder, current)
+        require(set(changes.pop("comments", [])) == set(verified), "Different discussion ownership")
     report = load(folder / "result.json")
     require(
         not report["failures"]
@@ -198,7 +206,91 @@ def prepare(capture):
     return folder, posts, comments
 
 
-def proofs(folder, stamp, posts):
+def archived_description(post, text):
+    """Keep a verified automatic snippet if a whole extra word fits exactly at 160.
+
+    The legacy renderer could drop that last word. Never edit a saved revision
+    or assume this for descriptions not proven by the archived public head.
+    """
+    doc = post["doc"]
+    if (
+        post["searchReview"]
+        or doc.get("seoDescription")
+        or doc.get("excerpt")
+        or not 120 <= len(text) < 159
+        or text != " ".join(text.split())
+        or not retained(text, doc["blocks"])
+    ):
+        return None
+    for block in doc["blocks"]:
+        if block.get("kind") != "paragraph":
+            continue
+        line = " ".join("".join(Text(block["html"]).parts).split())
+        if (
+            len(line) > 161
+            and line.startswith(text + " ")
+            and line[160] == " "
+            and " " not in line[len(text) + 1 : 160]
+        ):
+            return text
+    return None
+
+
+def reference_for(p, head, photos):
+    identity(p, head)
+    featured = p["doc"]["featured"]
+    share = picture(head, photos[featured], featured)
+    defaults = {}
+    if previous := archived_description(p, head["description"]):
+        defaults["seoDescription"] = previous
+    if not share and not defaults:
+        return None
+    fields = {k: head.get(k) for k in FIELDS}
+    proof = sha256(json.dumps(fields, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    return dict(
+        article=p["id"],
+        path=p["path"],
+        source=p["hash"],
+        proof=proof,
+        defaults=defaults,
+        review=False,
+        picture=share,
+    )
+
+
+def verify_sharing(posts, extras):
+    pictures = [p["reference"]["picture"] for p in posts if p.get("reference", {}).get("picture")]
+    if not pictures:
+        return
+    more = {r.fingerprint: r for r in extras}
+    with closing(open_catalog(checked_catalog()[0])) as db:
+        for pic in pictures:
+            if pic["key"] in more:
+                record = more[pic["key"]]
+                require(
+                    record.action == "keep" and record.path == pic["wire"], "Unexpected sharing image"
+                )
+                owners = record.owners
+            else:
+                item = lookup(db, bytes.fromhex(pic["key"]))
+                require(
+                    item and item["proposal"] == "keep" and item["bytes"] > 0,
+                    "Unavailable sharing image",
+                )
+                owners = json.loads(item["owners"])
+            require(
+                any(
+                    n == pic["featured"]
+                    and kind != "original"
+                    and not kind.startswith("webp:")
+                    and [w, h] == [pic["width"], pic["height"]]
+                    for n, kind, w, h in owners
+                ),
+                "Different featured photo or size. Review sharing image.",
+            )
+
+
+def proofs(folder, stamp, posts, media):
     date(stamp, STAMP)
     require(stamp >= folder.name, "Stale evidence directory")
     root = folder / stamp
@@ -211,17 +303,22 @@ def proofs(folder, stamp, posts):
         maps.update(batch)
     news = read_map(local(root / "news-sitemap.xml").read_bytes())
     items = []
+    photos = {m["id"]: m for m in media}
     for key, p in posts.items():
         head, _ = load(root / ("head.json" if len(posts) == 1 else f"head-{key}.json"))
-        identity(p, head)
-        items.append(package(p, pair(p, maps, news, now), {}))
+        record = package(p, pair(p, maps, news, now), {})
+        if reference := reference_for(p, head, photos):
+            record["reference"] = reference
+        items.append(record)
     return items
 
 
 def inspect(capture, proof=None):
     folder, posts, comments = prepare(capture)
-    selected = proofs(folder, proof, posts) if proof else list(posts.values())
-    media = list(media_rows((folder,)).values())
+    extra = uploads(folder)
+    media = list(media_rows((folder,), extras=extra).values())
+    selected = proofs(folder, proof, posts, media) if proof else list(posts.values())
+    verify_sharing(selected, extra)
     links = routes(selected, media)
     return selected, comments, media, links
 

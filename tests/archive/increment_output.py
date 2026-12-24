@@ -149,6 +149,7 @@ def check_pages(sql, get, packets, media, folder, proof, validate, feeds=None):
         pages={},
         prior={},
         heads=old,
+        reference={p["id"]: p["reference"] for p in packets if "reference" in p},
         video=set(),
         counts={i: 0 for i in rows},
         authors=dict(

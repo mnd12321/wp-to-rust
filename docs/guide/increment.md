@@ -1,6 +1,6 @@
 # 기준 시점 이후 추가 글 시험
 
-기존 글·댓글의 차이가 없고 새 글만 생긴 경우다. [최초 이관](import.md)과 [검색 자료](snippets.md)는 덮어쓰지 않는다. 작업 디렉터리는 저장소 루트이며 `capture`와 `proof`는 각각 공개 메타와 공개 페이지를 수집한 UTC 시각(`YYYYMMDDTHHMMSSZ`)이다.
+기존 글·댓글의 차이가 없고 새 글만 생긴 **첫 추가**에 적용한다. 이미 추가한 글이 있는 경우 [누적 이관](continuation.md)을 따른다. [최초 이관](import.md)과 [검색 자료](snippets.md)는 덮어쓰지 않는다. 작업 디렉터리는 저장소 루트이며 `capture`와 `proof`는 각각 공개 메타와 공개 페이지를 수집한 UTC 시각(`YYYYMMDDTHHMMSSZ`)이다.
 
 ## 증빙 준비
 
@@ -59,6 +59,8 @@ python3 tests/archive/compare_stories.py "${scope[@]}"
 python3 tests/archive/verify_sitemaps.py combined 4280 "${scope[@]}"
 python3 tests/archive/verify_index.py 4280 "${scope[@]}"
 python3 tests/archive/verify_links.py 4280 "${scope[@]}"
+python3 tests/archive/verify_landings.py 4280 "${scope[@]}"
+python3 tests/archive/verify_review.py 4280 "${scope[@]}"
 python3 tests/archive/verify_routes.py --combined --port 4280 "${scope[@]}"
 python3 tests/archive/verify_feeds.py --combined --port 4280 "${scope[@]}" --feeds "$feeds"
 ```

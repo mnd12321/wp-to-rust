@@ -23,7 +23,21 @@ def receipt(objects, key):
     return key, digest, str(size)
 
 
-def candidates(target):
+def predicates(scope):
+    """The default compares all paths. A missing or empty subset must never widen it."""
+    if scope is None:
+        return "TRUE", "TRUE"
+    if (
+        not isinstance(scope, (set, frozenset))
+        or not 1 <= len(scope) <= 5000
+        or not all(type(k) is str and SHA.fullmatch(k) for k in scope)
+    ):
+        raise TransferError("Invalid supplemental path selection")
+    keys = ",".join("'" + k + "'" for k in sorted(scope))
+    return (f"b.path_hash IN ({keys}) AND w.path_hash IN ({keys})", f"original_hash IN ({keys})")
+
+
+def candidates(target, *, scope=None):
     query = """SELECT DISTINCT b.object_key,w.object_key
         FROM wp_image_routes b
         JOIN wp_image_routes w ON w.path=b.path||'.webp'
@@ -31,7 +45,8 @@ def candidates(target):
         JOIN media_objects wo ON wo.object_key=w.object_key
         WHERE b.mime IN ('image/jpeg','image/png') AND w.mime='image/webp'
         AND b.action='keep' AND w.action='keep' AND wo.byte_count<bo.byte_count
-        ORDER BY 1,2"""
+        AND (__INCLUDED__)
+        ORDER BY 1,2""".replace("__INCLUDED__", predicates(scope)[0])
     return [tuple(row.split("|")) for row in target.sql(query).splitlines()]
 
 
@@ -64,8 +79,8 @@ def inspect(target, objects, pairs):
     return found
 
 
-def register(target, objects, shapes):
-    if not shapes:
+def register(target, objects, shapes, *, scope=None):
+    if not shapes and scope is None:
         raise TransferError("Missing evidence")
     rows = []
     for (a, b), (mime, w, h) in shapes.items():
@@ -78,7 +93,16 @@ def register(target, objects, shapes):
             raise TransferError("Invalid dimensions or format")
         rows.append("\t".join((*receipt(objects, a), *receipt(objects, b), mime, str(w), str(h))))
     sql = Path(__file__).with_suffix(".sql").read_text()
-    reply = target.sql(sql.replace("__SHAPES__", "\n".join(rows)))
+    paths, registered = predicates(scope)
+    for key, val in (
+        ("__INCLUDED__", paths),
+        ("__REGISTERED__", registered),
+        ("__SHAPES__\n", "".join(row + "\n" for row in rows)),
+    ):
+        if sql.count(key) != 1:
+            raise TransferError("Unexpected registration template")
+        sql = sql.replace(key, val)
+    reply = target.sql(sql)
     if not re.fullmatch(r"\d+\|\d+", reply):
         raise TransferError("Missing registration evidence")
     total, added = map(int, reply.split("|"))
@@ -91,14 +115,19 @@ def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("--target", choices=["vultr"], required=True)
     cli.add_argument("--apply", action="store_true")
+    cli.add_argument("--increment")
+    cli.add_argument("--supplement-only", action="store_true")
     args = cli.parse_args()
+    if args.supplement_only and not args.increment:
+        cli.error("--supplement-only requires --increment")
     target = Target(args.target)
     shapes = {}
     objects = {}
+    scope = None
 
     def readback(host, archive):
         objects.update(archive)
-        pairs = candidates(host)
+        pairs = candidates(host, scope=scope)
         iterator = iter(pairs)
         checked = set()
         start = monotonic()
@@ -121,11 +150,30 @@ def main():
             )
         return checked
 
-    audit(target, True, readback)
+    if args.supplement_only:
+        from increment_evidence import uploads
+        from press import verify_objects
+        from publication import ARCHIVE
+        from snapshot_diff import STAMP, date
+        from storage_audit import verify_supplement
+
+        date(args.increment, STAMP)
+        records = uploads(ARCHIVE / "increments" / args.increment)
+        scope = {r.fingerprint for r in records}
+        predicates(scope)
+        if len(scope) != len(records):
+            raise TransferError("Repeated supplemental path")
+        archive = verify_supplement(target.sql, records)
+        checked = readback(target, archive)
+        if unchecked := archive.keys() - checked:
+            verify_objects(target, {k: archive[k] for k in unchecked})
+        print("Supplement only, paths", len(scope), flush=True)
+    else:
+        audit(target, True, readback, capture=args.increment)
     print("Verified", len(objects), "files with", len(shapes), "matching pairs", flush=True)
     if args.apply:
         for _ in range(2):
-            total, added = register(target, objects, shapes)
+            total, added = register(target, objects, shapes, scope=scope)
             print("Approved smaller siblings", total, "newly registered", added, flush=True)
             if not added:
                 return

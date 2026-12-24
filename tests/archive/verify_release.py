@@ -104,7 +104,7 @@ def main():
     settings = extract()
     assert json.loads(target.sql("SELECT profile FROM channel_config WHERE singleton")) == settings
     truth = snapshot()
-    truth["reference"], truth["heads"] = expected_search("vultr")
+    truth["reference"], truth["heads"] = expected_search("vultr", args.increment)
     assert not args.evidence or len(truth["heads"]) == 10389
     truth["breaks"] = break_cases(truth["heads"])
     sys.path.insert(0, str(BASE / "tests/dev"))

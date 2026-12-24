@@ -3,11 +3,23 @@
 import unittest
 from copy import deepcopy
 from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from increment import ORIGIN, confirm, pair, read_map, routes
+from increment import (
+    ORIGIN,
+    archived_description,
+    confirm,
+    pair,
+    read_map,
+    reference_for,
+    routes,
+    verify_sharing,
+)
 from publication import digest
 from snapshot_diff import index
 from target import TransferError
+from test_search_reference import sample
 from test_snapshot_diff import item, thread
 
 PATH = "/news/article-1/"
@@ -96,6 +108,80 @@ class Evidence(unittest.TestCase):
             broken[3][0]["doc"].update(changes)
             with self.assertRaises(TransferError):
                 confirm(*broken)
+
+    def test_preserve_only_a_proven_automatic_word_boundary(self):
+        before = "가" * 155
+        identical = before + " 물가전망 다음 문장"
+        doc = dict(blocks=[dict(kind="paragraph", html=identical)], seoDescription="", excerpt="")
+        post = dict(doc=doc, searchReview=False)
+        self.assertEqual(archived_description(post, before), before)
+        self.assertNotIn("archivedDescription", post)
+        self.assertEqual(doc["seoDescription"], "")
+        for field in ("seoDescription", "excerpt"):
+            self.assertIsNone(
+                archived_description(dict(post, doc=dict(doc, **{field: "직접 작성"})), before)
+            )
+        self.assertIsNone(archived_description(dict(post, searchReview=True), before))
+        self.assertIsNone(archived_description(post, before[:-1]))
+        for text in (
+            identical.replace("물가", "연간물가"),
+            identical.replace("물가", ""),
+            before,
+            before + " 한 단어 뒤",
+            "라" + identical[1:],
+        ):
+            self.assertIsNone(
+                archived_description(
+                    dict(post, doc=dict(doc, blocks=[dict(kind="paragraph", html=text)])), before
+                )
+            )
+        self.assertIsNone(
+            archived_description(
+                dict(post, doc=dict(doc, blocks=[dict(kind="heading", html=identical)])), before
+            )
+        )
+        unsafe = before[:-6] + "%test%"
+        self.assertIsNone(
+            archived_description(
+                dict(
+                    post,
+                    doc=dict(doc, blocks=[dict(kind="paragraph", html=unsafe + " 물가전망 다른 문장")]),
+                ),
+                unsafe,
+            )
+        )
+
+    def test_prove_the_sharing_photo_without_replacing_the_cover(self):
+        post, head, _, images = sample()
+        reference = reference_for(post, head, images)
+        pic = reference["picture"]
+        self.assertEqual(reference["defaults"], {})
+        self.assertNotEqual(images[7]["path"], pic["path"])
+        self.assertEqual((pic["featured"], pic["width"], pic["height"]), (7, 1024, 768))
+        entry = SimpleNamespace(
+            action="keep", fingerprint=pic["key"], path=pic["wire"], owners=[[7, "large", 1024, 768]]
+        )
+        selected = dict(post, reference=reference)
+        self.assertIn(pic["key"], routes([selected], [dict(images[7], id=7, thumb=images[7]["path"])]))
+        with (
+            patch("increment.checked_catalog", return_value=["synthetic"]),
+            patch("increment.open_catalog"),
+        ):
+            verify_sharing([selected], [entry])
+            for owner in [
+                [8, "large", 1024, 768],
+                [7, "original", 1024, 768],
+                [7, "large", 1024, 769],
+                [7, "webp:large", 1024, 768],
+            ]:
+                entry.owners = [owner]
+                with self.assertRaises(TransferError):
+                    verify_sharing([selected], [entry])
+        self.assertNotIn("reference", post)
+        self.assertEqual(images[7]["width"], 2048)
+        head["twitter:image"] = "https://example.invalid/other"
+        with self.assertRaises(TransferError):
+            reference_for(post, head, images)
 
     def test_archive_addresses_require_an_original_id(self):
         post = records()[3][0]

@@ -13,13 +13,18 @@ from verify_media import revision
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
 from increment import inspect
+from increment_evidence import uploads
 from ingest import MAX, TYPES, recognized
 from publication import ARCHIVE, require
 from snapshot_diff import local
 from target import TransferError
 
 
-def check(links):
+def check(links, *, extras=()):
+    supplemental = {r.fingerprint: r for r in extras}
+    links = dict(links)
+    for key, r in supplemental.items():
+        require(links.setdefault(key, r.path) == r.path, "Different supplemental path")
     require(0 < len(links) <= 10000, "Unexpected media manifest")
     build = revision()
     ledger = local(ARCHIVE / "image-plan.sqlite")
@@ -30,6 +35,10 @@ def check(links):
             row = db.execute(
                 "SELECT sha,bytes FROM progress WHERE id=?", (bytes.fromhex(key),)
             ).fetchone()
+            if key in supplemental:
+                require(row is None, "Unexpected baseline alias")
+                image = supplemental[key]
+                row = bytes.fromhex(image.digest), image.size
             require(row and 0 < row[1] <= MAX and len(row[0]) == 32, "Missing original digest")
             digest, size = row
             mime = TYPES[unquote(wire).rsplit(".", 1)[-1].lower()]
@@ -70,7 +79,7 @@ def main():
     parser.add_argument("--proof")
     args = parser.parse_args()
     *_, links = inspect(args.capture, args.proof)
-    check(links)
+    check(links, extras=uploads(ARCHIVE / "increments" / args.capture))
 
 
 if __name__ == "__main__":

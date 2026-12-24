@@ -1,6 +1,7 @@
 -- Offline, one transaction. Only validated object receipts enter COPY.
 BEGIN;
 SET LOCAL lock_timeout='10s';
+SELECT pg_advisory_xact_lock(289222750);
 CREATE TEMP TABLE shapes (
  object_key text NOT NULL, sha256 text NOT NULL, byte_count bigint NOT NULL,
  alternate text NOT NULL, alternate_sha text NOT NULL, alternate_size bigint NOT NULL,
@@ -24,6 +25,7 @@ CREATE TEMP TABLE pairs ON COMMIT DROP AS
  JOIN media_objects wo ON wo.object_key=w.object_key AND wo.byte_count<bo.byte_count
    AND (x.alternate,x.alternate_sha,x.alternate_size)=(wo.object_key,wo.sha256,wo.byte_count)
  WHERE b.mime IN ('image/jpeg','image/png') AND w.mime='image/webp'
+   AND (__INCLUDED__)
    AND b.action='keep' AND w.action='keep' AND a.kind<>'original'
    AND (a.kind<>'full' OR (b.path,x.width,x.height)=(m.path,m.width,m.height))
    AND NOT EXISTS (SELECT FROM wp_offloaded o WHERE o.object_key=b.object_key)
@@ -33,16 +35,22 @@ ANALYZE pairs;
 LOCK TABLE picture_sources IN SHARE ROW EXCLUSIVE MODE;
 DO $$
 BEGIN
- IF EXISTS (TABLE picture_sources EXCEPT TABLE pairs) THEN
+ IF EXISTS (SELECT * FROM picture_sources WHERE __REGISTERED__ EXCEPT TABLE pairs) THEN
    RAISE EXCEPTION 'A verified alternative disappeared or changed';
  END IF;
 END$$;
 CREATE TEMP TABLE counts ON COMMIT DROP AS
- SELECT (SELECT count(*) FROM pairs) wanted,(SELECT count(*) FROM picture_sources) registered;
+ SELECT (SELECT count(*) FROM pairs) wanted,
+        (SELECT count(*) FROM pairs JOIN picture_sources USING(media_id,original_hash)) registered;
 DO $$
 BEGIN
  IF (SELECT wanted>registered FROM counts) THEN
     INSERT INTO picture_sources SELECT * FROM pairs ON CONFLICT DO NOTHING;
+ END IF;
+END$$;
+DO $$BEGIN
+ IF EXISTS (TABLE pairs EXCEPT TABLE picture_sources) THEN
+   RAISE EXCEPTION 'An alternative was not registered exactly';
  END IF;
 END$$;
 SELECT wanted,wanted-registered FROM counts;

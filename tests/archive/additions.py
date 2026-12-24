@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
 from increment import inspect, load
+from increment_evidence import additions
 from parity import FACT_KEYS, Evidence
 from publication import ARCHIVE, read_lines, require
 from snapshot_diff import STAMP, date
@@ -104,6 +105,8 @@ def supplement(pair, truth, mode, save):
         return [], Evidence(mode) if save else None
     folder, packets, media, heads, _ = capture(pair)
     packets = reader_packets(packets, read_lines(folder.parent / "posts.jsonl.gz"))
+    for row in additions(folder.parent):
+        truth["counts"][row["article"]] += 1
     extend(truth, packets, heads, media)
     return packets, Evidence(mode, folder) if save else None
 

@@ -16,6 +16,7 @@ from additions import feed_folder
 from bundle import apply_bundle
 from discussion_diff import audit
 from increment import inspect, load
+from increment_evidence import verify_discussions
 from parity import compare
 from press import history, protected
 from publication import ARCHIVE, require
@@ -29,7 +30,7 @@ def metadata(stamp):
     return index(rows(ARCHIVE / "refreshed" / f"{stamp}.jsonl.gz"))
 
 
-def source(capture, proof, meta, discussions):
+def source(capture, proof, meta, discussions, *, cumulative=False):
     for stamp in (capture, proof, meta, discussions):
         date(stamp, STAMP)
     require(
@@ -39,11 +40,16 @@ def source(capture, proof, meta, discussions):
     )
     original = metadata(capture)
     require(original == metadata(meta), "Public articles changed after the increment was captured")
-    additions = load(ARCHIVE / "increments" / capture / "changes.json")
-    result = audit(discussions, additions=additions)
-    require(
-        not result["differences"] and result["threads"] == len(original), "Discussion snapshot changed"
-    )
+    folder = ARCHIVE / "increments" / capture
+    if cumulative:
+        verify_discussions(folder, original, discussions)
+    else:
+        additions = load(folder / "changes.json")
+        result = audit(discussions, additions=additions)
+        require(
+            not result["differences"] and result["threads"] == len(original),
+            "Discussion snapshot changed",
+        )
     return len(original)
 
 

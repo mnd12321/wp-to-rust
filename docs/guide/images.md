@@ -37,7 +37,7 @@ python3 tools/transfer/import_images.py snapshot --snapshot "$SNAPSHOT_ID"
 
 - 원본 경로 목록과 전송 영수증이 있는 소유자 환경에서 실행한다. 검사기는 운영 사이트를 호출하지 않는다.
 - `python3 tools/transfer/storage_audit.py --target vultr --verify-bytes`로 등록된 주소의 철자·첨부 관계·보관 분류·중복·예외 4건과 로컬 파일 전체의 크기·해시를 대조한다. 경로 합계와 중복을 제외한 파일 크기 합계를 구분한다. DB·파일시스템 부가 용량은 별도다.
-- `python3 tests/archive/verify_media.py --phase all`로 비공개 터널의 모든 일반 이미지에 조건부 GET을 요청하고 일부는 HEAD와 범위 응답도 비교한다. 정적 예외는 위의 `verify_artifacts.py`에서 확인한다. `essential`은 필수 경로, `staged`는 현재까지 전송된 경로만 검사한다.
+- `python3 tests/archive/verify_media.py --phase all`로 비공개 터널의 모든 일반 이미지에 조건부 GET을 요청하고 일부는 HEAD와 범위 응답도 비교한다. 정적 예외는 위의 `verify_artifacts.py`에서 확인한다. `--phase all --increment "$capture"`는 추가 사진을 포함하며 추가분 전체의 HEAD와 범위 응답도 대조한다. `essential`은 필수 경로, `staged`는 현재까지 전송된 경로만 검사한다.
 - `python3 tests/archive/verify_pictures.py --target vultr --originals`는 개발 서버 안에서 모든 이관 경로·정적 예외·복구 별칭의 GET 본문, 길이, MIME, ETag와 SHA-256을 확인한다. `--sample`은 예외와 복구 주소를 모두 포함한다. 실행 중 릴리스나 공개 자료가 바뀌면 재시도한다. 실제 방문자 캐시와 외부 전송량은 측정하지 않는다.
 - `--resume`은 같은 배포에서 주소·해시·크기가 같은 성공 기록만 재사용한다. 변경 직후에는 새로 검사한다. 검사 결과와 재개 파일은 저장소에서 제외한다.
 
@@ -51,3 +51,8 @@ python3 tools/transfer/import_images.py snapshot --snapshot "$SNAPSHOT_ID"
 - `python3 tests/archive/verify_pictures.py --target vultr`로 등록된 모든 대체 주소를 서버 내부에서 GET하고 형식·길이·해시를 대조한다. `--sample`은 사전 검사다. 일반·공개 후보 기사 전수 검사는 각 `picture`의 폭과 `sizes`가 기본 사진과 일치하는지 검사한다.
 - `node tests/browser/archive-pictures.mjs 4280`은 시기가 다른 기사에서 사진을 찾아 네 화면 조건의 Chrome으로 확인한다. 정상 응답과 WebP만 503인 응답에서 선택된 파일·전송 크기·대체문구·화면 크기와 중복 요청을 대조한다. 운영 사이트나 외부 광고를 호출하지 않는다.
 - `ECON_TEST_BROWSER=1 tests/dev/check.sh`로 잘못된 파일, 다른 사진, 중복 등록, 이중 요청, 세 가지 화면 폭, 대체 사진 복구를 시험한다. 전송량 절감은 실사용자 측정과 구분한다.
+
+## 추가 사진 검사
+
+- [누적 이관](continuation.md) 후 `python3 tools/transfer/pictures.py --target vultr --increment "$capture" --supplement-only`로 추가 사진을 검사한다. 입력 원장·실제 경로와 파일·첨부 관계를 대조하고 새 원장 안의 짝만 디코딩한다. 검사 범위가 비거나 기존 등록이 사라지면 중단한다.
+- `--apply`를 붙이면 범위 안에서만 등록하고 재실행 시 변화가 없어야 한다. 원본 주소·피드·AMP는 유지한다. `--supplement-only`를 빼고 전체 검증도 수행한다. 이후 등록 정보를 포함한 DB와 사진을 [독립 보관](library.md)한다.

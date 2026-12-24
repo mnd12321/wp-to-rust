@@ -93,8 +93,24 @@ def run():
     post = check("POST", "/api/articles", req(doc, "publish"))
     path = post["livePath"]
     assert "<picture>" not in check("GET", path).decode()
-    assert register(target, objects, shapes) == (1, 1)
+    scope = {first.fingerprint, side.fingerprint}
+    unrelated = {r.fingerprint for r in records[2:4]}
+    for invalid in (set(), {"invalid"}, {first.fingerprint, "'" + "0" * 63}):
+        try:
+            candidates(target, scope=invalid)
+        except TransferError:
+            pass
+        else:
+            raise AssertionError("Invalid or unbounded alternative scope")
+    assert candidates(target, scope=scope) == [(first.key, side.key)]
+    assert candidates(target, scope=unrelated) == []
+    assert register(target, objects, {}, scope=unrelated) == (0, 0)
+    assert register(target, objects, shapes, scope=unrelated) == (0, 0)
+    assert "<picture>" not in check("GET", path).decode()
+    assert register(target, objects, shapes, scope=scope) == (1, 1)
     epoch = target.sql("SELECT epoch FROM reader_freshness")
+    assert register(target, objects, shapes, scope=scope) == (1, 0)
+    assert register(target, objects, shapes, scope=unrelated) == (0, 0)
     assert register(target, objects, shapes) == (1, 0)
     assert target.sql("SELECT epoch FROM reader_freshness") == epoch
     html = check("GET", path).decode()
@@ -122,6 +138,24 @@ def run():
         pass
     else:
         raise AssertionError("Partial re-registration was accepted")
+    try:
+        register(target, objects, {}, scope=scope)
+    except TransferError:
+        pass
+    else:
+        raise AssertionError("Empty selections must protect existing alternatives")
+    for broken in ({first.fingerprint}, scope):
+        try:
+            register(
+                target,
+                objects,
+                shapes if broken != scope else {(first.key, side.key): ("image/png", 3, 1)},
+                scope=broken,
+            )
+        except TransferError:
+            pass
+        else:
+            raise AssertionError("Lost a registered alternative in scope")
     assert target.sql("SELECT count(*) FROM picture_sources") == "1"
     check("POST", "/api/articles", req(doc, "unpublish", post))
     print(

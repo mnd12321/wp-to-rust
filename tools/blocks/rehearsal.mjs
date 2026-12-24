@@ -1,6 +1,6 @@
 import {createReadStream,createWriteStream} from "node:fs";
 import {mkdir,readFile,realpath,lstat,writeFile,rename} from "node:fs/promises";
-import {runMode,addPublished} from "./round.mjs";
+import {runMode,addPublished,addMedia} from "./round.mjs";
 import {createInterface} from "node:readline";
 import {once} from "node:events";
 import {createGunzip,createGzip} from "node:zlib";
@@ -32,6 +32,14 @@ for await(const line of createInterface({input:createReadStream(src+"files.tsv")
 for await(const line of createInterface({input:createReadStream(src+"refs.tsv")})){
  const [id,key,kind,width,height]=line.split("\t");index.dimensions.set(key,[Number(width),Number(height)]);const ids=index.refs.get(key)||[];
  if(!ids.includes(Number(id)))ids.push(Number(id));index.refs.set(key,ids);
+}
+if (additional) {
+ const ledger=dir+"upload-ledger.json";
+ const stats=await lstat(ledger).catch(err=>{if(err.code!=="ENOENT")throw err});
+ if(stats){
+   if(!stats.isFile() || await realpath(ledger)!==ledger)throw Error("Linked upload ledger");
+   addMedia(index,JSON.parse(await readFile(ledger,"utf8")));
+ }
 }
 for await(const line of lines(snapshot+"metadata.jsonl.gz")){
  const row=JSON.parse(line);meta.set(String(row.id),row);

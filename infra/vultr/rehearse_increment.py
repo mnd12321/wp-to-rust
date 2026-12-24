@@ -84,10 +84,13 @@ def confirm_public(sql, ids, posts, threads):
              EXISTS(SELECT FROM sitemap_news(p.published_at+interval '48 hours'-interval '1 microsecond') x WHERE x.id=p.id),
              EXISTS(SELECT FROM sitemap_news(p.published_at+interval '48 hours') x WHERE x.id=p.id),
              EXISTS(SELECT FROM sitemap_news(p.published_at-interval '1 microsecond') x WHERE x.id=p.id),
-             EXISTS(SELECT FROM public_index x WHERE x.id=p.id AND x.live=1))
+             EXISTS(SELECT FROM public_index x WHERE x.id=p.id AND x.live=1),
+             r.defaults,v.doc,p.doc,g.proof,g.featured,g.picture_hash,g.picture_path,g.picture_width,g.picture_height)
           FROM published p JOIN sitemap_entries s USING(id)
           JOIN versions v ON (v.article_id,v.rev)=(p.id,p.live)
           JOIN wp_imports w ON w.article_id=p.id JOIN wp_sitemap_images m ON m.article_id=p.id
+          JOIN wp_effective_search r ON r.article_id=p.id
+          LEFT JOIN wp_search_reference g ON g.article_id=p.id
           JOIN discussion_settings d ON d.article_id=p.id WHERE p.id IN ({ids})""")
     got = {row[0]: row for row in map(json.loads, result.splitlines())}
     require(len(got) == len(posts), "Missing public article")
@@ -105,9 +108,23 @@ def confirm_public(sql, ids, posts, threads):
             "Identity or effective publication time changed",
         )
         require(
-            row[9:]
+            row[9:18]
             == [p["images"], 0, accepting[n], len(p["doc"]["blocks"]), True, True, False, False, True],
             "Image map, discussion or 48-hour membership mismatch",
+        )
+        reference = p.get("reference", {})
+        defaults = reference.get("defaults", {})
+        picture = reference.get("picture") or {}
+        require(
+            row[18:]
+            == [
+                defaults,
+                p["doc"],
+                {**p["doc"], **defaults},
+                reference.get("proof"),
+                *(picture.get(k) for k in ("featured", "key", "path", "width", "height")),
+            ],
+            "Unexpected first revision, description or sharing image",
         )
 
 

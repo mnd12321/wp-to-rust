@@ -10,6 +10,7 @@ from time import monotonic
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(BASE / "tools/transfer"), str(BASE / "tests/dev")]
+from additions import capture, options
 from compare_reference import expected_search, projected
 from media_http import get
 from publication import posts
@@ -28,13 +29,16 @@ class Search(HTMLParser):
             self.snippet.append(a["content"])
 
 
-def main(port):
+def main(port, pair=None):
     started = monotonic()
     issues = defaultdict(list)
     for item in manifest():
         issues[item["article"]].append({k: v for k, v in item.items() if k not in ("article", "token")})
-    reference, _ = expected_search("vultr" if port == 4280 else "disposable")
-    effective = (projected(p, reference) for p in posts())
+    reference, _ = expected_search("vultr" if port == 4280 else "disposable", pair)
+    from itertools import chain
+
+    extra = capture(pair)[1] if pair else []
+    effective = (projected(p, reference) for p in chain(posts(), extra))
     articles = {p["id"]: p for p in effective if p["hold"] or p["searchReview"]}
     print(sum(p["searchReview"] for p in articles.values()), "effective search reviews")
     found = set()
@@ -95,4 +99,7 @@ if __name__ == "__main__":
         raise SystemExit("Run without -O")
     cli = argparse.ArgumentParser()
     cli.add_argument("port", type=int, choices=[4280, 4281])
-    main(cli.parse_args().port)
+    options(cli)
+    args = cli.parse_args()
+    assert not args.increment or args.port == 4280
+    main(args.port, args.increment)

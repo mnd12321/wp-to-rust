@@ -161,7 +161,7 @@ def combined_maps():
     return ordered
 
 
-def media_rows(folders=(ARCHIVE, DELTA)):
+def media_rows(folders=(ARCHIVE, DELTA), *, extras=()):
     """Resolve original names by their normalized fingerprint, not an inferred size suffix."""
     wanted = {}
     for folder in folders:
@@ -181,26 +181,36 @@ def media_rows(folders=(ARCHIVE, DELTA)):
             wanted[m["id"]] = m
     full = {}
     thumbs = {}
+
+    def consider(key, ext, owners):
+        for asset, role, w, h in owners:
+            if asset not in wanted:
+                continue
+            if role == "full":
+                require(asset not in full and min(w, h) > 0, "Conflicting main attachment")
+                require(
+                    TYPES[ext] == wanted[asset]["mime"]
+                    and encode_route(wanted[asset]["file"])[0] == key,
+                    "Attachment owner or media type changed",
+                )
+                full[asset] = (key, w, h)
+            elif role != "original" and 140 <= w <= 600 and h > 0:
+                score = abs(w - 320), -h, key
+                if asset not in thumbs or score < thumbs[asset]:
+                    thumbs[asset] = score
+
     with closing(open_catalog(checked_catalog()[0])) as catalog:
         for r in catalog.execute("SELECT id,ext,owners FROM files WHERE proposal='keep' AND bytes>0"):
-            for asset, role, w, h in json.loads(r["owners"]):
-                if asset not in wanted:
-                    continue
-                if role == "full":
-                    require(asset not in full and min(w, h) > 0, "Conflicting main attachment")
-                    require(
-                        TYPES[r["ext"]] == wanted[asset]["mime"]
-                        and encode_route(wanted[asset]["file"])[0] == r["id"],
-                        "Attachment owner or media type changed",
-                    )
-                    full[asset] = (r["id"], w, h)
-                elif role != "original" and 140 <= w <= 600 and h > 0:
-                    score = abs(w - 320), -h, r["id"]
-                    if asset not in thumbs or score < thumbs[asset]:
-                        thumbs[asset] = score
+            consider(r["id"], r["ext"], json.loads(r["owners"]))
+    for record in extras:
+        consider(
+            bytes.fromhex(record.fingerprint), record.path.rsplit(".", 1)[-1].lower(), record.owners
+        )
     require(full.keys() == wanted.keys(), "Incomplete attachment mapping")
     names = set(v[0] for v in full.values()) | {v[2] for v in thumbs.values()}
-    wires = {}
+    wires = {
+        bytes.fromhex(r.fingerprint): r.path for r in extras if bytes.fromhex(r.fingerprint) in names
+    }
     for filename in read_lines(ARCHIVE / "upload-names-v1.jsonl.gz"):
         if filename.lower().endswith(".mp4"):
             continue

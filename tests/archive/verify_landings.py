@@ -12,6 +12,7 @@ from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from additions import options
 from compare_reference import ARCHIVE, expected_search, projected
 from compare_stories import baseline
 from search import schema_headline
@@ -20,9 +21,9 @@ from story_facts import stamp, words
 from verify_public import FORBIDDEN, RETIRED, Head, Target, fetch, posts
 
 
-def manifest(port):
+def manifest(port, pair=None):
     table = {}
-    refs, heads = expected_search("vultr" if port == 4280 else "disposable")
+    refs, heads = expected_search("vultr" if port == 4280 else "disposable", pair)
     graphs = {}
     if port == 4280:
         archive = ARCHIVE / "facts-old.jsonl"
@@ -81,9 +82,12 @@ def main():
         raise SystemExit("Run without -O")
     parser = argparse.ArgumentParser()
     parser.add_argument("port", type=int, choices=[4280, 4281])
-    port = parser.parse_args().port
+    options(parser)
+    args = parser.parse_args()
+    port = args.port
+    assert not args.increment or port == 4280
     Target("vultr" if port == 4280 else "disposable")
-    table = manifest(port)
+    table = manifest(port, args.increment)
     for channel, expected in [("Search", (1000, 2, 3)), ("Discover", (155, 11, 0))]:
         rows = []
         with (LOCAL / "gsc" / f"{channel}-pages.csv").open(encoding="utf-8-sig") as src:

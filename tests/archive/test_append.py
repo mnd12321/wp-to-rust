@@ -58,3 +58,20 @@ class Cutoff(unittest.TestCase):
                 with self.assertRaises(TransferError):
                     app.unchanged(None, tables, receipt, build)
             app.unchanged(None, tables, "a", b"one")
+
+
+class Cause(unittest.TestCase):
+    def test_expected_rollback_is_not_a_transport_or_lock_failure(self):
+        from continue_public import diagnose
+
+        for error, kind in [
+            (b'ERROR:  55P03: could not obtain lock on relation "example"', "busy"),
+            (b"ERROR:  55P03: canceling statement due to lock timeout", "unrecognized"),
+            (b"ERROR:  P0001: Append checkpoint changed\nCONTEXT: detail", "checkpoint"),
+            (b"ERROR:  P0001: Missing imported article or invalid thread", "thread"),
+            (b"ERROR:  00000: Append checkpoint changed", "unrecognized"),
+            (b"DETAIL:  P0001: Append checkpoint changed", "unrecognized"),
+            (b"ERROR:  P0001: stale source", "unrecognized"),
+            (b"connection closed", "unrecognized"),
+        ]:
+            self.assertEqual(diagnose(error), kind)

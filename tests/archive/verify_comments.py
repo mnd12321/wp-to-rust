@@ -8,8 +8,9 @@ import sys
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from hashlib import sha256
 from html import unescape
 from http.client import HTTPConnection
 from pathlib import Path
@@ -18,25 +19,68 @@ from xml.etree import ElementTree as XML
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(BASE / "tools/transfer"), str(BASE / "tests/dev")]
+from additions import capture, options
 from comments import CONTACT, attachment, source
 from media_http import get
-from publication import ARCHIVE, DELTA, read_lines
+from publication import ARCHIVE, DELTA, read_lines, require
 from sitemaps import ORIGIN, SAVED
+from snapshot_diff import STAMP, date, local
+from supplement import approvals
 
 
-def compare_rss(port):
+def extend_threads(threads, additional):
+    result = {t["article"]: dict(t, items=list(t["items"])) for t in threads}
+    known = {row["id"] for t in threads for row in t["items"]}
+    require(
+        len(result) == len(threads) and len(known) == sum(t["total"] for t in threads),
+        "Invalid frozen comment inventory",
+    )
+    for row in additional:
+        t = result.get(row["article"])
+        require(
+            t is not None
+            and t["total"] == row["expected"]
+            and row["parent"] == 0
+            and t["open"] == row["accepting"]
+            and row["id"] not in known,
+            "Unexpected comment or changed thread",
+        )
+        t["items"].append(row)
+        known.add(row["id"])
+    return [dict(t, total=len(t["items"])) for t in result.values()]
+
+
+def rss_record(item):
+    record = []
+    for field in ("link", "guid", "{*}creator", "pubDate", "title"):
+        values = item.findall(field)
+        require(len(values) == 1, "Repeated or missing RSS field")
+        v = (values[0].text or "").strip()
+        if field == "pubDate":
+            stamp = parsedate_to_datetime(v)
+            require(stamp.utcoffset() is not None, "Missing RSS time zone")
+            v = stamp.astimezone(timezone.utc).isoformat()
+        record.append(sha256(v.encode()).hexdigest())
+    return record
+
+
+def compare_rss(port, receipt=None):
     data, headers = get("/comments/feed/", port=port)
     assert "application/rss+xml" in headers["content-type"]
     get("/comments/feed/", 304, port=port, **{"If-None-Match": headers["etag"]})
-    before = XML.parse(SAVED / "commentfeed.body").getroot().findall("channel/item")
+    before = (
+        json.loads(local(receipt).read_bytes())
+        if receipt
+        else [
+            rss_record(i)
+            for i in XML.parse(SAVED / "commentfeed.body").getroot().findall("channel/item")
+        ]
+    )
+    assert len({x[1] for x in before}) == 50
     after = XML.fromstring(data).findall("channel/item")
     assert len(after) == len(before) == 50
     for num, (a, b) in enumerate(zip(after, before, strict=True)):
-        for field in ["link", "guid", "{*}creator", "pubDate", "title"]:
-            actual, expected = (i.findtext(field, "").strip() for i in (a, b))
-            if field == "pubDate":
-                actual, expected = map(parsedate_to_datetime, [actual, expected])
-            assert actual == expected, (num, field)
+        assert rss_record(a) == b, ("RSS item", num)
         assert not CONTACT.search(a.findtext("description", ""))
         assert "<script" not in a.findtext("{*}encoded", "").lower()
     print(
@@ -126,14 +170,30 @@ def main():
         raise SystemExit("Run without -O")
     cli = argparse.ArgumentParser()
     cli.add_argument("port", type=int, choices=[4280, 4281])
-    cli.add_argument("--rss-only", action="store_true")
-    cli.add_argument("--pages-only", action="store_true")
+    modes = cli.add_mutually_exclusive_group()
+    modes.add_argument("--rss-only", action="store_true")
+    modes.add_argument("--pages-only", action="store_true")
+    cli.add_argument("--comment-rss", metavar="STAMP")
+    options(cli)
     args = cli.parse_args()
+    receipt = None
+    extra = []
+    if args.increment:
+        folder = capture(args.increment)[0].parent
+        extra = approvals(folder)
+        if extra and not args.pages_only and not args.comment_rss:
+            cli.error("Save the updated public RSS field digests first")
+    if args.comment_rss:
+        if not args.increment or args.pages_only:
+            cli.error("--comment-rss requires an incremental RSS check")
+        date(args.comment_rss, STAMP)
+        require(args.comment_rss >= max(args.increment), "Stale public comment feed")
+        receipt = folder / ("rss-comments-" + args.comment_rss + ".json")
     if not args.pages_only:
-        compare_rss(args.port)
+        compare_rss(args.port, receipt)
     if args.rss_only:
         return
-    threads = source()
+    threads = extend_threads(source(), extra)
     data, paths = tasks(threads)
     linked = attachment()
     for suffix in ("", "comment-page-1/"):

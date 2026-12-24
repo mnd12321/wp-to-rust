@@ -265,7 +265,7 @@ def main():
     Target("disposable" if args.port == 4281 else "vultr")
     expected = snapshot(args.without_video)
     expected["reference"], expected["heads"] = expected_search(
-        "vultr" if args.port == 4280 else "disposable"
+        "vultr" if args.port == 4280 else "disposable", args.increment
     )
     assert not args.evidence or len(expected["heads"]) == 10389
     if args.port == 4280:

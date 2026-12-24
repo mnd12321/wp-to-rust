@@ -97,6 +97,7 @@ OPTIONAL = (
     "ability_receipts",
     "stock_versions",
     "stock_names",
+    "wp_append_receipts",
 )
 
 
@@ -454,12 +455,19 @@ def main():
     cli = argparse.ArgumentParser()
     modes = cli.add_mutually_exclusive_group()
     modes.add_argument("--include-candidates", action="store_true")
+    cli.add_argument("--increment", help="Include newly verified objects from a cumulative capture")
     modes.add_argument(
         "--offline",
         metavar="VERIFIED_DUMP_NAME",
         help="Recheck a verified local set without the original server",
     )
     args = cli.parse_args()
+    if args.increment:
+        if not args.include_candidates:
+            cli.error("--increment requires --include-candidates")
+        from snapshot_diff import STAMP, date
+
+        date(args.increment, STAMP)
     os.umask(0o077)
     require(
         not os.environ.get("ECON_TEST_RUN") and DIR.resolve() == DIR and OBJECTS.resolve() == OBJECTS,
@@ -565,7 +573,7 @@ def main():
         elif args.include_candidates:
             from storage_audit import candidate_files
 
-            receipts = candidate_files(sql)
+            receipts = candidate_files(sql, capture=args.increment)
             files = list(
                 read_rows("\n".join(f"{key}|{digest}|{n}" for key, (digest, n) in receipts.items()))
             )
@@ -605,7 +613,7 @@ def main():
     print(
         "Restore drill OK",
         round(monotonic() - start),
-        "s. A full independent WordPress image backup is still required.",
+        "s. Use library_recovery.py separately to prove full photo coverage.",
     )
 
 

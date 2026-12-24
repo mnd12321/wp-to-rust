@@ -34,6 +34,36 @@ class Transactions(unittest.TestCase):
             transaction(*example(), commit=True), dry.removesuffix("ROLLBACK;\n") + "COMMIT;\n"
         )
 
+    def test_insert_search_proof_before_approvals_and_reject_unrelated_proofs(self):
+        a, t, p = example()
+        a[0].update(path="/news/story/", hash="f" * 64)
+        ref = dict(
+            article=42,
+            path=a[0]["path"],
+            source=a[0]["hash"],
+            proof="e" * 64,
+            defaults={"seoDescription": "기존 공개 설명"},
+            review=False,
+            picture=None,
+        )
+        a[0]["reference"] = ref
+        dry = transaction(a, t, p)
+        self.assertEqual(dry.count("COPY raw FROM STDIN;"), 4)
+        self.assertIn("INSERT INTO wp_search_reference", dry)
+        self.assertIn("AS appended_search_count", dry)
+        self.assertNotIn("기존 공개 설명", dry)
+        self.assertEqual(dry.replace("ROLLBACK;", "COMMIT;"), transaction(a, t, p, commit=True))
+        for bad in (
+            dict(article=41),
+            dict(path="/other/"),
+            dict(source="0" * 64),
+            dict(defaults={"seoTitle": "임의 제목"}),
+            dict(review=True),
+        ):
+            a[0]["reference"] = dict(ref, **bad)
+            with self.assertRaises(TransferError):
+                transaction(a, t, p)
+
     def test_pinned_append_guard_is_inside_transaction(self):
         trial = transaction(*example(), expect=(17, 1))
         self.assertIn(

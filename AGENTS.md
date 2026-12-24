@@ -6,7 +6,7 @@
 |---|---|
 | 실행·테스트·배포 | [개발 환경](docs/guide/development.md) |
 | 주소·썸네일·중복·보관 | [이미지 이관](docs/guide/images.md) · [사진 복구](docs/guide/library.md) |
-| 전체 기사·증분·복원 시험 | [일괄 이관과 복구](docs/guide/import.md) · [추가 글](docs/guide/increment.md) |
+| 전체 기사·증분·복원 시험 | [일괄 이관과 복구](docs/guide/import.md) · [추가 글](docs/guide/increment.md) · [누적 이관](docs/guide/continuation.md) |
 | 원고·발행·편집·SEO | [기사 규칙](docs/guide/editorial.md) |
 | 이관 사진·배치·설명 확인 | [검색 문구·공유 사진](docs/guide/snippets.md) · [검수함](docs/guide/review.md) |
 | 패스키·역할·예약 권한 | [편집실 인증](docs/guide/staff.md) |
@@ -16,7 +16,7 @@
 | 이전 주소·301·404 확인 | [주소 관리](docs/guide/redirects.md) |
 | 응답 시간·오류·예약·메모리 캐시 | [운영 상태](docs/guide/operations.md) |
 | 갱신·IndexNow·재시도 | [발행 알림](docs/guide/delivery.md) · [Cloudflare 캐시](docs/guide/cache.md) |
-| 사이트맵·유입·안내 | [검색과 구독](docs/guide/discovery.md) |
+| 사이트맵·유입·안내 | [검색과 구독](docs/guide/discovery.md) · [공개 계정·검색 오류](docs/guide/reader.md) |
 | 글 조회·수정·MCP | [편집 도구](docs/guide/abilities.md) |
 | n8n·REST·자동 초안·늦은 사진 | [자동 초안](docs/guide/automation.md) |
 | 문의·스팸·모의 알림 | [문의함](docs/guide/inquiries.md) |
