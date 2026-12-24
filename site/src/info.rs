@@ -91,6 +91,11 @@ impl Document {
         let mut image_seen = false;
         for (op, tag) in &self.events {
             match op.as_str() {
+                // Preserve the archived document. Only the standalone, unexpanded
+                // WordPress contact marker has no reader-facing content.
+                "text"
+                    if path == "/contact/"
+                        && tag.trim().eq_ignore_ascii_case("[rank_math_contact_info]") => {}
                 "text" => out.push_str(&e(tag)),
                 "br" => out.push_str("<br>"),
                 "open"
@@ -161,6 +166,10 @@ impl Document {
             || image_seen != (path == "/about/")
         {
             return Err(Fault::not_found());
+        }
+        if form_seen {
+            // The stored page ends with an empty paragraph after the old widget.
+            out.truncate(out.trim_end_matches("<p></p>").len());
         }
         Ok(out)
     }
@@ -305,4 +314,37 @@ pub(crate) fn validate_contact(
         return Err("이름, 이메일, 문의 내용과 동의 항목을 확인해 주세요.".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archived_contact_widget_is_not_visible_in_any_profile() {
+        let data: Document = serde_json::from_value(json!({
+            "title":"문의", "meta":{}, "image":null, "consent":"동의 안내",
+            "events":[
+                ["open","p"],["text","[제보] 연락 방법은 아래와 같습니다."],["close","p"],
+                ["contact",""],["text","\n[rank_math_contact_info]\n"],
+                ["open","p"],["close","p"]
+            ]
+        }))
+        .unwrap();
+        for amp in [false, true] {
+            for public in [false, true] {
+                let html = data.content("/contact/", amp, public).unwrap();
+                assert!(!html.contains("rank_math_contact_info"));
+                assert!(!html.contains("<p></p>"));
+                assert!(html.starts_with("<p>[제보] 연락 방법은 아래와 같습니다.</p>"));
+                assert_eq!(html.matches("문의 양식 열기").count(), usize::from(amp));
+                assert_eq!(
+                    html.matches(r#"id="contact-form""#).count(),
+                    usize::from(!amp)
+                );
+                assert_eq!(html.contains("동의 안내"), !amp);
+            }
+        }
+        assert!(data.content("/about/", false, true).is_err());
+    }
 }

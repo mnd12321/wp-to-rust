@@ -6,6 +6,7 @@ await studio(async ({page,audit,json,width})=>{
   const button=(name,from=page)=>from.getByRole("button",{name,exact:true});
   await page.goto("/contact/");
   const form=page.locator("#contact-form");
+  assert.doesNotMatch(await page.locator("main").innerText(), /\[(?:rank_math\w*|fluentform)\b/i);
   const field=key=>form.locator('[name="'+key+'"]');
   const address=["reader-"+randomUUID().slice(0,8),"example.test"].join("@");
   const before=await json("/api/inquiries");

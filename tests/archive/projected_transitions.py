@@ -233,6 +233,70 @@ def search_counts(sql, fetch):
     print("Public search order and final page exclude drafts and stale future rows", flush=True)
 
 
+def archived_form_and_news(sql, fetch):
+    # A quoted example in real prose is not a standalone plugin instruction.
+    marker = "[rank_math_contact_info]"
+    example = f"예시 문구에 {marker}를 넣습니다."
+    consent = "동의문 원문 유지 <동의> & 안내"
+    page = dict(
+        title="연락 안내",
+        image=None,
+        consent=consent,
+        meta={"description": example},
+        events=[
+            ["open", "p"],
+            ["text", example],
+            ["close", "p"],
+            ["contact", ""],
+            ["text", "\n" + marker + "\n"],
+            ["open", "p"],
+            ["close", "p"],
+        ],
+    )
+    sql(f"""UPDATE info_pages SET contents='{json.dumps(page)}'::jsonb WHERE path='/contact/'""")
+    for amp, row in enumerate(fetch([{"path": "/contact/"}, {"path": "/contact/?amp=1"}])):
+        assert row["status"] == 200
+        html = row["text"]
+        body = html.split('<div class="policy">', 1)[1].split("</article>", 1)[0]
+        assert html.count(marker) == html.count(example) >= 3
+        assert f'<meta name="description" content="{example}">' in html
+        assert body.count(example) == body.count(marker) == 1 and "<p></p>" not in body
+        if amp:
+            assert "문의 양식 열기" in body and "<form" not in body
+        else:
+            assert body.count('id="contact-form"') == 1
+            assert (
+                '<div class="terms" id="consent-text">동의문 원문 유지 &lt;동의&gt; &amp; 안내</div>'
+                in body
+            )
+    print(
+        "Contact prose, meta, schema and consent preserved, standalone token removed in HTML and AMP",
+        flush=True,
+    )
+
+    for zone in ("UTC", "Asia/Seoul"):
+        for reader in ("newsroom", "econ_reader"):
+            view = "reader" if reader == "econ_reader" else "public"
+            records = sql(f"""BEGIN;
+            SET LOCAL TIME ZONE '{zone}';
+            UPDATE articles SET published_at=now()-interval '50 hours',live=2 WHERE id=100;
+            UPDATE articles SET published_at=now()-interval '47 hours 59 minutes',live=1 WHERE id=200;
+            SET LOCAL ROLE {reader};
+            SELECT id,updated>now()-interval '1 hour' FROM {view}.sitemap_entries WHERE id IN (100,200) ORDER BY id;
+            SELECT 'included',id FROM {view}.sitemap_news(now()) WHERE id IN (100,200);
+            SELECT 'expired',count(*) FROM {view}.sitemap_news(now()+interval '1 minute') WHERE id IN (100,200);
+            ROLLBACK;""")
+            assert records.splitlines() == ["100|t", "200|t", "included|200", "expired|0"], (
+                zone,
+                reader,
+                records,
+            )
+    print(
+        "Fresh edits cannot reset 48 hours, exact news boundary for both roles, UTC and Seoul OK",
+        flush=True,
+    )
+
+
 def check(env, sql, media, fetch):
     validators = {}
     check_edition(fetch([dict(path=SEARCH)])[0], [1])
@@ -289,5 +353,6 @@ if __name__ == "__main__":
             folder.mkdir()
             folder.chmod(0o755)
         install(sql, media)
+        archived_form_and_news(sql, lambda batch: requests(env, media, vault, batch))
         check(env, sql, media, lambda batch: requests(env, media, vault, batch))
         search_counts(sql, lambda batch: requests(env, media, vault, batch))

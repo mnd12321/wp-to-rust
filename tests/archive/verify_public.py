@@ -28,7 +28,8 @@ from search import ORIGIN, PRIOR, ROOT, Head, samples, verify
 from target import Target
 
 RETIRED = re.compile(
-    r"ai-faq-generator/|ai-(?:faq|chatbot|quiz|summary)-box|\[aifaq_calculator|summary-modal-panel", re.I
+    r"ai-faq-generator/|ai-(?:faq|chatbot|quiz|summary)-box|\[aifaq_calculator|\[/?(?:rank_math_contact_info|fluentform)\b|summary-modal-panel",
+    re.I,
 )
 FORBIDDEN = re.compile(
     r"<(?:script|iframe)[^>]+(?:googletagmanager|googlesyndication|taboola|youtube)|<amp-(?:analytics|ad |embed |youtube)",

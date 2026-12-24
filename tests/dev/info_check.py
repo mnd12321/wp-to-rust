@@ -33,7 +33,14 @@ def fixture(t):
         contact = slug == "contact"
         events = [["open", "p"], ["text", "<script>unsafe()</script> & 인용"], ["close", "p"]]
         if contact:
-            events.append(["contact", ""])
+            events.extend(
+                [
+                    ["contact", ""],
+                    ["text", "\n[rank_math_contact_info]\n"],
+                    ["open", "p"],
+                    ["close", "p"],
+                ]
+            )
         if media:
             events.append(["image", ""])
         contents = {
@@ -97,6 +104,9 @@ def main():
             assert f'<link rel="shortlink" href="{ORIGIN}/?p={n}">' in body
             assert ('rel="amphtml"' in body) != amp
             content = body.split('<div class="policy">', 1)[1].split("</article>", 1)[0]
+            assert "[rank_math_contact_info]" not in body
+            assert "<p></p>" not in content
+            assert content.count("문의 양식 열기") == int(slug == "contact" and amp)
             assert content.count("<amp-img ") == int(slug == "about" and amp)
             assert body.count("<amp-img ") == (3 + int(slug == "about") if amp else 0)
             assert ('id="contact-form"' in body) == (slug == "contact" and not amp)

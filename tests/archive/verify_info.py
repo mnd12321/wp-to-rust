@@ -89,6 +89,11 @@ def main():
             private = Markup(received)
             assert "noindex" in private.one("meta", name="robots")["content"]
             for code in [received] + ([projection[url]] if projection else []):
+                assert not re.search(
+                    r"\[/?(?:rank_math\w*|fluentform|econ_ad|aifaq_calculator)\b",
+                    html.unescape(code),
+                    re.I,
+                ), "WordPress marker in information page"
                 page = Markup(code)
                 if code != received:
                     assert page.one("meta", name="robots")["content"] == expected
@@ -119,7 +124,20 @@ def main():
                 rendered = code.split('<div class="policy">', 1)[1].split("</article>")[0]
                 if path == "/contact/":
                     assert "fluentform" not in code
-                    assert plain(originals[path].replace('[fluentform id="3"]', "")) in plain(rendered)
+                    # This archived document consists exclusively of the form marker
+                    # and a plugin token. Neither is reader-facing copy.
+                    assert plain(originals[path]) == '[fluentformid="3"][rank_math_contact_info]'
+                    if amp:
+                        assert plain(rendered) == "문의양식열기"
+                        assert '<a href="/contact/">문의 양식 열기</a>' in rendered
+                    else:
+                        assert rendered.count("<form ") == 1
+                        assert rendered.count('id="contact-form"') == 1
+                        residue = re.sub(
+                            r"<form\b.*?</form>|<script\b.*?</script>", "", rendered, flags=re.DOTALL
+                        )
+                        assert not plain(residue), "Unexpected text outside the contact form"
+                    assert not re.search(r"<p>\s*</p>", rendered)
                     if not amp:
                         assert "".join(data["consent"].split()) in plain(rendered)
                         assert all(
