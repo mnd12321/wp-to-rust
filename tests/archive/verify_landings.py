@@ -11,12 +11,13 @@ from pathlib import Path
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "tools/transfer"), str(ROOT / "tests/archive")]
 from additions import options
 from compare_reference import ARCHIVE, expected_search, projected
 from compare_stories import baseline
+from landing_urls import LOCAL, ORIGIN, as_path
 from search import schema_headline
-from search_replay import LOCAL, ORIGIN, as_path
 from story_facts import stamp, words
 from verify_public import FORBIDDEN, RETIRED, Head, Target, fetch, posts
 

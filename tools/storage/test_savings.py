@@ -1,5 +1,5 @@
 import unittest
-from analyze import Asset, Media, cost, stage, classify
+from analyze import Asset, Media, cost, stage, classify, StoredImages
 from pathlib import Path
 from unittest.mock import patch
 import tempfile
@@ -10,6 +10,15 @@ def file(n, h, ino, links=1):
 
 
 class Accounting(unittest.TestCase):
+    def test_article_images_require_exactly_one_source(self):
+        parser = StoredImages()
+        parser.feed('<IMG SRC="a.jpg"><img src="b.jpg?a=1&amp;b=2"/><p>plain</p>')
+        parser.close()
+        self.assertEqual(parser.sources, ["a.jpg", "b.jpg?a=1&b=2"])
+        for bad in ['<img>', '<img src>', '<img src="">','<img src="a" src="b">']:
+            with self.assertRaises(ValueError):
+                StoredImages().feed(bad)
+
     def test_same_length_different_bytes(self):
         members = {1: file(10, "a", 1), 2: file(10, "b", 2), 3: file(50, None, 3)}
         self.assertEqual(cost(members, set(), True), (3, 70, 12288))

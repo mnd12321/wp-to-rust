@@ -5,9 +5,25 @@ from collections import defaultdict, Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import gzip, hashlib, json, os, re, sys, unicodedata
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
+
+class StoredImages(HTMLParser):
+    """Require an explicit source in each archived image, independently of metadata."""
+
+    def __init__(self):
+        super().__init__()
+        self.sources = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "img":
+            sources = [v for k, v in attrs if k == "src"]
+            if len(sources) != 1 or not sources[0]:
+                raise ValueError("Unresolved image source in stored HTML")
+            self.sources.append(sources[0])
+
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / ".local"
@@ -135,9 +151,6 @@ def public_links(paths):
         for name in urls.findall(raw):
             paths[key(name)].add("html")
     # Use the article parser independently from the metadata URL extractor.
-    sys.path.insert(0, str(ROOT / "tools"))
-    from inventory import StoredImages
-
     count = 0
     for _, body in parts(CACHE / "analysis/public-blocks.tsv.gz"):
         parser = StoredImages()
