@@ -1,7 +1,8 @@
 // Run exclusively under verify_analytics.py. Throwaway profiles, loopback
 // only, synthetic content or an in-memory public reader response. Never persist raw data.
 import assert from "node:assert/strict";
-import { lifetime } from "./tag_counts.mjs";
+import { lifetime, restoredDocument } from "./tag_counts.mjs";
+import { loaderAudit, observeManagers } from "./tag_probe.mjs";
 import { chromium } from "playwright-core";
 import { networkInterfaces } from "node:os";
 import { existsSync } from "node:fs";
@@ -12,7 +13,11 @@ assert.ok(Object.values(networkInterfaces()).flat().every(x=>x.internal));
 const chunks=[];
 for await (const data of process.stdin) chunks.push(data);
 const input=JSON.parse(Buffer.concat(chunks));
-const browser=await chromium.launch({headless:true,args:[
+const realHistory=Number.isInteger(input.historyRounds)&&input.historyRounds>0;
+if(realHistory)assert.ok(input.full&&input.interaction&&!input.conditions&&input.historyRounds<=24);
+const launch=()=>chromium.launch({headless:true,
+  ...(realHistory ? {channel:"chromium",ignoreDefaultArgs:["--disable-back-forward-cache"]} : {}),
+  args:[
   "--disable-background-networking","--host-resolver-rules=MAP * ~NOTFOUND",
 ]});
 function onlyManager(html){
@@ -20,7 +25,7 @@ function onlyManager(html){
     .replace(/gtag\('js',new Date\(\)\);gtag\('config','[^']+'\);/g,"");
 }
 const conditions=["no-gtm","no-google","denied","granted","pending","slow","restored"];
-async function inspect(name,order,mode){
+async function inspect(browser,name,order,mode){
   const context=await browser.newContext({serviceWorkers:"block",locale:"ko-KR"});
   try{
     const interactions=["mobile","wide"].includes(mode);
@@ -56,13 +61,37 @@ async function inspect(name,order,mode){
     if(name==="article")assert(point>0);
     const end=point>=0?tags.slice(point):"";
     if(end)tags=tags.slice(0,point);
+    const historyCheck=order==="history";
+    const audit=(historyCheck||order==="restored")?loaderAudit(input):null;
+    let markers;
+    if(audit){
+      const cdp=await context.newCDPSession(page);
+      await cdp.send("Network.enable");
+      cdp.on("Network.requestWillBeSent",audit.record);
+      await context.addInitScript(observeManagers);
+    }
+    const away=new URL("/proof-navigation-only/",origin).href;
+    let arrivals=0;
+    if(historyCheck){
+      assert.ok(full && origin!==away);
+      await context.addInitScript(()=>{
+        window.__proofHistory=[];
+        for(const name of ["pagehide","pageshow"]){
+          addEventListener(name,e=>window.__proofHistory.push([name,e.isTrusted,e.persisted]));
+        }
+      });
+    }
     let navigated=false;
     await context.route("**/*",async route=>{
       const req=route.request();
       const u=new URL(req.url());
+      if(historyCheck && req.isNavigationRequest() && req.url()===away){
+        return route.fulfill({contentType:"text/html",body:"<!doctype html><title>Temporary destination</title>"});
+      }
+      if(req.isNavigationRequest()&&req.url()===origin)arrivals++;
       if(req.isNavigationRequest()&&req.url()===origin&&!navigated){
         navigated=true;
-        if(full)return route.fulfill({contentType:"text/html; charset=utf-8",body:mode==="single"?onlyManager(full[name]):full[name]});
+        if(full)return route.fulfill({headers:full.policies[name],body:mode==="single"?onlyManager(full[name]):full[name]});
         return route.fulfill({contentType:"text/html",body:
           '<!doctype html><meta charset="utf-8"><title>가상 방문</title><script>window._taboola=[]</script>'+tags+
           (interactions? `<style>${input.interaction.css}</style><script defer src="/static/reader.js"></script>
@@ -157,18 +186,48 @@ async function inspect(name,order,mode){
       locations:full?loaded.location:numbers[3],authors:full?loaded.author:numbers[4],
     });
     let beforeShow=null;
+    audit?.leave();
     if(order==="restored"){
       await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent("pagehide",{persisted:true})));
       await delay(400);
       beforeShow=counts();
+      audit.back();
       await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true})));
       await delay(800);
     }
-    await page.evaluate(()=>window.dispatchEvent(new Event("pagehide")));
-    await delay(400);
+    let genuine=false;
+    if(historyCheck){
+      const start=await page.evaluate(()=>performance.timeOrigin);
+      await page.goto(away,{waitUntil:"load",timeout:8000});
+      await delay(800);
+      beforeShow=counts();
+      audit.back();
+      await page.evaluate(()=>{setTimeout(()=>history.back(),0)});
+      await page.waitForURL(origin,{waitUntil:"commit",timeout:8000});
+      await delay(2800);
+      const [end,eventsSeen]=await page.evaluate(()=>[performance.timeOrigin,window.__proofHistory]);
+      genuine=restoredDocument(start,end,arrivals,eventsSeen);
+      markers=await page.evaluate(()=>window.__proofManagers());
+      await page.goto(away,{waitUntil:"load",timeout:8000});
+      await delay(800);
+    }else{
+      await page.evaluate(()=>window.dispatchEvent(new Event("pagehide")));
+      await delay(400);
+    }
     const attributed=!silent && order!=="pending";
     const returned=lifetime(name==="article",attributed,counts(),beforeShow);
+    if(audit){
+      markers ??= await page.evaluate(()=>window.__proofManagers());
+      const proof=audit.result(markers,numbers[0],numbers[1],numbers[3],numbers[4]);
+      console.error("probe",name,...proof.markers,...proof.managers,proof.tagsFromManager,
+        proof.managersAfterReturn,...proof.returnViews,proof.other);
+      if(!proof.pass||proof.returnViews.reduce((a,b)=>a+b,0)!==returned)numbers[6]++;
+    }
     if(returned<0||full&&["ads","taboola","push","js"].some(key=>loaded[key]!==1))numbers[6]++;
+    if(historyCheck){
+      console.log(name,order,mode,...numbers,Number(genuine),Number(returned===1));
+      return genuine && numbers[1]===1 && numbers[2]===0 && numbers[6]===0;
+    }
     if(interactions){
       console.log(mode,order,...events,numbers[3],numbers[4],numbers[6]);
       return events[0]>0&&events[1]===0&&events[2]===0&&events[3]===Number(mode==="mobile")&&events[4]===Number(mode==="mobile")&&events[5]===1&&events[6]===1&&numbers[3]===1&&numbers[4]===1&&numbers[6]===0;
@@ -183,17 +242,26 @@ async function inspect(name,order,mode){
     }
     console.log(name,order,mode,...numbers);
     return numbers[1]===1&&numbers[2]===0&&numbers[3]===1&&numbers[4]===Number(name==="article")&&numbers[6]===0;
-  }finally{await context.close()}
+  }finally{
+    // Returning to a frozen page can block per-context teardown. A history
+    // pair lives in its own browser, which is closed with both contexts.
+    if(!realHistory)await context.close();
+  }
 }
 let ok=true;
+let browser;
 try{
   const tasks=[];
-  for(const name of ["article","home"]){
+  if(realHistory){
+    for(let i=0;i<input.historyRounds;i++){
+      for(const name of ["article","home"])tasks.push([name,"history","candidate"]);
+    }
+  }else for(const name of ["article","home"]){
     for(const mode of input.compare?["candidate","legacy","single"]:["candidate"]){
       for(const order of ["normal","ga-first","manager-first"])tasks.push([name,order,mode]);
     }
   }
-  if(input.interaction){
+  if(input.interaction&&!realHistory){
     for(const size of ["mobile","wide"]){
       for(const order of ["normal","ga-first","manager-first","late-reader"]) tasks.push(["article",order,size]);
     }
@@ -206,8 +274,13 @@ try{
     }
   }
   for(let i=0;i<tasks.length;i+=2){
-    const passing=await Promise.all(tasks.slice(i,i+2).map(t=>inspect(...t)));
+    browser ??= await launch();
+    const passing=await Promise.all(tasks.slice(i,i+2).map(t=>inspect(browser,...t)));
+    if(realHistory){
+      await browser.close();
+      browser=null;
+    }
     if(passing.some((pass,j)=>!pass && (input.conditions||["candidate","mobile","wide"].includes(tasks[i+j][2]))))ok=false;
   }
-}finally{await browser.close()}
+}finally{await browser?.close()}
 if(!ok)process.exitCode=1;

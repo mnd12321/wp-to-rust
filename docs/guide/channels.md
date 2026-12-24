@@ -30,6 +30,10 @@
 
 - `--conditions --additional-returns 24`는 홈·기사의 모의 복귀를 각 24번 더 수행한다. 마지막 두 값은 GA 쿠키 존재와 `pageshow` 이후 추가 조회다. 각 첫 방문의 수집 주소와 기사 작성자를 복귀 전에 확인하고 복귀 때 조회 0~1회, 기사 이벤트 추가 0회로 분리한다. 첫 조회 누락이나 중복은 복귀해도 실패한다. `node tests/browser/tag_counts.test.mjs`로 경계를 검사한다. [이벤트 모의 시험](https://web.dev/articles/bfcache)은 실제 브라우저 캐시 진입이나 수집 증명이 아니다.
 
+- `--interactions --full-page --history-rounds 24`는 모의 복귀와 분리해 홈·기사에서 각 24번 같은 사이트의 빈 화면으로 갔다가 실제 뒤로 가기를 한다. Chromium에서 원문서 요청이 한 번이고 문서의 시간 기준이 같으며 신뢰된 `pagehide`·`pageshow`에 `persisted`가 있을 때만 [뒤로 가기 캐시](https://web.dev/articles/bfcache) 복원으로 센다. 첫 조회와 복귀 후 추가 조회를 구분한다.
+- `--conditions`의 모의 복귀와 `--history-rounds`의 실제 복귀를 [요청 출처 검사](../../tests/browser/tag_probe.mjs)로 대조한다. 문서의 GTM 삽입·시작·로드는 각각 한 번이어야 한다. Google 태그와 GTM 요청을 구분하며, 복귀 시 조회 요청은 발신 스크립트별로 집계한다. 재요청·출처 미상·다른 측정 대상·기사 이벤트 중복은 조사한다. URL이나 측정 값은 기록하지 않는다.
+- 전체 화면 검사에는 공개 라우터의 본문·캐시·보안 응답 헤더를 사용한다. 쿠키나 다른 문서가 섞이면 중단한다. [GA 자동 조회](https://developers.google.com/analytics/devguides/collection/ga4/views)에 수동 이벤트를 더하지 않는다.
+
 ## 공개 시 확인할 항목
 
 - 홈·기사·기자와 분류·태그·검색의 색인 규칙을 구분한다. 개발 안내, 편집 링크, 개발용 차단 헤더가 공개 화면에 남지 않아야 한다. 편집·미리보기·API는 별도 인증으로 차단한다.

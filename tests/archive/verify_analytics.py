@@ -5,10 +5,46 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 from verify_tag_sources import BASE, Target, extract, render, require, script
 
 IMAGE = "mcr.microsoft.com/playwright:v1.66.0-noble"
+
+
+def run_container(args, data, timeout):
+    # Killing the CLI on timeout can leave a browser running in the daemon.
+    with tempfile.TemporaryDirectory(prefix="reader-analytics-") as scratch:
+        cid = Path(scratch) / "container"
+        try:
+            return subprocess.run(
+                ["docker", "run", "--init", "--rm", "--cidfile", str(cid), *args],
+                input=data,
+                capture_output=True,
+                timeout=timeout,
+                check=False,
+            )
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            if cid.is_file() and not cid.is_symlink():
+                value = cid.read_text().strip()
+                if re.fullmatch("[a-f0-9]{64}", value):
+                    subprocess.run(
+                        ["docker", "rm", "-f", value], capture_output=True, timeout=20, check=False
+                    )
+            raise
+
+
+def provenance(text, pairs):
+    # Only fixed-size counters from the probe are safe to report. Third-party
+    # script output, request URLs and even unexpected CDP messages stay private.
+    rows = {"home": [], "article": []}
+    for line in text.splitlines():
+        if re.fullmatch(r"probe (home|article)( [0-9]{1,2}){14}", line):
+            _, name, *counts = line.split()
+            rows[name].append(tuple(map(int, counts)))
+    require(pairs > 0 and len(rows["home"]) == len(rows["article"]) == pairs)
+    return tuple(map(sum, zip(*(rows["home"] + rows["article"]), strict=True)))
 
 
 def tags(html, article):
@@ -28,6 +64,8 @@ def tags(html, article):
     require(
         rendered.count("gtm.start") == 1 and rendered.count("gtag('event','view_post'") == int(article)
     )
+    for path in ("gtm.js", "gtag/js"):
+        require(rendered.count("www.googletagmanager.com/" + path + "?id=") == 1)
     require(len(rendered) < 8192)
     return rendered
 
@@ -77,6 +115,30 @@ def interactions(source, html):
     }
 
 
+def response_policy(row, html):
+    h = row["headers"]
+    fields = {
+        "cache-control": "public, max-age=0, must-revalidate",
+        "cloudflare-cdn-cache-control": "no-store",
+        "x-frame-options": "SAMEORIGIN",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "content-type": "text/html; charset=utf-8",
+    }
+    require(
+        row["status"] == 200
+        and row["text"] == html
+        and h.get("content-length") == str(len(html.encode()))
+    )
+    require(
+        all(h.get(k) == v for k, v in fields.items())
+        and "frame-ancestors 'self'" in h.get("content-security-policy", "")
+    )
+    fields["content-security-policy"] = h["content-security-policy"]
+    require(set(h) <= set(fields) | {"content-length", "x-reader-cache"})
+    return fields
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--read-public-tags", required=True, action="store_true")
@@ -95,7 +157,17 @@ def main():
         default=0,
         help="Repeat only the simulated return per page, 0 to 32",
     )
+    p.add_argument(
+        "--history-rounds",
+        type=int,
+        default=0,
+        help="Only test actual back/forward cache restores in isolated Chromium, 1 to 24 per page",
+    )
     args = p.parse_args()
+    require(
+        0 <= args.history_rounds <= 24
+        and (not args.history_rounds or (args.full_page and not args.conditions))
+    )
     require(0 <= args.additional_returns <= 32 and (args.conditions or not args.additional_returns))
     require(not args.conditions or args.full_page)
     require(not args.full_page or (args.interactions and not args.compare))
@@ -111,6 +183,7 @@ def main():
         "gtm": gtm,
         "compare": args.compare,
         "conditions": args.conditions,
+        "historyRounds": args.history_rounds,
         "additionalReturns": args.additional_returns,
     }
     require(all(gtm in payload[name] and ga in payload[name] for name in ("home", "article")))
@@ -132,7 +205,9 @@ def main():
         head = Head(article)
         require(head.tags["canonical"] == "https://econmingle.com" + path and len(article) < 3000000)
         # Use the projected reader's JavaScript, including the threaded replies.
-        (reader,) = origin(Target(args.target), [{"path": "/static/reader.js"}])
+        reader, home, story = origin(
+            Target(args.target), [{"path": "/static/reader.js"}, {"path": "/"}, {"path": path}]
+        )
         require(
             reader["status"] == 200
             and reader["text"]
@@ -142,6 +217,9 @@ def main():
         )
         payload["interaction"]["js"] = reader["text"]
         payload["full"] = dict(
+            policies=dict(
+                home=response_policy(home, proof["home"]), article=response_policy(story, article)
+            ),
             article=article,
             home=proof["home"],
             path=path,
@@ -152,15 +230,14 @@ def main():
     check = (BASE / "tests/browser/analytics.mjs").resolve(strict=True)
     counts = (BASE / "tests/browser/tag_counts.mjs").resolve(strict=True)
     require(counts.parent == BASE / "tests/browser" and counts.name == "tag_counts.mjs")
+    probe = (BASE / "tests/browser/tag_probe.mjs").resolve(strict=True)
+    require(probe.parent == BASE / "tests/browser" and probe.name == "tag_probe.mjs")
     require(
         core.parent == BASE / "tests/browser/node_modules" and check.parent == BASE / "tests/browser"
     )
-    run = subprocess.run(
+    run = run_container(
         [
-            "docker",
-            "run",
             "--pull=never",
-            "--rm",
             "-i",
             "--network",
             "none",
@@ -191,17 +268,23 @@ def main():
             str(check) + ":/checks/analytics.mjs:ro",
             "-v",
             str(counts) + ":/checks/tag_counts.mjs:ro",
+            "-v",
+            str(probe) + ":/checks/tag_probe.mjs:ro",
             IMAGE,
             "analytics.mjs",
         ],
-        input=json.dumps(payload).encode(),
-        capture_output=True,
-        timeout=230 + args.additional_returns * 10 if args.conditions else 135,
-        check=False,
+        json.dumps(payload).encode(),
+        timeout=(
+            65 + args.history_rounds * 19
+            if args.history_rounds
+            else 230 + args.additional_returns * 10
+            if args.conditions
+            else 135
+        ),
     )
     for row in run.stdout.decode().splitlines():
         if re.fullmatch(
-            r"(home|article) (no-gtm|no-google|denied|granted|pending|slow|restored) (candidate|single) [0-9 ]{13,80}",
+            r"(home|article) (no-gtm|no-google|denied|granted|pending|slow|restored|history) (candidate|single) [0-9 ]{13,80}",
             row,
         ):
             print(row)
@@ -214,6 +297,31 @@ def main():
             row,
         ):
             print(row)
+    if args.history_rounds or args.conditions:
+        pairs = args.history_rounds or (1 + args.additional_returns)
+        summary = provenance(run.stderr.decode(errors="replace"), pairs)
+        print("Manager nodes, starts and loads", *summary[:3])
+        print("Manager sources (parser, manager, tag, unknown)", *summary[3:7])
+        print("Tag loads by manager and manager requests after return", *summary[7:9])
+        print("Return view sources (parser, manager, tag, unknown), unexpected IDs", *summary[9:])
+    if args.history_rounds:
+        lines = run.stdout.decode().splitlines()
+        require(run.returncode == 0 and len(lines) == args.history_rounds * 2)
+        for name in ("article", "home"):
+            batch = [line.split() for line in lines if line.startswith(name + " history candidate ")]
+            require(
+                len(batch) == args.history_rounds
+                and all(len(row) == 12 and row[-2] == "1" and row[-1] in {"0", "1"} for row in batch)
+            )
+            print(
+                name,
+                "history restorations",
+                len(batch),
+                "with one extra view",
+                sum(int(row[-1]) for row in batch),
+            )
+        print("Trusted browser restores, single document fetch, initial page and article attribution OK")
+        return
     if args.interactions:
         print(
             "Interaction columns: scroll, desktop impression and click, mobile impression and click, share, comments impression, page view, article event, script errors."
