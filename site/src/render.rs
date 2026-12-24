@@ -394,7 +394,10 @@ pub(crate) fn story_body(
             continue;
         }
         if b.kind == "legacy"
-            && let Some(figure) = b.source_key.as_ref().and_then(|key| figures?.get(key))
+            && let Some(figure) = b
+                .source_key
+                .as_ref()
+                .and_then(|key| figures?.layouts.get(key))
         {
             html.push_str(&figure.html(amp, release, absolute));
             continue;
@@ -454,7 +457,10 @@ pub(crate) fn story_body(
                         .collect::<Vec<_>>()
                         .join(" / ");
                     if !note.is_empty() {
-                        write!(html, "<figcaption>{}</figcaption>", e(&note)).unwrap()
+                        let markup = figures
+                            .and_then(|f| crate::captions::lookup(&f.captions, b))
+                            .unwrap_or_else(|| e(&note));
+                        write!(html, "<figcaption>{markup}</figcaption>").unwrap()
                     }
                     html.push_str("</figure>");
                 }

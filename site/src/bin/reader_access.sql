@@ -15,7 +15,7 @@ SELECT current_database()='econdev' AND current_user='econ_reader' AND session_u
         has_any_column_privilege(c.oid,'UPDATE,INSERT,REFERENCES') OR
         (n.nspname<>'reader' OR c.relkind<>'v' OR c.relowner<>'econ_projection'::regrole
           OR (c.relname IN ('articles','versions','published','paths','reader_redirects','public_index','related_picks','reader_tags',
-                'wp_imports','wp_search_reference','wp_figure_blocks','wp_videos','feed_rules','wp_sitemap_images',
+                'wp_imports','wp_search_reference','wp_caption_marks','wp_figure_blocks','wp_videos','feed_rules','wp_sitemap_images',
                 'public_assets','media','media_variants','media_objects','discussion_settings','visible_comments',
                 'reader_comments','attachment_discussions')
               AND NOT coalesce(c.reloptions @> ARRAY['security_barrier=true'],false))) AND has_any_column_privilege(c.oid,'SELECT')))
@@ -29,7 +29,7 @@ SELECT current_database()='econdev' AND current_user='econ_reader' AND session_u
           'paths','picture_sources','public_assets','public_index','public_videos',
           'published','publisher_identity','reader_authors','reader_comments','reader_freshness',
           'reader_redirects','reader_tags','related_picks','resolved_variants','sitemap_byline','sitemap_entries',
-          'versions','video_files','visible_comments','wp_figure_blocks','wp_image_routes',
+          'versions','video_files','visible_comments','wp_caption_marks','wp_figure_blocks','wp_image_routes',
           'wp_imports','wp_offloaded','wp_recovered','wp_search_reference','wp_sitemap_images',
           'wp_static_responses','wp_videos']
  AND (SELECT array_agg(n.nspname||'.'||p.proname ORDER BY n.nspname COLLATE "C",p.proname COLLATE "C")

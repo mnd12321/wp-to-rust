@@ -42,7 +42,7 @@ GRANT EXECUTE ON FUNCTION public.sitemap_assets(jsonb), public.reader_short_term
 GRANT SELECT ON public.articles,public.versions,public.paths,public.reader_index,public.reader_authors,
  public.reader_tags,public.reader_freshness,public.reader_redirects,public.wp_reconciliation,
  public.wp_search_reference,public.wp_sitemap_images,public.wp_imports,public.wp_videos,
- public.wp_figure_blocks,public.wp_static_responses,public.wp_image_routes,public.wp_image_owners,
+ public.wp_caption_marks,public.wp_figure_blocks,public.wp_static_responses,public.wp_image_routes,public.wp_image_owners,
  public.wp_offloaded,public.wp_recovered,public.picture_sources,public.video_files,
  public.media,public.media_variants,public.media_objects,public.live_assets,public.discussion_settings,
  public.attachment_discussions,public.distribution_changes,public.channel_config,public.info_pages,
@@ -136,6 +136,15 @@ CREATE VIEW reader.wp_imports WITH (security_barrier=true) AS
 CREATE VIEW reader.wp_search_reference WITH (security_barrier=true) AS
  SELECT w.article_id,w.picture_hash,w.picture_path,w.picture_width,w.picture_height,w.featured
  FROM public.wp_search_reference w JOIN reader.articles a ON a.id=w.article_id AND a.live=1;
+CREATE VIEW reader.wp_caption_marks WITH (security_barrier=true) AS
+ SELECT f.article_id,f.token,f.caption,f.asset,f.variant,f.mark,f.start_at,f.span_len,f.href
+ FROM public.wp_caption_marks f
+ CROSS JOIN LATERAL (
+   SELECT v.doc FROM reader.versions v WHERE v.article_id=f.article_id LIMIT 1
+ ) live
+ WHERE EXISTS(SELECT FROM jsonb_array_elements(live.doc->'blocks') b
+   WHERE coalesce(b->>'credit','')='' AND b @> jsonb_build_object(
+    'kind','image','sourceKey',f.token,'asset',f.asset,'variant',f.variant,'caption',f.caption));
 CREATE VIEW reader.wp_figure_blocks WITH (security_barrier=true) AS
  SELECT f.article_id,f.token,f.parts FROM public.wp_figure_blocks f JOIN reader.versions v USING(article_id)
  WHERE (v.doc->'blocks') @> jsonb_build_array(jsonb_build_object('sourceKey',f.token));

@@ -1,6 +1,7 @@
 mod abilities;
 mod automation;
 mod automation_review;
+mod captions;
 mod channels;
 mod draft_blocks;
 mod stock_chart;

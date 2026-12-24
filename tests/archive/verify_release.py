@@ -120,7 +120,7 @@ def main():
         assert p["id"] not in frozen
         p["links"] = article_links(p)
         if args.evidence:
-            p["bodyText"] = expected_body(p, *truth["layouts"])
+            p["bodyText"] = expected_body(p, *truth["layouts"], release=True)
         # Capture the full-text estimate before compacting 10k articles to image blocks.
         p["readingTime"] = reading_time(p["doc"])
         p.pop("source", None)

@@ -39,12 +39,64 @@ VIEWS = frozenset(
     """articles versions published paths reader_redirects
 public_index related_picks reader_tags reader_authors reader_freshness channel_config
 info_location info_pages publisher_identity wp_imports wp_search_reference
-wp_figure_blocks wp_videos public_videos feed_rules sitemap_entries
+wp_caption_marks wp_figure_blocks wp_videos public_videos feed_rules sitemap_entries
 sitemap_byline wp_sitemap_images public_assets media media_variants
 wp_image_routes resolved_variants picture_sources video_files wp_static_responses
 wp_offloaded wp_recovered media_objects discussion_settings visible_comments
 reader_comments attachment_discussions""".split()
 )
+
+
+def check_caption_scope(sql, read):
+    # The import archive is never granted to the public reader. Only positions and
+    # destinations bound to the live image and caption can leave the projection.
+    sql("""INSERT INTO wp_blocks(article_id,token,source,projection)
+        SELECT 1,repeat(k,64),'<figure><img><figcaption class="old">'||s||'</figcaption></figure>',
+          jsonb_build_object('kind','image','sourceKey',repeat(k,64),'asset',1,
+              'variant','/photo.png','caption','첫사진')
+        FROM (VALUES ('a',' 첫<br>사진'),('b','첫<strong>사진</strong>'),
+               ('c','<a href="https://example.org/@name">첫</a>사진'),
+               ('d','<a href="http://example.org/news/view?idxno=23">첫</a>사진'),
+               ('e','<span>첫</span>사진'),('f','다른<br>문구'),
+               ('1','<a href="/private">첫</a>사진'),
+               ('2','<a href="https://example.org/info?ticket=secret">첫</a>사진'),
+               ('3','첫<br><strong>사진</strong>'),
+               ('4','<a href="https://@example.org/news">첫</a>사진')) input(k,s);
+        INSERT INTO versions(article_id,rev,doc,action)
+         SELECT 1,3,jsonb_set(doc,'{blocks}',(SELECT jsonb_agg(projection ORDER BY token DESC)
+           FROM wp_blocks WHERE article_id=1)),'save' FROM versions WHERE article_id=1 AND rev=1;""")
+    assert sql("SELECT count(*) FROM public.wp_caption_marks") == "4"
+    assert read("SELECT count(*) FROM wp_caption_marks") == "0"
+    sql("UPDATE articles SET head=3,live=3 WHERE id=1")
+    assert (
+        read(
+            "SELECT string_agg(mark||':'||start_at||':'||span_len,',' ORDER BY token) FROM wp_caption_marks"
+        )
+        == "br:1:0,strong:1:2,a:0:1,a:0:1"
+    )
+    assert read("SELECT count(*) FROM wp_caption_marks WHERE href IS NOT NULL") == "2"
+    for n, (key, val) in enumerate(
+        (
+            ("caption", "바뀐 문구"),
+            ("variant", "/other.jpg"),
+            ("sourceKey", "7" * 64),
+            ("asset", 2),
+            ("credit", "편집부"),
+        ),
+        4,
+    ):
+        sql(f"""INSERT INTO versions(article_id,rev,doc,action)
+          SELECT 1,{n},jsonb_set(doc,'{{blocks}}',(SELECT jsonb_agg(projection||jsonb_build_object('{key}','{val}'))
+            FROM wp_blocks WHERE article_id=1)),'save'
+          FROM versions WHERE article_id=1 AND rev=1;
+          UPDATE articles SET live={n},head={n} WHERE id=1;""")
+        assert read("SELECT count(*) FROM wp_caption_marks") == "0"
+    sql("UPDATE articles SET live=3 WHERE id=1")
+    assert read("SELECT count(*) FROM wp_caption_marks") == "4"
+    sql("UPDATE articles SET live=NULL WHERE id=1")
+    assert read("SELECT count(*) FROM wp_caption_marks") == "0"
+    sql("UPDATE articles SET live=1 WHERE id=1")
+    print("Original caption spans, source swap, correction, withdrawal and link boundaries OK")
 
 
 def check_ad_search(sql):
@@ -149,6 +201,8 @@ def check(env):
         "GRANT CREATE ON SCHEMA reader TO econ_reader;",
         "ALTER VIEW reader.articles RESET (security_barrier);",
         "ALTER VIEW reader.related_picks RESET (security_barrier);",
+        "ALTER VIEW reader.wp_caption_marks RESET (security_barrier);",
+        "GRANT SELECT(source) ON public.wp_blocks TO econ_reader;",
         "ALTER ROLE econ_projection LOGIN;",
         "ALTER FUNCTION reader.reader_search(text) SECURITY INVOKER;",
         "ALTER FUNCTION reader.reader_search(text) RESET search_path;",
@@ -263,6 +317,7 @@ def check(env):
     assert read("SELECT left(sha256,1),byte_count FROM wp_image_routes") == "a|23"
     assert read("SELECT count(*) FROM media_objects WHERE object_key=repeat('b',64)||'-wp'") == "0"
     check_ad_search(sql)
+    check_caption_scope(sql, read)
     check_related(sql, read)
     print(
         "Reader-only views",

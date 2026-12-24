@@ -11,7 +11,11 @@ use std::{collections::BTreeMap, fmt::Write};
 
 const EXTERNAL: &str = "https://car.withnews.kr/wp-content/uploads/";
 const LOCAL: &str = "/wp-content/uploads/";
-pub type Figures = BTreeMap<String, Figure>;
+#[derive(Default)]
+pub struct Figures {
+    pub layouts: BTreeMap<String, Figure>,
+    pub(crate) captions: crate::captions::Marks,
+}
 pub struct Figure(Vec<Part>);
 
 #[derive(Deserialize)]
@@ -175,7 +179,10 @@ pub async fn load(db: &impl GenericClient, stories: &[Story]) -> Result<Figures>
         })
         .map(|s| s.id)
         .collect();
-    let mut figures = Figures::new();
+    let mut figures = Figures {
+        captions: crate::captions::load(db, stories).await?,
+        ..Figures::default()
+    };
     if !ids.is_empty() {
         for row in db
             .query(
@@ -184,7 +191,9 @@ pub async fn load(db: &impl GenericClient, stories: &[Story]) -> Result<Figures>
             )
             .await?
         {
-            figures.insert(row.get(0), Figure::parse(row.get(1))?);
+            figures
+                .layouts
+                .insert(row.get(0), Figure::parse(row.get(1))?);
         }
     }
     Ok(figures)

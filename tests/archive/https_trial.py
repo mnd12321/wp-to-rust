@@ -82,6 +82,7 @@ def restored(label):
             flush=True,
         )
         sql((ROOT / "site/migrations/037_video_schema.sql").read_text())
+        sql((ROOT / "site/migrations/039_captions.sql").read_text())
         db.verify_registered(sql, rows, [])
         allowed, images = sample_assets(sql, rows)
         db.verify_files(allowed)

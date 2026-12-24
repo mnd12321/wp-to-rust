@@ -21,6 +21,8 @@ static FORMAT: LazyLock<String> = LazyLock::new(|| {
             include_str!("pages.rs"),
             include_str!("video.rs"),
             include_str!("figures.rs"),
+            include_str!("captions.rs"),
+            include_str!("../migrations/039_captions.sql"),
             include_str!("news.css"),
             include_str!("amp.html")
         )

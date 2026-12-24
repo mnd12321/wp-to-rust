@@ -297,6 +297,64 @@ def archived_form_and_news(sql, fetch):
     )
 
 
+def caption_history(sql, fetch):
+    from xml.etree.ElementTree import fromstring
+
+    # Recreate the archive layout without editor-supplied HTML. Captions in the
+    # editor stay plain text. Only the old source and live bindings can add marks.
+    link = "https://example.org/@source"
+    labels = ["기준🚙사진", "사진 출처", "기관제공", "새 설명"]
+    snippets = [
+        "기준🚙<br>사진",
+        "사진 <strong>출처</strong>",
+        f'<a href="{link}">기관</a>제공',
+        "<span>새 설명</span>",
+    ]
+    blocks = []
+    for number, (caption, raw) in enumerate(zip(labels, snippets, strict=True)):
+        key = sha(f"caption-{number}".encode())
+        block = dict(
+            kind="image", sourceKey=key, asset=101, variant=paths(101)[2], alt="자료", caption=caption
+        )
+        sql(f"""INSERT INTO wp_blocks VALUES(100,'{key}','<figure><figcaption class="old">{raw}</figcaption></figure>',
+             '{json.dumps(block)}')""")
+        blocks.append(block)
+    for rev, values in [(3, blocks), (4, [dict(b, caption="직접 수정") for b in blocks])]:
+        sql(f"""INSERT INTO versions(article_id,rev,doc,action)
+             SELECT 100,{rev},jsonb_set(doc,'{{blocks}}',doc->'blocks'||'{json.dumps(values)}'::jsonb),'save'
+              FROM versions WHERE article_id=100 AND rev=1""")
+
+    def outputs(revision):
+        sql(f"UPDATE articles SET head=4,live={revision} WHERE id=100")
+        responses = fetch([dict(path=p) for p in (ARTICLE, ARTICLE + "?amp=1", "/feed/", "/feed/atom/")])
+        assert len(responses) == 4 and all(r["status"] == 200 for r in responses)
+        for r in responses[:2]:
+            yield r["text"]
+        for r, tag in zip(responses[2:], ["encoded", "content"], strict=True):
+            entries = [node.text or "" for node in fromstring(r["text"]).findall(".//{*}" + tag)]
+            matches = [text for text in entries if "Paragraph first" in text]
+            assert len(matches) == 1
+            yield matches[0]
+
+    cases = snippets.copy()
+    cases[2] = f'<a href="{link}" rel="noopener noreferrer">기관</a>제공'
+    cases[3] = labels[3]
+    for article in outputs(3):
+        assert re.findall(r"<figcaption>(.*?)</figcaption>", article, re.S) == cases
+    for article in outputs(4):
+        assert (
+            link not in article
+            and re.findall(r"<figcaption>(.*?)</figcaption>", article, re.S) == ["직접 수정"] * 4
+        )
+    for article in outputs(3):
+        assert re.findall(r"<figcaption>(.*?)</figcaption>", article, re.S) == cases
+    sql("UPDATE articles SET live=1 WHERE id=100")
+    print(
+        "Live caption spans, explicit corrections and history restore in HTML, AMP, RSS and Atom OK",
+        flush=True,
+    )
+
+
 def check(env, sql, media, fetch):
     validators = {}
     check_edition(fetch([dict(path=SEARCH)])[0], [1])
@@ -354,5 +412,6 @@ if __name__ == "__main__":
             folder.chmod(0o755)
         install(sql, media)
         archived_form_and_news(sql, lambda batch: requests(env, media, vault, batch))
+        caption_history(sql, lambda batch: requests(env, media, vault, batch))
         check(env, sql, media, lambda batch: requests(env, media, vault, batch))
         search_counts(sql, lambda batch: requests(env, media, vault, batch))
