@@ -9,7 +9,7 @@ from html import unescape
 from urllib.parse import unquote
 
 from bundle import append_guard, stage, transaction
-from comments import display
+from comments import display, source
 from increment_evidence import additions
 from ingest import Record
 from publication import ARCHIVE, require
@@ -76,6 +76,36 @@ def terms(posts):
     return [dict(t, name=unescape(t["name"])) for p in posts for t in p["terms"]]
 
 
+def check_reply_paths(threads, notes):
+    """Check the same three visible levels as the published comment renderer."""
+    by_id = {
+        item["id"]: (thread["article"], item["parent"]) for thread in threads for item in thread["items"]
+    }
+    for item in notes:
+        ident = item["id"]
+        require(
+            valid_id(ident)
+            and ident not in by_id
+            and type(item["parent"]) is int
+            and 0 <= item["parent"] < ident,
+            "Approval identifier or reply order differs",
+        )
+        by_id[ident] = (item["article"], item["parent"])
+
+    # Resolve all records first since the evidence may be newest-first.
+    for item in notes:
+        ancestor = item["parent"]
+        for _ in range(2):
+            if not ancestor:
+                break
+            require(
+                ancestor in by_id and by_id[ancestor][0] == item["article"],
+                "Reply requires a verified parent on the same article",
+            )
+            ancestor = by_id[ancestor][1]
+        require(not ancestor, "Reply exceeds the three visible levels")
+
+
 def approvals(folder):
     comments = additions(folder)
     threads = {t["article"]: t for t in rows(ARCHIVE / "confirmed-discussions.jsonl.gz")}
@@ -89,8 +119,16 @@ def approvals(folder):
                 "\0" not in safe[name] and len(safe[name].encode()) <= limit,
                 "Approved comment cannot round-trip",
             )
-        require(safe["content"] and row["parent"] == 0 and valid_id(row["id"]), "Invalid approval")
+        require(
+            safe["content"].strip()
+            and valid_id(row["id"])
+            and type(row["parent"]) is int
+            and 0 <= row["parent"] < row["id"],
+            "Invalid approval",
+        )
         result.append(safe)
+    if any(item["parent"] for item in result):
+        check_reply_paths(source(), result)
     return result
 
 

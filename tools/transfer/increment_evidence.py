@@ -1,4 +1,4 @@
-"""Bind supplemental public files and approved root comments to an immutable increment."""
+"""Bind supplemental public files and approved comment threads to an immutable increment."""
 
 import json
 from collections import Counter
@@ -136,17 +136,27 @@ def reconcile(old, snapshot, current, new_threads, items):
     original, prior = old
     threads = {k: dict(v) for k, v in original.items()}
     expected = dict(prior)
+    items = list(items)
     growth = Counter()
     for row in items:
         digest = fingerprint(row)
         key = row["article"]
         require(
-            not row["parent"] and key in original and row["id"] not in expected,
-            "Only new, approved top-level comments on existing articles are supported",
+            key in original and row["id"] not in expected,
+            "Approval must be new and refer to an original article",
         )
         expected[row["id"]] = (key, digest)
         growth[key] += 1
         threads[key]["total"] += 1
+    # A feed can list the newest reply first. Resolve the complete inventory
+    # before checking its owner, never reinterpret a missing parent as a root.
+    for row in items:
+        parent = row["parent"]
+        if parent:
+            require(
+                parent < row["id"] and parent in expected and expected[parent][0] == row["article"],
+                "Approved reply requires an earlier public parent on the same article",
+            )
     for row in new_threads:
         key = row["article"]
         require(key not in threads and row["total"] == 0, "Changed or repeated new thread")

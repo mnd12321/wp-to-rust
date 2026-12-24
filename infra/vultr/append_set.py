@@ -164,6 +164,7 @@ class Batch:
                (SELECT count(*) FROM reader_comments x WHERE x.article_id=c.article_id
                   AND x.attachment IS NULL AND x.id<200000000 AND x.status='approved'))
             FROM reader_comments c JOIN discussion_settings d USING(article_id)
+            JOIN visible_comments v ON v.id=c.id AND v.article_id=c.article_id
             WHERE c.id IN ({ids(self.step.comments)})""")
         counts = Counter(r["article"] for r in self.step.comments)
         got = {r[0]: r for r in map(json.loads, report.splitlines())}
@@ -176,7 +177,17 @@ class Batch:
             require(
                 t[1:4] == [a, row["author"], row["content"]]
                 and datetime.fromisoformat(row["published"]) == datetime.fromisoformat(t[4])
-                and t[5:] == ["approved", None, 0, total, row["accepting"], None, 1, total],
+                and t[5:]
+                == [
+                    "approved",
+                    row["parent"] or None,
+                    row["parent"],
+                    total,
+                    row["accepting"],
+                    None,
+                    1,
+                    total,
+                ],
                 "Added comment differs from the approval snapshot",
             )
 

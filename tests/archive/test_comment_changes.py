@@ -12,7 +12,7 @@ from verify_comments import extend_threads, rss_record
 
 
 class VerifyMoreComments(unittest.TestCase):
-    def test_root_only_count_open_identity_and_stability(self):
+    def test_count_open_identity_and_stability(self):
         source = [{"article": 21, "total": 1, "open": False, "items": [{"id": 13, "parent": 0}]}]
         row = dict(article=21, id=14, expected=1, accepting=False, parent=0)
         old = deepcopy(source)
@@ -24,13 +24,36 @@ class VerifyMoreComments(unittest.TestCase):
             [dict(row, article=25)],
             [dict(row, id=13)],
             [row, row],
-            [dict(row, parent=13)],
+            [dict(row, parent=12)],
             [dict(row, expected=0)],
             [dict(row, accepting=True)],
         ):
             with self.assertRaises(TransferError):
                 extend_threads(source, extra)
         self.assertEqual(source, old)
+
+    def test_nested_replies_are_by_article_with_a_three_level_limit(self):
+        source = [
+            {"article": 21, "total": 1, "open": True, "items": [{"id": 13, "parent": 0}]},
+            {"article": 22, "total": 1, "open": True, "items": [{"id": 8, "parent": 0}]},
+        ]
+        reply = dict(article=21, id=14, expected=1, accepting=True, parent=13)
+        child = dict(reply, id=15, parent=14)
+        result = extend_threads(source, [child, reply])
+        self.assertEqual([x["total"] for x in result], [3, 1])
+        self.assertEqual(
+            {(x["id"], x["parent"]) for x in result[0]["items"]}, {(13, 0), (14, 13), (15, 14)}
+        )
+        for extra in (
+            [child],
+            [dict(reply, parent=8)],
+            [reply, child, dict(reply, id=16, parent=15)],
+            [dict(reply, parent=14)],
+            [dict(reply, parent=16), dict(reply, id=16, parent=0)],
+        ):
+            with self.assertRaises(TransferError):
+                extend_threads(source, extra)
+        self.assertEqual(len(source[0]["items"]), 1)
 
     def test_delivery_stamp_and_every_field(self):
         item = XML.fromstring(

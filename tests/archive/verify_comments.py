@@ -25,7 +25,7 @@ from media_http import get
 from publication import ARCHIVE, DELTA, read_lines, require
 from sitemaps import ORIGIN, SAVED
 from snapshot_diff import STAMP, date, local
-from supplement import approvals
+from supplement import approvals, check_reply_paths
 
 
 def extend_threads(threads, additional):
@@ -35,12 +35,12 @@ def extend_threads(threads, additional):
         len(result) == len(threads) and len(known) == sum(t["total"] for t in threads),
         "Invalid frozen comment inventory",
     )
+    check_reply_paths(threads, additional)
     for row in additional:
         t = result.get(row["article"])
         require(
             t is not None
             and t["total"] == row["expected"]
-            and row["parent"] == 0
             and t["open"] == row["accepting"]
             and row["id"] not in known,
             "Unexpected comment or changed thread",

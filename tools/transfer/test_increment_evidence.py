@@ -63,6 +63,37 @@ class Supplement(unittest.TestCase):
         with self.assertRaises(TransferError):
             fresh_objects([(None,)], files)
 
+    def test_prior_and_new_parents_must_be_proven_in_the_same_article(self):
+        root = note(7)
+        other = dict(note(6), article=2)
+        old = ledger([thread(1, 1), thread(2, 1)], [root, other])
+        reply = dict(note(8), parent=7)
+        nested = dict(note(9), parent=8)
+
+        def run(group):
+            final = [thread(1, 1 + len(group)), thread(2, 1)]
+            snapshot = [
+                *final,
+                *(
+                    dict(id=r["id"], article=r["article"], digest=fingerprint(r))
+                    for r in (root, other, *group)
+                ),
+            ]
+            return reconcile(
+                old, snapshot, {r["article"]: {"comments": r["total"]} for r in final}, [], group
+            )
+
+        self.assertEqual(run([nested, reply]), {1: 2})
+        for group in (
+            [nested],
+            [dict(reply, parent=6)],
+            [dict(reply, parent=8)],
+            [dict(reply, parent=9), note(9)],
+            [dict(reply, parent=11)],
+        ):
+            with self.assertRaises(TransferError):
+                run(group)
+
     def test_verified_append_only(self):
         old = ledger([thread(1, 1)], [note(7)])
         changes = [note(8)]
