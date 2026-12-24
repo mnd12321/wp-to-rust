@@ -8,7 +8,7 @@ from contextlib import contextmanager
 import restore_check as db
 
 sys.path.insert(0, str(db.BASE / "tests/archive"))
-from publication import require
+from restore_check import require
 
 # Explicit list of permitted reader inputs. Everything else contributes its schema only.
 READER = set(

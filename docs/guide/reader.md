@@ -21,6 +21,12 @@ python3 -IB tests/archive/https_trial.py --offline "$dump" --projected --stories
 
 `python3 tests/archive/verify_coverage.py "$capture_number"`는 `.local/gsc/`에 보관한 익명 경로와 기존 리디렉션 목적지를 사용한다. 내보낸 원본의 질의 문자열은 AMP 표시만 허용한다. 새 서버의 4280 터널에서 301 한 번으로 도착한 화면의 대표 주소, RSS 파싱, 남겨야 할 404·410과 관리자 경로 차단을 확인한다. 이 시험에는 색인 요청이나 운영 사이트 접근이 없다.
 
+## 개발 서버에서 같은 빌드 대조
+
+- `python3 -IB infra/vultr/rehearse_reader.py --manifest`로 현재 배포 식별자와 시험 파일 11개를 확인한다. [검증된 백업](import.md)과 같은 상태에서 `--manifest` 대신 `--verified "$dump"`로 실행한다. Mac에서 DB 덤프나 사진을 보내지 않는다.
+- 새로운 임시 디렉터리에서 내려받아 둔 패키지로 읽기 전용 프로세스를 컴파일한다. Linux AMD64용 Node 22 클라이언트가 필요하다. [시험 코드](../../tests/archive/https_trial.py)의 `PORTABLE` 지문에 맞는 이미지를 준비한다.
+- 별도 DB에 복원해 표·채번 지문을 대조하고, 읽기용 복사본과 표본 사진으로 HTTPS·전체 일반판·AMP를 비교한다. 계정과 권한은 임시 복사본에만 적용한다. 배포 잠금, 메모리·공간 부족, 자료 변경, 실패한 검사가 있으면 중단한다. 운영 인증서·외부 프록시 검사는 별도다.
+
 ## 댓글과 문의 전용 접수 시험
 
 `python3 -IB tests/archive/intake_scope.py`는 합성 자료와 로컬 소켓만 사용한다. [접수 SQL](../../infra/reader/intake.sql)은 빈 시험 DB 전용이다. 신규 서버의 시작 SQL에 포함하지 않는다.

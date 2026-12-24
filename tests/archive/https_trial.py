@@ -24,6 +24,10 @@ INDEX = "/sitemap_index.xml"
 NEWS = "/news-sitemap.xml"
 GATEWAY = "caddy:2.10-alpine"
 CLIENT = "mcr.microsoft.com/playwright:v1.66.0-noble"
+# Official linux/amd64 Node 22 client, with no browser installation on the small VM.
+PORTABLE = (
+    "docker.io/library/node@sha256:b68355f52e69a1401b0dfa53f8655f4fe906cf92729e6a5a4b25966de109c975"
+)
 
 
 def sample_assets(sql, items):
@@ -410,7 +414,7 @@ def dedicated_reader(env, sql):
     print("Reader peer, role separation, published count and isolated photo mount OK", flush=True)
 
 
-def trial(env, sql, images, projected=False):
+def trial(env, sql, images, projected=False, *, portable=False):
     ident = env["ECON_TEST_RUN"]
     require(
         re.fullmatch("[0-9]{11}", ident) and env["ECON_INTEGRATION_TEST"] == "disposable",
@@ -419,7 +423,9 @@ def trial(env, sql, images, projected=False):
     payload = packets(env, sql)
     if projected:
         dedicated_reader(env, sql)
-    app = ROOT / ".local/dev/build/debug" / ("public_reader" if projected else "examples/tls_reader")
+    require(not portable or projected, "The VM proof requires the isolated reader")
+    folder = ROOT / ".local/dev/build" / ("release" if portable else "debug")
+    app = folder / ("public_reader" if projected else "examples/tls_reader")
     project = "econmingle-check-" + ident
     with isolated(
         [
@@ -468,11 +474,11 @@ def trial(env, sql, images, projected=False):
                     "run",
                     "--rm",
                     "-i",
-                    *container(net, "pwuser"),
+                    *container(net, "node" if portable else "pwuser"),
                     *mount(ROOT / "tests/archive/https_trial.mjs", "/trial.mjs"),
                     "--entrypoint",
                     "node",
-                    CLIENT,
+                    PORTABLE if portable else CLIENT,
                     "/trial.mjs",
                 ],
                 input=json.dumps(payload).encode(),
@@ -485,7 +491,7 @@ def trial(env, sql, images, projected=False):
             require(p.returncode == 0 and p.stdout.count(b"HTTPS ") == 2, "Local HTTPS checks failed")
 
 
-def story_trial(env, sql):
+def story_trial(env, sql, *, portable=False):
     """Stream the full archive through each account. Keep only digests in memory."""
     ident = env["ECON_TEST_RUN"]
     require(
@@ -547,7 +553,10 @@ def story_trial(env, sql):
                     child.terminate()
 
     baseline = list(stream(ROOT / "site/dist/bin/server", "65534:65534", "--release-archive"))
-    rendered = stream(ROOT / ".local/dev/build/debug/public_reader", "33:33", "--isolated-stories")
+    profile = "release" if portable else "debug"
+    rendered = stream(
+        ROOT / ".local/dev/build" / profile / "public_reader", "33:33", "--isolated-stories"
+    )
     try:
         for i, (before, after) in enumerate(zip(baseline, rendered, strict=True), 1):
             require(before[0] == after[0], f"Different HTML at article {i}")
