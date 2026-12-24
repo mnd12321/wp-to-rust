@@ -148,6 +148,10 @@ PROTECTED = (
 COUNTS = "ARRAY[" + ",".join("(SELECT count(*) FROM " + t + ")" for t in PROTECTED) + "]"
 
 
+APPEND_LOCKS = f"""LOCK TABLE wp_append_receipts,reader_tags,automation_terms,reader_comments,discussion_settings,
+ wp_image_routes,wp_image_owners,media_objects,{",".join(PROTECTED)} IN SHARE ROW EXCLUSIVE MODE NOWAIT;"""
+
+
 def first_stage(name, rows):
     # psql consumes COPY data only in an active SQL branch. Always load
     # hex evidence into the temporary table before deciding to skip writes.
@@ -201,8 +205,7 @@ COMMIT;""")
         require(sep and tail, "Unexpected batch boundary")
         start = f"""SET LOCAL lock_timeout='5s';
 SELECT pg_advisory_xact_lock(289222750);
-LOCK TABLE wp_append_receipts,reader_tags,automation_terms,reader_comments,discussion_settings,
- wp_image_routes,wp_image_owners,media_objects,{",".join(PROTECTED)} IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+{APPEND_LOCKS}
 DO $$BEGIN
  IF EXISTS(SELECT FROM wp_append_receipts WHERE capture='{self.capture}' AND fingerprint<>'{code}')
     OR (SELECT last_value FROM content_id)<200000000 OR (SELECT last_value FROM comment_id)<200000000

@@ -1,5 +1,6 @@
 """Check supplemental public replies only on a fresh, disposable PostgreSQL project."""
 
+import select
 import subprocess
 import sys
 from pathlib import Path
@@ -9,7 +10,7 @@ BASE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(BASE / "tests/archive"), str(BASE / "infra/vultr")]
 from append_set import Batch
 from reader_scope import SEED, db
-from supplement import first_stage
+from supplement import APPEND_LOCKS, first_stage
 
 # Article 1 has a visible root, a pending parent and its approved but hidden child.
 # A fourth comment belongs to a different article.
@@ -30,6 +31,39 @@ SELECT count(*) FROM delivery_jobs;
 SELECT last_value,is_called FROM comment_id;"""
 
 
+def overlapping_moderation(env, stage, notes, sql):
+    """The real append table lock must reject a concurrent moderation write."""
+    before = sql(STATE)
+    with subprocess.Popen(
+        ["site/ops/psql.sh", "-qAt"],
+        cwd=BASE,
+        env=env,
+        text=True,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as editor:
+
+        def held(statement):
+            editor.stdin.write(statement + ";\n")
+            editor.stdin.flush()
+            if not select.select([editor.stdout], [], [], 10)[0]:
+                raise AssertionError("Missing private moderation acknowledgement")
+            assert editor.stdout.readline().strip() == "ready"
+
+        held("""BEGIN; SET LOCAL idle_in_transaction_session_timeout='20s';
+               UPDATE reader_comments SET status='pending',version=version+1 WHERE id=1;
+               SELECT 'ready'""")
+        try:
+            stage(notes, reject="lock")
+            assert sql(STATE) == before
+        finally:
+            held("ROLLBACK; SELECT 'ready'")
+            editor.stdin.close()
+            assert editor.wait(timeout=10) == 0
+    assert sql(STATE) == before
+    print("Concurrent ancestor moderation blocks the complete batch without changing totals", flush=True)
+
+
 def trial(env):
     def sql(program, reject=False):
         result = subprocess.run(
@@ -40,7 +74,11 @@ def trial(env):
             input=program.encode(),
             timeout=30,
         )
-        if reject:
+        if reject == "lock":
+            assert result.returncode and b"could not obtain lock on relation" in result.stderr, (
+                result.stderr[-320:]
+            )
+        elif reject:
             assert result.returncode and any(
                 failure in result.stderr
                 for failure in (
@@ -81,7 +119,12 @@ def trial(env):
         prefix = "\\set first_append " + ("false" if skip else "true") + "\nBEGIN;\n"
         tail = "ROLLBACK;\n" if rollback else "COMMIT;\n"
         return sql(
-            prefix + first_stage("supplement.sql", [{"tags": [], "approved": rows}]) + tail, reject
+            prefix
+            + APPEND_LOCKS
+            + "\n"
+            + first_stage("supplement.sql", [{"tags": [], "approved": rows}])
+            + tail,
+            reject,
         )
 
     stage(notes, rollback=True)
@@ -115,9 +158,17 @@ def trial(env):
     assert sql(STATE) == after
     # A subsequent capture can also reference an already imported response.
     late = [dict(reply, id=10, parent=7, expected=5)]
+    overlapping_moderation(env, stage, late, sql)
     stage(late)
     Batch.verify_approvals(SimpleNamespace(step=SimpleNamespace(comments=late)), sql)
     assert sql("SELECT id,parent,depth,root_id FROM visible_comments WHERE id=10") == "10|7|3|1"
+    saved = sql(STATE)
+    assert (
+        sql("""BEGIN; UPDATE reader_comments SET status='pending',version=version+1 WHERE id=1;
+    SELECT count(*) FROM visible_comments WHERE id IN (1,7,8,10);ROLLBACK;""")
+        == "0"
+    )
+    assert sql(STATE) == saved
     assert sql(STATE).splitlines()[-3:] == before.splitlines()[-3:]
     print(
         "Private reply fixture OK, reversed input, prior batch, three levels, rollback, replay and",
