@@ -4,6 +4,7 @@ No public URL, arbitrary SQL, editor data or non-loopback request is accepted.
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import re
@@ -324,27 +325,60 @@ def visit(case):
         raise RuntimeError(mode + " " + ("amp " if amp else "ordinary ") + str(message)) from None
 
 
-def inside(sample, rate, feeds=False):
-    require(
-        os.uname().nodename.split(".")[0] == "econ-rust"
-        and Path.cwd().parent == Path("/opt/econ-rust/releases"),
-        "wrong machine",
-    )
-    require(
-        Path("/opt/econ-rust/.dev-identity").read_text().strip() == "econ-rust-private-v1",
-        "wrong target",
-    )
-    epoch, lists, ledger = inventory(feeds)
-    queue = list(feed_cases(lists, ledger, sample) if feeds else cases(lists, sample))
-    worker = visit_feed if feeds else visit
-    require(queue, "empty request plan")
-    print("Collections", dict(Counter(mode for mode, _ in lists)), "requests", len(queue), flush=True)
+def inventory_digest(release, epoch, code, feeds, queue):
+    # Cases have a fixed field order and contain only strings, bytes,
+    # numbers, lists, tuples and ordered prev/next links. Never persist them.
+    stamp = hashlib.sha256()
+    for value in (release, epoch, code, "feeds" if feeds else "pages"):
+        stamp.update(value.encode("ascii") + b"\0")
+    for case in queue:
+        stamp.update(repr(case).encode("utf-8") + b"\0")
+    return stamp.hexdigest()
+
+
+def progress_token(marker, n):
+    return str(n) + ":" + hashlib.sha256(f"{marker}:{n}".encode("ascii")).hexdigest()
+
+
+def completed_prefix(prior, marker, queue, feeds):
     done = Counter()
+    if prior is None:
+        return 0, done, 0
+    require(re.fullmatch(r"[1-9][0-9]{0,8}:[0-9a-f]{64}", prior), "Invalid progress marker")
+    n = int(prior.split(":", 1)[0])
+    if n >= len(queue) or prior != progress_token(marker, n):
+        return 0, done, 0
     total = 0
+    for case in queue[:n]:
+        done[case[0], case[3 if feeds else 4]] += 1
+        total += len(case[2])
+    return n, done, total
+
+
+def release_id():
+    here = Path.cwd()
+    require(Path("/opt/econ-rust/current").resolve() == here, "build changed")
+    build = subprocess.run(
+        ["site/ops/compose.sh", "exec", "-T", "site", "/app/server", "--build-id"],
+        capture_output=True,
+        timeout=20,
+        check=True,
+        text=True,
+    ).stdout.strip()
+    require(
+        re.fullmatch(r"[0-9a-f]{64}", build) and here.name.startswith(build[:12] + "."), "wrong build"
+    )
+    return here.name + "/" + build
+
+
+SUCCESS = "Private collection check complete "
+
+
+def check_batches(queue, offset, done, total, marker, rate, worker):
     start = time.monotonic()
     ticket = start
     with concurrent.futures.ThreadPoolExecutor(5) as pool:
-        for pos in range(0, len(queue), rate):
+        for pos in range(offset, len(queue), rate):
             # Limit the total number outstanding as well as issue rate.
             pending = []
             for c in queue[pos : pos + rate]:
@@ -363,19 +397,48 @@ def inside(sample, rate, feeds=False):
                 total += count
             if pos // 1000 != (pos + len(pending)) // 1000:
                 print(
-                    "Progress",
+                    "Checked",
                     sum(done.values()),
                     "seconds",
                     round(time.monotonic() - start),
                     flush=True,
                 )
+                finished = pos + len(pending)
+                if marker and finished < len(queue):
+                    print("Progress", progress_token(marker, finished), flush=True)
+    require(sum(done.values()) == len(queue), "incomplete proof")
+    return done, total
+
+
+def inside(sample, rate, feeds=False, code=None, prior=None):
+    require(
+        os.uname().nodename.split(".")[0] == "econ-rust"
+        and Path.cwd().parent == Path("/opt/econ-rust/releases"),
+        "wrong machine",
+    )
+    require(
+        Path("/opt/econ-rust/.dev-identity").read_text().strip() == "econ-rust-private-v1",
+        "wrong target",
+    )
+    build = release_id()
+    epoch, lists, ledger = inventory(feeds)
+    queue = list(feed_cases(lists, ledger, sample) if feeds else cases(lists, sample))
+    worker = visit_feed if feeds else visit
+    require(queue, "empty request plan")
+    print("Collections", dict(Counter(mode for mode, _ in lists)), "requests", len(queue), flush=True)
+    marker = inventory_digest(build, epoch, code, feeds, queue) if code else None
+    offset, done, total = completed_prefix(prior, marker, queue, feeds)
+    if marker:
+        print("Verified prior partial requests", offset, flush=True)
+    start = time.monotonic()
+    done, total = check_batches(queue, offset, done, total, marker, rate, worker)
     for mode, count in Counter(mode for mode, _ in lists).items():
         if feeds and mode not in {"author", "category", "tag"}:
             continue
         require(done[mode, False] > 0 and done[mode, False] == done[mode, True], "unpaired pages")
         if feeds and not sample:
             require(done[mode, False] == count, "missing subscription")
-    require(Path("/opt/econ-rust/current").resolve() == Path.cwd(), "build changed")
+    require(release_id() == build, "build changed")
     require(
         sql("BEGIN READ ONLY; SELECT epoch FROM reader_freshness; COMMIT;") == epoch, "inventory changed"
     )
@@ -393,6 +456,7 @@ def inside(sample, rate, feeds=False):
         )
     else:
         print("Private listing membership, sharing totals, RSS links, canonical, AMP and page links OK")
+    print(SUCCESS + str(len(queue)), flush=True)
 
 
 def main():
@@ -401,10 +465,23 @@ def main():
     p.add_argument("--sample", action="store_true")
     p.add_argument("--feeds", action="store_true", help="Check collection RSS and Atom instead of HTML")
     p.add_argument("--target", required=True, choices=["vultr", "inside"])
+    p.add_argument("--resume", action="store_true", help="Keep local progress for a full private check")
+    p.add_argument("--proof-code", help=argparse.SUPPRESS)
+    p.add_argument("--prior", help=argparse.SUPPRESS)
     args = p.parse_args()
+    if args.sample and (args.resume or args.proof_code is not None or args.prior is not None):
+        p.error("Samples always run from the start")
     if args.target == "inside":
-        inside(args.sample, args.rate, args.feeds)
+        if (
+            args.resume
+            or (args.prior is not None and args.proof_code is None)
+            or (args.proof_code is not None and not re.fullmatch(r"[a-f0-9]{64}", args.proof_code))
+        ):
+            p.error("Bad progress options")
+        inside(args.sample, args.rate, args.feeds, args.proof_code, args.prior)
         return
+    if args.prior is not None or args.proof_code is not None:
+        p.error("Use --resume")
     f = Path(__file__).resolve()
     sys.path.insert(0, str(f.parents[2] / "tools/transfer"))
     from target import private_argv
@@ -415,6 +492,16 @@ def main():
         + (" --sample" if args.sample else "")
         + (" --feeds" if args.feeds else "")
     )
+    if args.resume:
+        sys.path.insert(0, str(f.parent))
+        from proof_progress import continued_readback
+
+        kind = "subscriptions" if args.feeds else "pages"
+        folder = f.parents[2] / ".local/dev" / (kind + "-proof")
+        continued_readback(
+            lambda flags: private_argv(runner + flags), f.read_bytes(), folder, kind, SUCCESS
+        )
+        return
     require(
         subprocess.run(private_argv(runner), input=f.read_bytes(), cwd=f.parents[2]).returncode == 0,
         "check failed",

@@ -8,6 +8,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import proof_progress as progress
 import verify_pictures as v
 
 
@@ -57,19 +58,19 @@ class Checkpoints(unittest.TestCase):
             base = Path(folder).resolve()
             token = v.ticket(v.fingerprint(*self.snapshot), 2)
             with self.assertRaisesRegex(RuntimeError, "lost"):
-                with v.cursor_file(base, False) as (prior, record):
+                with progress.cursor_file(base, "webp") as (prior, record):
                     self.assertIsNone(prior)
                     record(token)
                     with self.assertRaises(BlockingIOError):
-                        with v.cursor_file(base, False):
+                        with progress.cursor_file(base, "webp"):
                             self.fail("double writer")
                     raise RuntimeError("lost")
             [path] = list(base.iterdir())
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(path.read_text(), token)
-            with v.cursor_file(base, True) as (prior, _):
+            with progress.cursor_file(base, "original") as (prior, _):
                 self.assertIsNone(prior)
-            with v.cursor_file(base, False) as (prior, _):
+            with progress.cursor_file(base, "webp") as (prior, _):
                 self.assertEqual(prior, token)
             self.assertFalse(path.exists())
 
@@ -93,8 +94,12 @@ class Checkpoints(unittest.TestCase):
             base = Path(folder).resolve()
             for _ in range(2):
                 with self.assertRaisesRegex(RuntimeError, "Interrupted proof"):
-                    v.continued_readback(worker, b"query", base, True)
-            v.continued_readback(worker, b"query", base, True)
+                    progress.continued_readback(
+                        worker, b"query", base, "original", "Full GET, type, length and digest OK "
+                    )
+            progress.continued_readback(
+                worker, b"query", base, "original", "Full GET, type, length and digest OK "
+            )
             self.assertRegex(attempts[0], r"^ --proof-code [a-f0-9]{64}$")
             self.assertEqual(attempts[1:], [attempts[0] + " --prior " + token] * 2)
             self.assertNotIn(token, logs.getvalue())
@@ -104,7 +109,7 @@ class Checkpoints(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder).resolve()
             with self.assertRaisesRegex(RuntimeError, "lost"):
-                with v.cursor_file(base, True) as (_, record):
+                with progress.cursor_file(base, "original") as (_, record):
                     record(v.ticket("c" * 64, 2))
                     raise RuntimeError("lost")
             [path] = list(base.iterdir())
@@ -112,7 +117,7 @@ class Checkpoints(unittest.TestCase):
             path.rename(parked)
             path.symlink_to(parked)
             with self.assertRaises(RuntimeError):
-                with v.cursor_file(base, True):
+                with progress.cursor_file(base, "original"):
                     self.fail("symlinked cursor")
             self.assertEqual(parked.read_text(), v.ticket("c" * 64, 2))
 

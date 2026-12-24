@@ -1,17 +1,13 @@
 """Read original uploads, repairs and static paths or each optional image through the new loopback server. No file leaves the VM."""
 
 import argparse
-import fcntl
 import hashlib
 import os
 import re
-import stat
 import subprocess
 import sys
-import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from http.client import HTTPConnection
 from pathlib import Path
 from time import monotonic, sleep
@@ -178,78 +174,6 @@ def restart(token, marker, rows, originals):
     return 0, 0
 
 
-@contextmanager
-def cursor_file(folder, originals):
-    # One writer. The local marker contains a count and a digest, no filenames.
-    require(folder.resolve() == folder, "Unsafe proof directory")
-    folder.mkdir(mode=0o700, exist_ok=True)
-    path = folder / ("original.progress" if originals else "webp.progress")
-    fd = os.open(folder, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
-    try:
-        info = os.fstat(fd)
-        require(
-            info.st_uid == os.geteuid() and info.st_mode & 0o077 == 0, "Private proof folder required"
-        )
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        token = None
-        if path.is_symlink() or path.exists():
-            meta = path.lstat()
-            require(
-                stat.S_ISREG(meta.st_mode)
-                and meta.st_nlink == 1
-                and meta.st_size <= 80
-                and meta.st_uid == os.geteuid()
-                and meta.st_mode & 0o077 == 0,
-                "Unsafe progress file",
-            )
-            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "r", encoding="ascii") as f:
-                token = f.read(81)
-            parse_ticket(token)
-
-        def record(value):
-            parse_ticket(value)
-            with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
-                try:
-                    tmp.write(value.encode("ascii"))
-                    tmp.flush()
-                    os.fsync(tmp.fileno())
-                    os.replace(tmp.name, path)
-                finally:
-                    Path(tmp.name).unlink(missing_ok=True)
-
-        yield token, record
-        path.unlink(missing_ok=True)
-    finally:
-        os.close(fd)
-
-
-def continued_readback(argv, script, folder, originals):
-    with cursor_file(folder, originals) as (prior, record):
-        digest = hashlib.sha256(script).hexdigest()
-        flags = " --proof-code " + digest
-        if prior is not None:
-            flags += " --prior " + prior
-        done = False
-        with subprocess.Popen(argv(flags), stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
-            try:
-                process.stdin.write(script)
-                process.stdin.close()
-                for raw in process.stdout:
-                    line = raw.decode("utf-8").rstrip("\n")
-                    if line.startswith("Progress "):
-                        record(line.removeprefix("Progress "))
-                    else:
-                        print(line, flush=True)
-                        done = line.startswith("Full GET, type, length and digest OK ")
-            except BaseException:
-                process.terminate()
-                raise
-            require(
-                process.wait() == 0 and done,
-                "Interrupted proof. Use the same --resume command to continue.",
-            )
-
-
 def running_build():
     folder = Path.cwd()
     require(Path("/opt/econ-rust/current").resolve() == folder, "Private release changed")
@@ -367,9 +291,16 @@ def main():
         + (" --originals" if args.originals else "")
     )
     if args.resume:
+        sys.path.insert(0, str(f.parent))
+        from proof_progress import continued_readback
+
         folder = f.parents[2] / ".local/dev/image-proof"
         continued_readback(
-            lambda flags: private_argv(cmd + flags), f.read_bytes(), folder, args.originals
+            lambda flags: private_argv(cmd + flags),
+            f.read_bytes(),
+            folder,
+            "original" if args.originals else "webp",
+            "Full GET, type, length and digest OK ",
         )
         return
     require(
