@@ -8,7 +8,7 @@ from datetime import datetime
 import append_public as initial
 import rehearse_increment as drill
 import restore_check as db
-from additions import feed_folder
+from additions import compare_increment, feed_folder
 from increment import inspect, load
 from increment_evidence import uploads
 from ingest import existing
@@ -57,12 +57,9 @@ def prepare(args):
     before = ARCHIVE / "increments" / previous
     folder = ARCHIVE / "increments" / args.capture
     baseline = compare()
-    prior = compare(before / proof, len(baseline) + len(previous_rows[0]))
+    prior, _ = compare_increment(before / proof, baseline, {row["id"] for row in previous_rows[0]})
     require(
-        len(prior) + len(packet[0]) == cutoff
-        and set(prior) == set(baseline) | {row["id"] for row in previous_rows[0]}
-        and all(prior[k] == v for k, v in baseline.items())
-        and prior.keys().isdisjoint(p["id"] for p in packet[0]),
+        len(prior) + len(packet[0]) == cutoff and prior.keys().isdisjoint(p["id"] for p in packet[0]),
         "Earlier comparison evidence changed",
     )
     labels = inventory()

@@ -16,6 +16,17 @@ PHOTOS = [dict(id=10, path="/new.jpg", width=640, height=480)]
 
 
 class NewStories(unittest.TestCase):
+    def test_approved_increases_start_at_original_thread_counts(self):
+        from additions import count_updates
+
+        old = {1: 2, 2: 0, 3: 9}
+        added = [{"article": 2}, {"article": 1}, {"article": 2}]
+        self.assertEqual(count_updates(old, added), {2: (0, 2), 1: (2, 3)})
+        self.assertEqual(count_updates(old, []), {})
+        self.assertEqual(old, {1: 2, 2: 0, 3: 9})
+        with self.assertRaises(TransferError):
+            count_updates(old, [{"article": 4}])
+
     def test_keeps_original_evidence_and_orders_by_source_time(self):
         def record(k, day):
             return dict(id=k, path=f"/a/{k}/", modified=f"2026-08-{day:02d}T12:30:00Z")

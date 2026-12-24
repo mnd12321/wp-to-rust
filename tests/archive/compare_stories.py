@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from additions import capture, options
+from additions import capture, compare_increment, options
 from parity import FACT_KEYS, compare
 from story_facts import address, stamp, words
 
@@ -81,16 +81,9 @@ def main():
         raise ValueError("Mismatched inventories")
     if pair:
         folder, extra, _, heads, archived = capture(pair)
-        combined = compare(folder, len(rows) + len(extra))
-        if set(heads) & rows.keys() or combined.keys() != (heads.keys() | rows.keys()):
-            raise ValueError("Unexpected incremental inventory")
-        # A new story can alter related links. It cannot change a prior article's
-        # title, schema, share cards or feed discovery without editorial review.
-        if any(combined[i] != fields for i, fields in rows.items()):
-            raise ValueError("Earlier metadata changed during insert")
+        rows, changed = compare_increment(folder, rows, heads.keys())
         estimates.update(baseline(archived, heads))
-        rows = combined
-        print("Unchanged baseline and", len(extra), "additional stories in four reader profiles")
+        print("Verified older graphs,", changed, "approved thread increases,", len(extra), "new stories")
     discrepancy = differences(rows, estimates)
     print(
         "Stories",

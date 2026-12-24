@@ -18,13 +18,13 @@ from xml.etree import ElementTree as XML
 BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE / "tools/transfer"))
 import related
-from additions import options, supplement
+from additions import options, original_counts, supplement
 from body_text import compare_body, expected_body, source_layouts
 from compare_reference import check_original, expected_search, projected
 from ingest import TYPES
 from line_breaks import cases as break_cases
 from parity import core
-from publication import ARCHIVE, combined_directory, media_rows, posts, read_lines
+from publication import ARCHIVE, combined_directory, media_rows, posts
 from search import ORIGIN, PRIOR, ROOT, Head, samples, verify
 from target import Target
 
@@ -172,6 +172,7 @@ def inspect(post, amp, body, expected, *, release=False):
         from publisher_check import verify_nodes
 
         verify_nodes(head.values, expected["publisher"], "story")
+    assert type(article["commentCount"]) is int
     assert article["commentCount"] == expected["counts"][post["id"]]
     thread = body.split('id="comments"', 1)[1].split("</section>", 1)[0]
     visible = thread.count('<li id="comment-')
@@ -224,7 +225,8 @@ def inspect(post, amp, body, expected, *, release=False):
         assert unescape(url) == block["variant"]
         assert [int(w), int(h)] == post["dimensions"][block["variant"]]
         assert unescape(alt) == block["alt"]
-    return result, len(images), core(head)
+    approval = expected.get("approvals", {}).get(post["id"])
+    return result, len(images), core(head, approval=approval)
 
 
 def snapshot(without_video=False):
@@ -232,9 +234,7 @@ def snapshot(without_video=False):
         "pages": dict(samples()),
         "prior": json.loads((PRIOR / "fallback-heads.json").read_text()),
         "authors": {p["byline"]: p["path"] for p in combined_directory() if p["kind"] == "author"},
-        "counts": {
-            p["article"]: p["total"] for p in read_lines(ARCHIVE / "confirmed-discussions.jsonl.gz")
-        },
+        "counts": original_counts(),
         "video": set()
         if without_video
         else {item.findtext("{*}loc") for item in XML.parse(ROOT / "http/video-sitemap.xml").getroot()},

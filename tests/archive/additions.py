@@ -1,13 +1,14 @@
 """Add verified insert-only stories to a frozen comparison without replacing its evidence."""
 
 import sys
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/transfer"))
 from increment import inspect, load
 from increment_evidence import additions
-from parity import FACT_KEYS, Evidence
+from parity import FACT_KEYS, Evidence, check_previous, compare
 from publication import ARCHIVE, read_lines, require
 from snapshot_diff import STAMP, date
 from story_facts import stamp
@@ -100,15 +101,36 @@ def reader_packets(packets, snapshots):
     return result
 
 
+def original_counts():
+    return {p["article"]: p["total"] for p in read_lines(ARCHIVE / "confirmed-discussions.jsonl.gz")}
+
+
+def count_updates(counts, approved):
+    """Use only after capture() has reconciled the full approved thread ledger."""
+    growth = Counter(row["article"] for row in approved)
+    require(growth.keys() <= counts.keys(), "Unknown earlier discussion")
+    return {i: (counts[i], counts[i] + n) for i, n in growth.items()}
+
+
+def compare_increment(folder, earlier, added_ids):
+    updates = count_updates(original_counts(), additions(folder.parent))
+    combined = compare(folder, len(earlier) + len(added_ids), updates=updates)
+    if added_ids & earlier.keys() or combined.keys() != (added_ids | earlier.keys()):
+        raise ValueError("Unexpected incremental inventory")
+    check_previous(earlier, combined, updates)
+    return combined, len(updates)
+
+
 def supplement(pair, truth, mode, save):
     if not pair:
         return [], Evidence(mode) if save else None
     folder, packets, media, heads, _ = capture(pair)
     packets = reader_packets(packets, read_lines(folder.parent / "posts.jsonl.gz"))
-    for row in additions(folder.parent):
-        truth["counts"][row["article"]] += 1
+    updates = count_updates(truth["counts"], additions(folder.parent))
+    truth["approvals"] = updates
+    truth["counts"].update({i: after for i, (_, after) in updates.items()})
     extend(truth, packets, heads, media)
-    return packets, Evidence(mode, folder) if save else None
+    return packets, Evidence(mode, folder, updates=updates) if save else None
 
 
 def merge_maps(rows, packets):

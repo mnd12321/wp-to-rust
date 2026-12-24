@@ -26,25 +26,60 @@ def semantic(key):
     return key in KEYS or key.startswith(PREFIXES)
 
 
-def core(head):
+def transition(old_schema, new_schema, before, after):
+    if not (
+        type(before) is int and type(after) is int and 0 <= before < after and old_schema != new_schema
+    ):
+        raise ValueError("Expected an approved increase in commentCount")
+    return digest([old_schema, new_schema, before, after])
+
+
+def core(head, *, approval=None):
     for key in head.repeated:
         if key != "article:tag" and (semantic(key) or key in {"robots", "amphtml"}):
             raise AssertionError("Duplicate search field in a reader document")
     fields = {k: v for k, v in head.tags.items() if semantic(k.lower())}
     fields["article:tag"] = head.article_tags
-    return {
+    result = {
         "metadata": digest(fields),
         "schema": digest(head.values),
         **{"story." + k: v for k, v in fingerprint(head.values).items()},
         "description": digest(fields["description"]),
         "feeds": digest(sorted(head.subscriptions)),
     }
+    if approval is not None:
+        before, after = approval
+        story, *rest = head.values
+        count = story.get("commentCount")
+        if story.get("@type") != "NewsArticle" or type(count) is not int or count != after:
+            raise ValueError("Comment count does not match the approved ledger")
+        prior = digest([dict(story, commentCount=before), *rest])
+        result["approval"] = transition(prior, result["schema"], before, after)
+    return result
 
 
-def valid(record):
+def check_previous(earlier, combined, changes):
+    """The entire old graph must be reproducible by reverting only its approved count."""
+    if not changes.keys() <= earlier.keys() <= combined.keys():
+        raise ValueError("Unexpected discussion or missing older article")
+    for ident, old in earlier.items():
+        current = combined[ident]
+        expected = old
+        if ident in changes:
+            schema = current["schema"]
+            proof = transition(old["schema"], schema, *changes[ident])
+            expected = dict(old, schema=schema, approval=proof)
+        if current != expected:
+            raise ValueError("Earlier metadata changed during insert")
+
+
+def valid(record, *, changed=False):
+    expected = {"metadata", "schema", "description", "feeds"} | FACT_KEYS
+    if changed:
+        expected.add("approval")
     return (
         type(record) is dict
-        and set(record) == ({"metadata", "schema", "description", "feeds"} | FACT_KEYS)
+        and set(record) == expected
         and all(isinstance(v, str) and re.fullmatch(r"[a-f0-9]{64}", v) for v in record.values())
     )
 
@@ -55,16 +90,18 @@ def location(folder, mode):
 
 
 class Evidence:
-    def __init__(self, mode, folder=ROOT):
+    def __init__(self, mode, folder=ROOT, *, updates=()):
+        self.updates = frozenset(updates)
         self.destination = location(folder, mode)
         self.rows = {}
 
     def add(self, ident, record):
-        assert type(ident) is int and ident > 0 and ident not in self.rows and valid(record)
+        assert type(ident) is int and ident > 0 and ident not in self.rows
+        assert valid(record, changed=ident in self.updates)
         self.rows[ident] = dict(record)
 
     def finish(self, count):
-        assert len(self.rows) == count and count > 0
+        assert len(self.rows) == count and count > 0 and self.updates <= self.rows.keys()
         assert self.destination.parent.is_dir() and not self.destination.is_symlink()
         fd, name = tempfile.mkstemp(dir=self.destination.parent)
         try:
@@ -75,7 +112,9 @@ class Evidence:
             Path(name).unlink(missing_ok=True)
 
 
-def compare(folder=ROOT, count=10389):
+def compare(folder=ROOT, count=10389, *, updates=()):
+    expected = frozenset(updates)
+
     def load(mode):
         file = location(folder, mode)
         assert file.is_file() and not file.is_symlink()
@@ -83,8 +122,10 @@ def compare(folder=ROOT, count=10389):
         assert type(pairs) is list and len(pairs) == count
         rows = {}
         for number, record in pairs:
-            assert type(number) is int and number > 0 and number not in rows and valid(record)
+            assert type(number) is int and number > 0 and number not in rows
+            assert valid(record, changed=number in expected)
             rows[number] = record
+        assert expected <= rows.keys()
         return rows
 
     private, release = load("http"), load("release")
