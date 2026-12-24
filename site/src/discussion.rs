@@ -121,32 +121,40 @@ pub async fn window(State(s): State<Site>, Query(w): Query<Window>) -> Result<Js
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Submission {
-    article: i64,
-    parent: i64,
+    pub(crate) article: i64,
+    pub(crate) parent: i64,
     content: String,
-    request: String,
+    pub(crate) request: String,
     #[serde(default)]
-    website: String,
+    pub(crate) website: String,
+}
+
+impl Submission {
+    pub(crate) fn validated_text(&self) -> Result<&str> {
+        let text = self.content.trim();
+        if !self.website.is_empty()
+            || self.parent < 0
+            || text.len() > 300
+            || !text.chars().any(char::is_alphanumeric)
+            || text
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+        {
+            return Err("글자나 숫자를 포함해 300바이트 안으로 작성해 주세요.".into());
+        }
+        Ok(text)
+    }
 }
 
 pub async fn submit(
     State(s): State<Site>,
-    Json(input): Json<Submission>,
+    payload: crate::reader_http::FormJson<Submission>,
 ) -> Result<(StatusCode, Json<Value>)> {
+    let input = crate::reader_http::decode(payload)?;
     let id = uuid::Uuid::parse_str(&input.request)
         .map_err(|_| "요청 번호를 확인해 주세요.")?
         .to_string();
-    let text = input.content.trim();
-    if !input.website.is_empty()
-        || input.parent < 0
-        || text.len() > 300
-        || !text.chars().any(char::is_alphanumeric)
-        || text
-            .chars()
-            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
-    {
-        return Err("글자나 숫자를 포함해 300바이트 안으로 작성해 주세요.".into());
-    }
+    let text = input.validated_text()?;
     let suspect = ["http://", "https://", "www."]
         .iter()
         .any(|prefix| text.to_lowercase().contains(prefix));

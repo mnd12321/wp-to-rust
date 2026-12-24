@@ -2,9 +2,9 @@
 //! and HEAD. Write tests run in a separate binary with a disposable database.
 use crate::{Channels, Fault, Result, channels, discussion, download, inquiries, pages};
 use axum::{
-    Router,
+    Json, Router,
     body::{Body, to_bytes},
-    extract::{DefaultBodyLimit, Request},
+    extract::{DefaultBodyLimit, Request, rejection::JsonRejection},
     http::{HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -19,6 +19,18 @@ use std::{
     sync::Arc,
 };
 use tower::ServiceExt;
+
+// Never echo a rejected JSON value or an arbitrary field name to the browser.
+pub(crate) type FormJson<T> = std::result::Result<Json<T>, JsonRejection>;
+pub(crate) fn decode<T>(input: FormJson<T>) -> Result<T> {
+    input.map(|Json(data)| data).map_err(|err| {
+        if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            Fault(StatusCode::PAYLOAD_TOO_LARGE, "입력 크기를 줄여 주세요.")
+        } else {
+            Fault::from("입력한 내용을 확인해 주세요.")
+        }
+    })
+}
 
 async fn worker() -> Response {
     let w = channels::worker_proof();
@@ -107,7 +119,7 @@ fn reader_submission(req: &Request) -> bool {
         && !h.contains_key("x-econ-editor")
 }
 
-async fn guard(req: Request, next: Next) -> Response {
+pub(crate) async fn guard(req: Request, next: Next) -> Response {
     let host = req
         .headers()
         .get(header::HOST)

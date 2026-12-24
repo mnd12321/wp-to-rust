@@ -75,6 +75,10 @@ def main():
         dict(request="no"),
     ]:
         send({**item, **invalid}, 422)
+    for extra in ["extra", "state", "delivery", "receipt", "unknown-field-marker"]:
+        rejected = send(new(**{extra: "private-input-marker"}), 422)
+        assert set(rejected) == {"error"}
+        assert "private-input-marker" not in rejected["error"] and "unknown-field-marker" not in rejected["error"]
     send(new(policy="0" * 64), 409)
     assert check("GET", STAFF)["total"] == 0
     with ThreadPoolExecutor(6) as pool:

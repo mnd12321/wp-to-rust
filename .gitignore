@@ -22,6 +22,8 @@ node_modules/
 !tools/descriptions.sql
 !site/migrations/*.sql
 !infra/reader/schema.sql
+!infra/reader/intake.sql
+!site/src/intake_access.sql
 !site/src/bin/reader_access.sql
 !site/tests/*.sql
 !tests/dev/sample.sql

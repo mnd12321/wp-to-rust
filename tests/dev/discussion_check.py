@@ -112,6 +112,9 @@ def run():
     for field in ["contact" + "@" + "example.org", "010-" + "0000-" + "0000", "192.0." + "2.1"]:
         post(content="테스트 " + field, expected=422)
     post(website="spam", expected=422)
+    rejected = post(expected=422, **{"unknown-field-marker": "private-input-marker"})
+    assert set(rejected) == {"error"}
+    assert "private-input-marker" not in rejected["error"] and "unknown-field-marker" not in rejected["error"]
     post(content="https://example.org 보류")
     rid = str(uuid.uuid4())
     with ThreadPoolExecutor(3) as pool:

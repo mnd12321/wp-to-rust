@@ -13,14 +13,34 @@ use deadpool_postgres::{Pool, Transaction};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+// The wire format is flat. Reject unexpected keys before validation or storage.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Submission {
-    request: String,
-    form: i16,
-    policy: String,
-    website: String,
-    #[serde(flatten)]
-    fields: info::Inquiry,
+    pub(crate) request: String,
+    pub(crate) form: i16,
+    pub(crate) policy: String,
+    pub(crate) website: String,
+    pub(crate) name: String,
+    pub(crate) email: String,
+    pub(crate) message: String,
+    pub(crate) consent: bool,
+}
+
+impl Submission {
+    pub(crate) fn validate_fields(&self) -> Result<()> {
+        info::validate_contact(&self.name, &self.email, &self.message, self.consent)
+    }
+
+    pub(crate) fn check_rehearsal(&self) -> Result<()> {
+        if self.form != 3
+            || self.website.len() > 512
+            || !self.email.to_ascii_lowercase().ends_with("@example.test")
+        {
+            return Err("개발용 문의에는 example.test 이메일 주소를 사용해 주세요.".into());
+        }
+        Ok(())
+    }
 }
 
 async fn event(tx: &Transaction<'_>, id: i64, action: &str, actor: Option<&Actor>) -> Result<()> {
@@ -35,23 +55,19 @@ async fn event(tx: &Transaction<'_>, id: i64, action: &str, actor: Option<&Actor
 
 pub(crate) async fn receive(
     State(s): State<Site>,
-    Json(sub): Json<Submission>,
+    input: crate::reader_http::FormJson<Submission>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    info::validate_contact(&sub.fields)?;
+    let sub = crate::reader_http::decode(input)?;
+    sub.validate_fields()?;
     let receipt = uuid::Uuid::parse_str(&sub.request)
         .ok()
         .filter(|id| id.get_version_num() == 4)
         .ok_or("새로고침한 뒤 다시 접수해 주세요.")?
         .to_string();
-    let name = sub.fields.name.trim();
-    let email = sub.fields.email.as_str();
-    let message = sub.fields.message.trim();
-    if sub.form != 3
-        || sub.website.len() > 512
-        || !email.to_ascii_lowercase().ends_with("@example.test")
-    {
-        return Err("개발용 문의에는 example.test 이메일 주소를 사용해 주세요.".into());
-    }
+    let name = sub.name.trim();
+    let email = sub.email.as_str();
+    let message = sub.message.trim();
+    sub.check_rehearsal()?;
     let reason = if !sub.website.trim().is_empty() {
         "trap"
     } else if message.to_ascii_lowercase().matches("://").count() >= 3 {

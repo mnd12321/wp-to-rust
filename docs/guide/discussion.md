@@ -11,3 +11,7 @@
 - 일반·AMP와 최신순에서 화면에 보이는 글쓴이, 시각, 댓글 본문에 기존 [Comment](https://schema.org/Comment) 마이크로데이터를 붙인다. 공개된 답글은 해당 부모에 연결한다. [Google 안내](https://developers.google.com/search/docs/appearance/structured-data/discussion-forum)에 따라 언론사의 기사는 NewsArticle을 유지하고 댓글 총수는 승인된 전체 수로 계산한다.
 - 새 익명 댓글은 검토 후 공개한다. `/desk/comments`에서 승인·보류·스팸·휴지통·복원한다. 상위 댓글이나 기사가 숨겨지면 하위 댓글도 숨긴다. 숨김을 해제해도 별도 스팸 판정을 되돌리지 않는다.
 - `ECON_TEST_BROWSER=1 tests/dev/check.sh`는 4281 격리 프로젝트에서 합성 댓글 접수와 관리 화면을 검사한다. 공개 전 역할별 접근 제어와 스팸·요청량 제한, 운영 직전 추가·삭제·승인 변경을 별도 검수한다.
+
+## 접수 권한 분리
+
+[접수 전용 시험](reader.md#댓글과-문의-전용-접수-시험)은 합성 데이터에서 익명 댓글·답글의 사전 검토와 재시도를 검사한다. 요청을 거절할 때 미발행·철회·없는 기사를 구별해 노출하지 않는다.

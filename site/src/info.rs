@@ -258,13 +258,18 @@ pub struct Inquiry {
 }
 
 /// The isolated developer endpoint has no mailer or storage handle.
-pub async fn check_contact(Json(input): Json<Inquiry>) -> Result<Json<Value>> {
-    validate_contact(&input)?;
+pub async fn check_contact(payload: crate::reader_http::FormJson<Inquiry>) -> Result<Json<Value>> {
+    let input = crate::reader_http::decode(payload)?;
+    validate_contact(&input.name, &input.email, &input.message, input.consent)?;
     Ok(Json(json!({"valid": true, "saved": false, "sent": false})))
 }
 
-pub(crate) fn validate_contact(input: &Inquiry) -> Result<()> {
-    let email = &input.email;
+pub(crate) fn validate_contact(
+    name: &str,
+    email: &str,
+    message: &str,
+    consent: bool,
+) -> Result<()> {
     let valid = email.is_ascii()
         && email.len() <= 254
         && !email
@@ -286,15 +291,14 @@ pub(crate) fn validate_contact(input: &Inquiry) -> Result<()> {
                         && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
                 })
         });
-    if !input.consent
+    if !consent
         || !valid
-        || input.name.trim().is_empty()
-        || input.name.chars().count() > 100
-        || input.name.chars().any(char::is_control)
-        || input.message.trim().is_empty()
-        || input.message.chars().count() > 5000
-        || input
-            .message
+        || name.trim().is_empty()
+        || name.chars().count() > 100
+        || name.chars().any(char::is_control)
+        || message.trim().is_empty()
+        || message.chars().count() > 5000
+        || message
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
     {
