@@ -276,6 +276,7 @@ async fn listing(
     params: &Params,
     amp: bool,
     channels: Option<&Channels>,
+    projected_reader: bool,
 ) -> Result<Response> {
     let mut parts: Vec<_> = path.split('/').filter(|v| !v.is_empty()).collect();
     let feed = match parts.as_slice() {
@@ -399,21 +400,58 @@ async fn listing(
     // Use an exact literal for short terms. Longer queries keep the escaped
     // LIKE pattern and the trigram index. Both see only the live revision.
     let literal = q.nfc().collect::<String>();
-    let rows=db.query("WITH hits AS (
-    SELECT id,live FROM public_index
-      WHERE ($1::text='' OR categories @> ARRAY[$1])
-      AND ($2::text='' OR tags @> ARRAY[lower($2)])
-      AND CASE WHEN $3::text='' THEN true
-               WHEN char_length(lower($9::text))<=2 THEN reader_short_terms(searchable) COLLATE \"C\" @> ARRAY[lower($9)]
-               ELSE searchable LIKE lower($3) END
-      AND ($4::date IS NULL OR (
-           published_at >= ($4::date::timestamp AT TIME ZONE 'Asia/Seoul')
-       AND published_at < (($4::date + $10::text::interval) AT TIME ZONE 'Asia/Seoul')))
-      AND ($5::text='' OR byline=$5)
-      AND (NOT $8::boolean OR NOT EXISTS(SELECT 1 FROM feed_rules WHERE article_id=public_index.id AND mode='remove'))
-      ORDER BY published_at DESC,id DESC LIMIT $7 OFFSET $6)
-   SELECT p.*,CASE WHEN $8::boolean THEN (SELECT count(*) FROM visible_comments c WHERE c.article_id=p.id) ELSE 0 END AS replies,CASE WHEN $8::boolean THEN (SELECT saved_at FROM versions v WHERE (v.article_id,v.rev)=(p.id,p.live)) END AS revision_time FROM hits h JOIN published p ON p.id=h.id AND p.live=h.live ORDER BY p.published_at DESC,p.id DESC",
-   &[&cat,&tag,&contains_text(q),&period,&byline,&((page-1)*10),&limit,&feed.is_some(),&literal,&interval]).await?;
+    // Both statements are compile-time constants. The isolated reader may
+    // request only matching public IDs, never execute the raw index function.
+    macro_rules! listing_sql {
+        ($predicate:literal) => {
+            concat!(r#"WITH hits AS (
+              SELECT id,live FROM public_index
+              WHERE ($1::text='' OR categories @> ARRAY[$1])
+              AND ($2::text='' OR tags @> ARRAY[lower($2)])
+              AND "#, $predicate, r#"
+              AND ($4::date IS NULL OR (
+                   published_at >= ($4::date::timestamp AT TIME ZONE 'Asia/Seoul')
+               AND published_at < (($4::date + $10::text::interval) AT TIME ZONE 'Asia/Seoul')))
+              AND ($5::text='' OR byline=$5)
+              AND (NOT $8::boolean OR NOT EXISTS(SELECT 1 FROM feed_rules
+                   WHERE article_id=public_index.id AND mode='remove'))
+              ORDER BY published_at DESC,id DESC LIMIT $7 OFFSET $6)
+            SELECT p.*,
+              CASE WHEN $8::boolean THEN (SELECT count(*) FROM visible_comments c
+                   WHERE c.article_id=p.id) ELSE 0 END AS replies,
+              CASE WHEN $8::boolean THEN (SELECT saved_at FROM versions v
+                   WHERE (v.article_id,v.rev)=(p.id,p.live)) END AS revision_time
+            FROM hits h CROSS JOIN LATERAL (
+                SELECT * FROM published WHERE id=h.id AND live=h.live LIMIT 1
+            ) p ORDER BY p.published_at DESC,p.id DESC"#)
+        };
+    }
+    let sql = if projected_reader {
+        listing_sql!("($3::text='' OR id IN (SELECT id FROM reader.reader_search($9::text)))")
+    } else {
+        listing_sql!(
+            r#"CASE WHEN $3::text='' THEN true
+            WHEN char_length(lower($9::text))<=2 THEN reader_short_terms(searchable) COLLATE "C" @> ARRAY[lower($9)]
+            ELSE searchable LIKE lower($3) END"#
+        )
+    };
+    let rows = db
+        .query(
+            sql,
+            &[
+                &cat,
+                &tag,
+                &contains_text(q),
+                &period,
+                &byline,
+                &((page - 1) * 10),
+                &limit,
+                &feed.is_some(),
+                &literal,
+                &interval,
+            ],
+        )
+        .await?;
     if rows.is_empty() && !(page == 1 && parts.is_empty() && q.is_empty()) &&
         (feed.is_none() || !db.query_one("SELECT EXISTS(SELECT 1 FROM public_index i JOIN feed_rules r ON i.id=r.article_id WHERE r.mode='remove' AND ($1::text='' OR i.categories @> ARRAY[$1]) AND ($2::text='' OR i.tags @> ARRAY[lower($2)]) AND ($3::text='' OR i.byline=$3))",&[&cat,&tag,&byline]).await?.get::<_,bool>(0)) {
         return Ok((StatusCode::NOT_FOUND, Html(edition::missing(false, q,channels.is_some()))).into_response());
@@ -699,7 +737,7 @@ pub(crate) async fn read(
         let sep = if original.contains('?') { "&" } else { "?" };
         return moved(&format!("{original}{sep}amp=1"), &params);
     }
-    listing(&db, path, &params, amp, channels).await
+    listing(&db, path, &params, amp, channels, s.projected_reader).await
 }
 
 async fn as_html(page: Response) -> Result<String> {
@@ -741,7 +779,7 @@ pub async fn release_proof(pool: &deadpool_postgres::Pool) -> Result<serde_json:
         ("tag", &format!("/tag/{subject}/"), &empty),
         ("search", "/", &query),
     ] {
-        result[name] = as_html(listing(&db, route, params, false, Some(&config)).await?)
+        result[name] = as_html(listing(&db, route, params, false, Some(&config), false).await?)
             .await?
             .into();
     }
@@ -750,7 +788,7 @@ pub async fn release_proof(pool: &deadpool_postgres::Pool) -> Result<serde_json:
         ("ampAuthor", author.as_str()),
         ("ampTag", &format!("/tag/{subject}/")),
     ] {
-        result[name] = as_html(listing(&db, path, &empty, true, Some(&config)).await?)
+        result[name] = as_html(listing(&db, path, &empty, true, Some(&config), false).await?)
             .await?
             .into();
     }

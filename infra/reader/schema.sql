@@ -131,8 +131,26 @@ CREATE FUNCTION reader.sitemap_news(as_of timestamptz)
 $$;
 CREATE FUNCTION reader.sitemap_assets(content jsonb) RETURNS bigint[] LANGUAGE sql IMMUTABLE STRICT
  SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$ SELECT public.sitemap_assets(content) $$;
-CREATE FUNCTION reader.reader_short_terms(input text) RETURNS text[] LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
- SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$ SELECT public.reader_short_terms(input) $$;
+-- Keep the index expression inside the projection. Applying a caller's
+-- function above the view barrier expands every article for a short query.
+-- Return IDs only, rechecking the exact public revision and both timestamps.
+CREATE FUNCTION reader.reader_search(input text) RETURNS TABLE(id bigint)
+ LANGUAGE sql STABLE STRICT SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT i.id FROM (
+   SELECT r.id,r.live FROM public.reader_index r
+   WHERE char_length(input) BETWEEN 1 AND 100 AND char_length(lower(input))<=2
+     AND r.published_at<=statement_timestamp()
+     AND public.reader_short_terms(r.searchable) COLLATE "C" @> ARRAY[lower(input)]
+   UNION ALL
+   SELECT r.id,r.live FROM public.reader_index r
+   WHERE char_length(input) BETWEEN 1 AND 100 AND char_length(lower(input))>2
+     AND r.published_at<=statement_timestamp()
+     AND r.searchable LIKE '%'||replace(replace(replace(lower(input),'!','!!'),'%','!%'),'_','!_')||'%' ESCAPE '!'
+ ) i
+ CROSS JOIN LATERAL (
+   SELECT 1 FROM reader.articles a WHERE a.id=i.id AND a.live=i.live LIMIT 1
+ ) active
+$$;
 
 -- Historical byte routes are public independently of current article membership.
 -- New uploads require an active live revision, for every derivative and object.
@@ -143,7 +161,11 @@ CREATE VIEW reader.media WITH (security_barrier=true) AS
  FROM public.media m WHERE m.wp_source OR EXISTS(SELECT FROM reader.public_assets a WHERE a.media_id=m.id);
 CREATE VIEW reader.media_variants WITH (security_barrier=true) AS
  SELECT v.path,v.media_id,v.digest,v.mime,v.width,v.height FROM public.media_variants v JOIN reader.media m ON m.id=v.media_id;
-CREATE VIEW reader.wp_image_routes AS SELECT path_hash,path,object_key,mime,action FROM public.wp_image_routes;
+-- Resolve historical byte identity directly from the registered path. The
+-- foreign key binds metadata to that public route, never to arbitrary uploads.
+CREATE VIEW reader.wp_image_routes AS
+ SELECT r.path_hash,r.path,r.object_key,r.mime,r.action,o.sha256,o.byte_count
+ FROM public.wp_image_routes r LEFT JOIN public.media_objects o USING(object_key);
 CREATE VIEW reader.resolved_variants AS
  SELECT media_id,path,width,height FROM reader.media_variants
  UNION ALL
@@ -184,7 +206,7 @@ CREATE VIEW reader.attachment_discussions WITH (security_barrier=true) AS
 
 GRANT USAGE ON SCHEMA reader TO econ_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA reader TO econ_reader;
-GRANT EXECUTE ON FUNCTION reader.reader_short_terms(text),reader.sitemap_assets(jsonb),
+GRANT EXECUTE ON FUNCTION reader.reader_search(text),reader.sitemap_assets(jsonb),
  reader.sitemap_news(timestamptz) TO econ_reader;
 RESET ROLE;
 COMMIT;

@@ -232,13 +232,20 @@ pub(crate) async fn guard(req: Request, next: Next) -> Response {
 }
 
 pub async fn router(pool: Pool) -> Result<Router> {
-    let config = {
+    let (config, projected_reader) = {
         let db = pool.get().await?;
-        Channels::load(&db).await?
+        // Pick the query for this pool once. Database grants and the
+        // isolated reader's startup policy enforce visibility independently.
+        let projected = db
+            .query_one("SELECT current_user='econ_reader'", &[])
+            .await?
+            .get(0);
+        (Channels::load(&db).await?, projected)
     };
     // Distinct process state, including the cache. No desk routes, dev assets,
     // scheduled worker, machine keys or authenticated views.
-    let site = crate::new_site(pool, Some(Arc::new(config)));
+    let mut site = crate::new_site(pool, Some(Arc::new(config)));
+    site.projected_reader = projected_reader;
     Ok(Router::new()
         .route(
             "/favicon.ico",

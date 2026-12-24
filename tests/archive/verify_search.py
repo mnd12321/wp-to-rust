@@ -1,6 +1,7 @@
 """Check literal search, ordering and pagination on a private migrated archive."""
 
 import json
+import re
 import sys
 from contextlib import closing
 from http.client import HTTPConnection
@@ -83,9 +84,39 @@ def cases():
     yield from ((q, "car") for q in ["차", "EV", "전기", "20", "중고차"])
 
 
-def test(client, q, section, items, page, amp):
+def search_path(q, section, page):
     base = "/category/" + section + "/" if section else "/"
-    path = page_url(base, page) + "?" + urlencode({"s": q})
+    return page_url(base, page) + "?" + urlencode({"s": q})
+
+
+def verify_page(path, items, page, amp, status, body):
+    expected = items[(page - 1) * 10 : page * 10]
+    assert status == (200 if expected else 404), ("status", status)
+    if not expected:
+        assert b'rel="canonical"' not in body
+        return
+    head, closed, _ = body.partition(b"</head>")
+    assert closed and b"<head>" in head and (b"<html amp" in head) == amp
+    tags = re.findall(rb'<meta name="robots" content="([^"]*)">', head)
+    assert len(tags) == 1
+    directives = {item.strip().lower() for item in tags[0].split(b",")}
+    assert b"noindex" in directives and b"index" not in directives
+    ids = [int(i) for _, i in CARDS.findall(body)]
+    assert ids == expected, "order"
+    links = dict(HEAD.findall(head))
+    assert len(links) == len(HEAD.findall(head))
+    if amp:
+        assert links.get(b"canonical") == (BASE + path).encode() and b"amphtml" not in links
+    else:
+        assert (
+            links.get(b"amphtml") == (BASE + path + "&amp;amp=1").encode() and b"canonical" not in links
+        )
+    assert (b"next" in links) == (len(items) > page * 10)
+    assert (b"prev" in links) == (page > 1)
+
+
+def test(client, q, section, items, page, amp):
+    path = search_path(q, section, page)
     start = perf_counter()
     client.request("GET", path + ("&amp=1" if amp else ""))
     reply = client.getresponse()
@@ -95,23 +126,7 @@ def test(client, q, section, items, page, amp):
     assert "no-store" in reply.getheader("cache-control", "") and "noindex" in reply.getheader(
         "x-robots-tag", ""
     )
-    expected = items[(page - 1) * 10 : page * 10]
-    assert reply.status == (200 if expected else 404), ("status", reply.status)
-    if not expected:
-        assert b'rel="canonical"' not in body
-        return elapsed
-    assert b"noindex" in body and (b"<html amp" in body) == amp
-    ids = [int(i) for _, i in CARDS.findall(body)]
-    assert ids == expected, "order"
-    links = dict(HEAD.findall(body))
-    if amp:
-        assert links.get(b"canonical") == (BASE + path).encode() and b"amphtml" not in links
-    else:
-        assert (
-            links.get(b"amphtml") == (BASE + path + "&amp;amp=1").encode() and b"canonical" not in links
-        )
-    assert (b"next" in links) == (len(items) > page * 10)
-    assert (b"prev" in links) == (page > 1)
+    verify_page(path, items, page, amp, reply.status, body)
     return elapsed
 
 

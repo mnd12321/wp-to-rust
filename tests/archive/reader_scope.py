@@ -90,6 +90,16 @@ def check(env):
         "CREATE VIEW reader.unreviewed AS SELECT 1;GRANT SELECT ON reader.unreviewed TO econ_reader;",
         "GRANT CREATE ON SCHEMA reader TO econ_reader;",
         "ALTER VIEW reader.articles RESET (security_barrier);",
+        "ALTER ROLE econ_projection LOGIN;",
+        "ALTER FUNCTION reader.reader_search(text) SECURITY INVOKER;",
+        "ALTER FUNCTION reader.reader_search(text) RESET search_path;",
+        "ALTER FUNCTION reader.reader_search(text) OWNER TO postgres;",
+        "GRANT EXECUTE ON FUNCTION reader.reader_search(text) TO PUBLIC;",
+        "GRANT EXECUTE ON FUNCTION reader.reader_search(text) TO econ_reader WITH GRANT OPTION;",
+        "ALTER FUNCTION reader.sitemap_news(timestamptz) SECURITY DEFINER;",
+        """CREATE OR REPLACE FUNCTION reader.reader_search(input text) RETURNS TABLE(id bigint)
+        LANGUAGE sql STABLE STRICT SECURITY DEFINER SET search_path=pg_catalog,pg_temp
+        AS $$ SELECT 1::bigint WHERE false $$;""",
         "GRANT REFERENCES ON public.staff_keys TO econ_reader;",
         "GRANT TRIGGER ON public.articles TO econ_reader;",
         "CREATE SCHEMA stray;GRANT USAGE ON SCHEMA stray TO econ_reader;",
@@ -131,7 +141,7 @@ def check(env):
       WHERE n.nspname IN ('public','reader') AND has_function_privilege(p.oid,'EXECUTE')
       ORDER BY 1""")
     assert allowed.splitlines() == [
-        "reader.reader_short_terms",
+        "reader.reader_search",
         "reader.sitemap_assets",
         "reader.sitemap_news",
     ]
@@ -161,10 +171,38 @@ def check(env):
     assert read(inventory) == "1|1|1|1|1|1|1|1|1", read(inventory)
     assert read("SELECT slug,name FROM reader_tags") == "active|Public-EV"
     assert read("SELECT doc->>'title',doc->>'focus' FROM published") == "public|keyword"
+
+    # The public lookup returns stable IDs only. Simulate a stale index with
+    # an old timestamp or revision without changing the public article itself.
+    def matches(term):
+        return read(f"SELECT id FROM reader_search({term}) ORDER BY id")
+
+    for term in ("'p'", "'Ub'", "'pUbLiC'", "'public-ev'"):
+        assert matches(term) == "1"
+    for term in ("''", "NULL", "'he'", "'held-'", "'%'", "'__'", "'p_b'", "'pu%'", "repeat('x',101)"):
+        assert not matches(term)
+    sql(r"UPDATE reader_index SET searchable='ab%cd ef_gh ij\kl m!no' WHERE id=1")
+    for term in ("'ab%'", "'ef_'", r"'ij\k'", "'m!n'"):
+        assert matches(term) == "1"
+    sql("UPDATE reader_index SET published_at=now()-interval '1 day' WHERE id=3")
+    assert not matches("'he'") and not matches("'held-'")
+    sql("UPDATE reader_index SET live=2, searchable='stale' WHERE id=1")
+    assert not matches("'st'") and not matches("'stale'")
     sql("UPDATE articles SET live=NULL WHERE id=1")
+    assert not matches("'pub'")
     assert read(inventory) == "0|0|0|0|0|0|0|0|0", read(inventory)
     sql("UPDATE articles SET live=1 WHERE id=1")
     assert read(inventory) == "1|1|1|1|1|1|1|1|1"
+    assert matches("'pub'") == "1"
+
+    # Only registered legacy paths may reveal the underlying object's
+    # integrity metadata. An unrelated object is deliberately left unbound.
+    sql("""INSERT INTO media_objects(object_key,sha256,byte_count)
+       SELECT repeat(k,64)||'-wp',repeat(k,64),23 FROM (VALUES('a'),('b')) keys(k);
+       INSERT INTO wp_image_routes(path_hash,path,object_key,mime,action)
+       VALUES(repeat('e',64),'/wp-content/uploads/2024/02/public.png',repeat('a',64)||'-wp','image/png','keep')""")
+    assert read("SELECT left(sha256,1),byte_count FROM wp_image_routes") == "a|23"
+    assert read("SELECT count(*) FROM media_objects WHERE object_key=repeat('b',64)||'-wp'") == "0"
     print(
         "Reader-only views",
         len(names),

@@ -35,4 +35,26 @@ SELECT current_database()='econdev' AND current_user='econ_reader' AND session_u
  AND (SELECT array_agg(n.nspname||'.'||p.proname ORDER BY n.nspname COLLATE "C",p.proname COLLATE "C")
       FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema')
        AND has_function_privilege(p.oid,'EXECUTE'))
-      =ARRAY['reader.reader_short_terms','reader.sitemap_assets','reader.sitemap_news']
+      =ARRAY['reader.reader_search','reader.sitemap_assets','reader.sitemap_news']
+ -- A name alone does not establish what a callable function may return.
+ -- Pin each body and the login-free owner of the public projection.
+ AND EXISTS(SELECT FROM pg_roles WHERE rolname='econ_projection'
+      AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication
+               OR rolcanlogin OR rolinherit))
+ AND NOT EXISTS(SELECT FROM pg_auth_members WHERE member='econ_projection'::regrole)
+ AND (SELECT count(*) FROM (VALUES
+       ('reader.reader_search(text)',true,'s',true,'92da1b9f3b10cfe843438b17813f0c81d1e97cbc5976471991679522c661cd87'),
+       ('reader.sitemap_assets(jsonb)',true,'i',false,'5047dc9039709ae86a4e6f1caf1b27c22cc16697333f9dbb082bd36946651c87'),
+       ('reader.sitemap_news(timestamptz)',false,'s',true,'72f5a762e78a25e6d6b305c704b2cec5325be6b075feea74e010395c37817d2e')
+     ) AS f(signature,definer,volatility,many,body)
+     JOIN pg_proc p ON p.oid=to_regprocedure(f.signature)
+     WHERE p.proowner='econ_projection'::regrole AND p.prokind='f'
+       AND p.prolang=(SELECT oid FROM pg_language WHERE lanname='sql')
+       AND p.proisstrict AND p.proretset=f.many AND p.provolatile::text=f.volatility
+       AND p.prosecdef=f.definer AND NOT p.proleakproof
+       AND CASE WHEN f.definer THEN p.proconfig=ARRAY['search_path=pg_catalog, pg_temp']
+                ELSE p.proconfig IS NULL END
+       AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=f.body
+       AND has_function_privilege(p.oid,'EXECUTE')
+       AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+         WHERE a.grantee NOT IN (p.proowner,current_user::regrole) OR a.is_grantable))=3;

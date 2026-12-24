@@ -57,6 +57,7 @@ use tower_http::services::ServeDir;
 #[derive(Clone)]
 pub struct Site {
     pub pool: Pool,
+    projected_reader: bool,
     channels: Option<Arc<Channels>>,
     cache: Arc<reader_cache::Cache>,
     monitor: Arc<operations::Monitor>,
@@ -269,6 +270,7 @@ async fn reader_script() -> impl IntoResponse {
 fn new_site(pool: Pool, channels: Option<Arc<Channels>>) -> Site {
     Site {
         pool,
+        projected_reader: false,
         channels,
         cache: Arc::default(),
         monitor: Arc::default(),
